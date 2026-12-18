@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isBeach } from './terrainArt'
+import { hasFlower, hasTuft, isBeach } from './terrainArt'
 import { paintBuilding, type Painter } from './buildingArt'
 
 describe('isBeach', () => {
@@ -38,5 +38,28 @@ describe('paintBuilding', () => {
       expect(alphas.length).toBeGreaterThan(0)
       expect(Math.max(...alphas)).toBeLessThanOrEqual(0.5)
     }
+  })
+})
+
+describe('草丛与小花分布', () => {
+  it('零散分布，不在同一屏幕竖列（x − y 相同）上排成条纹', () => {
+    const tufts = new Map<number, number>()
+    let tuftCount = 0
+    let flowerCount = 0
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        if (hasTuft(x, y)) {
+          tuftCount++
+          tufts.set(x - y, (tufts.get(x - y) ?? 0) + 1)
+        }
+        if (hasFlower(x, y)) flowerCount++
+      }
+    }
+    expect(Math.max(...tufts.values())).toBeLessThanOrEqual(12)
+    // 约 1/5 与 1/11
+    expect(tuftCount).toBeGreaterThan(1024 / 5 - 40)
+    expect(tuftCount).toBeLessThan(1024 / 5 + 40)
+    expect(flowerCount).toBeGreaterThan(1024 / 11 - 30)
+    expect(flowerCount).toBeLessThan(1024 / 11 + 30)
   })
 })

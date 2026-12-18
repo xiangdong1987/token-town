@@ -353,10 +353,10 @@ async function copyLink() {
     <div v-else-if="isOwner && tool" class="pixel-box toast">点草地放置。实线框可建，虚线加叉不可建。</div>
 
     <nav class="pixel-box toolbar">
-      <button class="btn" :class="isOwner ? 'on' : 'ghost'" @click="goHome"><span>🏝</span>我的岛</button>
+      <button v-if="isOwner" class="btn on" @click="goHome"><span>🏝</span>我的岛</button>
+      <button v-else class="btn ghost" @click="goHome"><span>🏠</span>回家</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span>🗺</span>世界地图</button>
       <button v-if="isOwner" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span>🔨</span>建造</button>
-      <button v-else class="btn ghost" @click="goHome"><span>🏠</span>回家</button>
       <button class="btn ghost off" disabled title="即将开放"><span>🎒</span>背包</button>
       <button class="btn ghost off" disabled title="即将开放"><span>📖</span>签名簿</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" @click="openPanel('history')"><span>📜</span>岛史</button>

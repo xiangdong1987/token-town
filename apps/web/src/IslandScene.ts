@@ -4,6 +4,7 @@ import Phaser from 'phaser'
 import type { Building, Kind } from './api'
 import { paintBuilding, type Painter } from './buildingArt'
 import { ORIGIN_X, TILE_H, WORLD_H, WORLD_W, pickZoom, tileToScreen, viewToTile } from './iso'
+import { shortLabel } from './labels'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
 
 export interface SceneView {
@@ -196,8 +197,3 @@ function pixelCross(g: Phaser.GameObjects.Graphics, x: number, y: number, color:
   }
 }
 
-/** 地图上的店名牌最多 10 个字，超出用省略号（完整店名在店铺卡里）。 */
-function shortLabel(name: string): string {
-  const chars = [...name]
-  return chars.length > 10 ? `${chars.slice(0, 9).join('')}…` : name
-}

@@ -21,6 +21,22 @@ export function rowWidth(row: number): number {
   return row < TILE_H / 2 ? (row + 1) * 4 : (TILE_H - row) * 4
 }
 
+/** 每格固定的整数哈希，用来零散地点缀草丛和小花（取模线性组合会在等距投影里排成竖条）。 */
+function tileHash(x: number, y: number): number {
+  let h = ((x * 73856093) ^ (y * 19349663)) >>> 0
+  // 再搅拌一次，避免 x 或 y 为 0 时退化成按另一坐标取模
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)
+  return (h ^ (h >>> 16)) >>> 0
+}
+
+export function hasTuft(x: number, y: number): boolean {
+  return tileHash(x, y) % 5 === 0
+}
+
+export function hasFlower(x: number, y: number): boolean {
+  return (tileHash(x, y) >>> 8) % 11 === 0
+}
+
 function rng(seed: number): () => number {
   let s = seed
   return () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648
@@ -71,8 +87,8 @@ export function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: string[], t
         diamond(g, cx, top, (x + y) % 2 ? C.beachA : C.beachB)
       } else {
         diamond(g, cx, top, (x + y) % 2 ? C.grassA : C.grassB)
-        if ((x * 7 + y * 13) % 5 === 0) { g.fillStyle(C.tuft, 1); g.fillRect(cx - 4, top + 6, 2, 4); g.fillRect(cx + 2, top + 8, 2, 2) }
-        if ((x * 3 + y * 5) % 11 === 0) { g.fillStyle(C.flower, 1); g.fillRect(cx + 6, top + 6, 2, 2) }
+        if (hasTuft(x, y)) { g.fillStyle(C.tuft, 1); g.fillRect(cx - 4, top + 6, 2, 4); g.fillRect(cx + 2, top + 8, 2, 2) }
+        if (hasFlower(x, y)) { g.fillStyle(C.flower, 1); g.fillRect(cx + 6, top + 6, 2, 2) }
       }
     }
   }
