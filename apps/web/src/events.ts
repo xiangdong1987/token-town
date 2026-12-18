@@ -17,5 +17,13 @@ export function describeEvent(e: EventPayload): string {
       return `「${e.name}」开张`
     case 'listed':
       return `上架「${e.name}」，单价 ${e.price} 币，备货 ${e.stock} 件`
+    case 'restocked':
+      return `补货 ${e.added} 件，库存 ${e.stock} 件`
+    case 'price_changed':
+      return `调价：${e.from} 币 → ${e.to} 币`
+    case 'sold':
+      return `${e.buyer} 买走了「${e.name}」，收入 ${e.price} 币`
+    case 'bought':
+      return `在「${e.shop}」买了「${e.name}」，花费 ${e.price} 币`
   }
 }

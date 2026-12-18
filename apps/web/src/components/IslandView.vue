@@ -118,6 +118,8 @@ function price(kind: Kind): number {
 
 function describeAction(a: Action): string {
   if (a.type === 'build') return `${kindName(a.kind)}${a.name ? `「${a.name}」` : ''} @ (${a.x}, ${a.y})`
+  if (a.type === 'restock') return `补货 ${a.stock} 件`
+  if (a.type === 'set_price') return `调价为 ${a.price} 币`
   return `上架「${a.name}」${a.price} 币 × 备货 ${a.stock}`
 }
 

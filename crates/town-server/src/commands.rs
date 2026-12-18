@@ -468,7 +468,10 @@ pub async fn preview(
         .iter()
         .map(|a| match a {
             Action::Build { kind, .. } => kind.cost(),
-            Action::List { stock, .. } => stock * town_core::RESTOCK_UNIT_COST,
+            Action::List { stock, .. } | Action::Restock { stock } => {
+                stock * town_core::RESTOCK_UNIT_COST
+            }
+            Action::SetPrice { .. } => 0,
         })
         .collect();
     Ok(json!({

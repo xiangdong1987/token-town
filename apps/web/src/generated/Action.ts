@@ -13,4 +13,4 @@ ref?: string, } | { "type": "list",
 /**
  * 引用同批次新建的店铺；省略时使用岛上已有店铺。
  */
-shopRef?: string, name: string, description: string, icon: Icon, price: number, stock: number, };
+shopRef?: string, name: string, description: string, icon: Icon, price: number, stock: number, } | { "type": "restock", stock: number, } | { "type": "set_price", price: number, };

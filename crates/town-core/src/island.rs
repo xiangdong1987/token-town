@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::terrain::{Terrain, Tile};
-use crate::{Kind, RESTOCK_RANGE, RuleError, Spend, apply_spends};
+use crate::{Kind, RESTOCK_RANGE, RuleError, STOCK_CAP, Spend, apply_spends};
 
 /// 每批动作上限。
 pub const MAX_ACTIONS: usize = 8;
@@ -110,6 +110,11 @@ pub enum Action {
         price: u32,
         stock: u32,
     },
+    /// 给本岛已上架商品补货。
+    Restock { stock: u32 },
+    /// 调整本岛已上架商品的单价，不花钱。
+    #[serde(rename = "set_price")]
+    SetPrice { price: u32 },
 }
 
 /// 写入岛史的已结算事件。保存结果，不用新规则重算。
@@ -137,6 +142,31 @@ pub enum EventPayload {
         price: u32,
         stock: u32,
     },
+    Restocked {
+        added: u32,
+        stock: u32,
+    },
+    PriceChanged {
+        from: u32,
+        to: u32,
+    },
+    /// 卖家岛：商品被买走。
+    Sold {
+        #[ts(type = "number")]
+        purchase_id: i64,
+        buyer: String,
+        name: String,
+        price: u32,
+    },
+    /// 买家岛：买到了商品。
+    Bought {
+        #[ts(type = "number")]
+        purchase_id: i64,
+        seller: String,
+        shop: String,
+        name: String,
+        price: u32,
+    },
 }
 
 impl EventPayload {
@@ -146,6 +176,10 @@ impl EventPayload {
             EventPayload::Built { .. } => "built",
             EventPayload::ShopOpened { .. } => "shop_opened",
             EventPayload::Listed { .. } => "listed",
+            EventPayload::Restocked { .. } => "restocked",
+            EventPayload::PriceChanged { .. } => "price_changed",
+            EventPayload::Sold { .. } => "sold",
+            EventPayload::Bought { .. } => "bought",
         }
     }
 }
@@ -318,6 +352,33 @@ fn apply_one<'a>(
             });
             st.listing = Some(listing);
             spends.push(Spend::Restock(*stock));
+        }
+        Action::Restock { stock } => {
+            let listing = st.listing.as_mut().ok_or(RuleError::ListingNotFound)?;
+            if !RESTOCK_RANGE.contains(stock) {
+                return Err(RuleError::InvalidRestock(*stock));
+            }
+            let total = listing.stock + stock;
+            if total > STOCK_CAP {
+                return Err(RuleError::StockCapExceeded { total });
+            }
+            listing.stock = total;
+            events.push(EventPayload::Restocked {
+                added: *stock,
+                stock: total,
+            });
+            spends.push(Spend::Restock(*stock));
+        }
+        Action::SetPrice { price } => {
+            let listing = st.listing.as_mut().ok_or(RuleError::ListingNotFound)?;
+            if !PRICE_RANGE.contains(price) {
+                return Err(RuleError::InvalidPrice(*price));
+            }
+            events.push(EventPayload::PriceChanged {
+                from: listing.price,
+                to: *price,
+            });
+            listing.price = *price;
         }
     }
     Ok(())
@@ -563,5 +624,101 @@ mod tests {
         let actions: Vec<Action> = serde_json::from_str(json).unwrap();
         assert_eq!(actions.len(), 3);
         assert!(matches!(actions[2], Action::List { price: 5, .. }));
+    }
+
+    fn listed_island() -> IslandState {
+        simulate(&empty_island(), 100, &sample_plan())
+            .unwrap()
+            .state
+    }
+
+    #[test]
+    fn restock_adds_stock_and_costs_one_per_item() {
+        let o = simulate(&listed_island(), 40, &[Action::Restock { stock: 5 }]).unwrap();
+        assert_eq!((o.spent, o.balance_after), (5, 35));
+        assert_eq!(o.state.listing.as_ref().unwrap().stock, 10);
+        assert_eq!(
+            o.events,
+            [EventPayload::Restocked {
+                added: 5,
+                stock: 10
+            }]
+        );
+    }
+
+    #[test]
+    fn restock_beyond_cap_is_rejected() {
+        let mut st = listed_island();
+        st.listing.as_mut().unwrap().stock = 18;
+        let e = rejected(&st, 40, &[Action::Restock { stock: 3 }]);
+        assert_eq!((e.index, e.error.code()), (Some(0), "STOCK_CAP_EXCEEDED"));
+        assert_eq!(e.error, RuleError::StockCapExceeded { total: 21 });
+    }
+
+    #[test]
+    fn restock_and_set_price_need_a_listing() {
+        let e = rejected(&empty_island(), 100, &[Action::Restock { stock: 1 }]);
+        assert_eq!(e.error.code(), "LISTING_NOT_FOUND");
+        let e = rejected(&empty_island(), 100, &[Action::SetPrice { price: 5 }]);
+        assert_eq!(e.error.code(), "LISTING_NOT_FOUND");
+    }
+
+    #[test]
+    fn set_price_validates_range_and_is_free() {
+        let e = rejected(&listed_island(), 40, &[Action::SetPrice { price: 21 }]);
+        assert_eq!(e.error.code(), "INVALID_PRICE");
+        let o = simulate(&listed_island(), 40, &[Action::SetPrice { price: 8 }]).unwrap();
+        assert_eq!((o.spent, o.balance_after), (0, 40));
+        assert_eq!(o.state.listing.as_ref().unwrap().price, 8);
+        assert_eq!(o.events, [EventPayload::PriceChanged { from: 5, to: 8 }]);
+    }
+
+    #[test]
+    fn restock_can_follow_list_in_same_batch() {
+        let mut plan = sample_plan();
+        plan.push(Action::Restock { stock: 2 });
+        let o = simulate(&empty_island(), 100, &plan).unwrap();
+        assert_eq!(o.spent, 62);
+        assert_eq!(o.state.listing.as_ref().unwrap().stock, 7);
+    }
+
+    #[test]
+    fn new_actions_parse_from_contract_json() {
+        let a: Action = serde_json::from_str(r#"{"type":"restock","stock":4}"#).unwrap();
+        assert_eq!(a, Action::Restock { stock: 4 });
+        let a: Action = serde_json::from_str(r#"{"type":"set_price","price":9}"#).unwrap();
+        assert_eq!(a, Action::SetPrice { price: 9 });
+        assert_eq!(
+            serde_json::to_string(&Action::SetPrice { price: 9 }).unwrap(),
+            r#"{"type":"set_price","price":9}"#
+        );
+    }
+
+    #[test]
+    fn new_event_kinds() {
+        let k = |e: EventPayload| e.kind();
+        assert_eq!(
+            k(EventPayload::Restocked { added: 1, stock: 1 }),
+            "restocked"
+        );
+        assert_eq!(
+            k(EventPayload::PriceChanged { from: 1, to: 2 }),
+            "price_changed"
+        );
+        let sold = EventPayload::Sold {
+            purchase_id: 1,
+            buyer: "a".into(),
+            name: "n".into(),
+            price: 5,
+        };
+        assert_eq!(k(sold), "sold");
+        let bought = EventPayload::Bought {
+            purchase_id: 1,
+            seller: "a".into(),
+            shop: "s".into(),
+            name: "n".into(),
+            price: 5,
+        };
+        assert_eq!(k(bought), "bought");
     }
 }
