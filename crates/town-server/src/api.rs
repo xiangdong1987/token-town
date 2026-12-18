@@ -62,8 +62,8 @@ async fn logout(
 }
 
 async fn me_json(state: &AppState, player: &Player) -> ApiResult<Value> {
-    let member: Option<(i32, i64)> = sqlx::query_as(
-        "SELECT m.balance, i.id FROM memberships m
+    let member: Option<(i32, i64, Option<i32>)> = sqlx::query_as(
+        "SELECT m.balance, i.id, m.last_claim_day FROM memberships m
          JOIN islands i ON i.world_id = m.world_id AND i.owner_id = m.player_id
          WHERE m.world_id = $1 AND m.player_id = $2",
     )
@@ -78,10 +78,15 @@ async fn me_json(state: &AppState, player: &Player) -> ApiResult<Value> {
     .bind(state.world_id)
     .fetch_one(&state.pool)
     .await?;
+    let today = town_core::world_day(epoch, now);
     Ok(json!({
         "player": { "id": player.id, "nickname": player.nickname },
-        "worldDay": town_core::world_day(epoch, now),
-        "member": member.map(|(balance, island_id)| json!({ "balance": balance, "islandId": island_id })),
+        "worldDay": today,
+        "member": member.map(|(balance, island_id, last_claim)| json!({
+            "balance": balance,
+            "islandId": island_id,
+            "dailyClaimable": town_core::trade::claim_daily(balance as u32, last_claim.map(i64::from), today).is_ok(),
+        })),
     }))
 }
 
@@ -142,10 +147,13 @@ async fn get_island(
         .lines()
         .map(str::to_owned)
         .collect();
-    let shop = island
-        .state
-        .shop()
-        .map(|b| json!({ "name": b.name, "x": b.x, "y": b.y, "listing": island.state.listing }));
+    let shop = island.state.shop().map(|b| {
+        json!({
+            "name": b.name, "x": b.x, "y": b.y, "listing": island.state.listing,
+            "listingId": island.listing_row.map(|r| r.0),
+            "listingVersion": island.listing_row.map(|r| r.1),
+        })
+    });
     Ok(Json(json!({
         "id": island.id,
         "owner": { "id": island.owner_id, "nickname": owner },

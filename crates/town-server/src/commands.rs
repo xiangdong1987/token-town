@@ -18,6 +18,8 @@ const MAX_KEY_LEN: usize = 128;
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Command {
     Settle,
+    #[serde(rename = "claim_daily")]
+    ClaimDaily,
     Apply {
         #[serde(rename = "islandId")]
         island_id: i64,
@@ -78,6 +80,7 @@ pub async fn execute(
         .map_err(|e| ApiError::bad_request(format!("命令格式错误：{e}")))?;
     let result = match command {
         Command::Settle => settle(&mut tx, state, player, command_id).await?,
+        Command::ClaimDaily => claim_daily_command(&mut tx, state, player, command_id).await?,
         Command::Apply {
             island_id,
             expected_version,
@@ -164,12 +167,66 @@ async fn settle(
     Ok(json!({ "balance": balance, "islandId": island_id }))
 }
 
+/// 每日委托：锁成员行，按世界日（取数据库时钟）判定，发 5 币并记 daily 账本。
+async fn claim_daily_command(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    command_id: i64,
+) -> ApiResult<Value> {
+    let row: Option<(i32, Option<i32>)> = sqlx::query_as(
+        "SELECT balance, last_claim_day FROM memberships WHERE world_id = $1 AND player_id = $2 FOR UPDATE",
+    )
+    .bind(state.world_id)
+    .bind(player.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (balance, last_claim_day) = row.ok_or_else(ApiError::not_member)?;
+    let (epoch, now): (i64, i64) = sqlx::query_as(
+        "SELECT extract(epoch from epoch)::BIGINT, extract(epoch from now())::BIGINT
+         FROM worlds WHERE id = $1",
+    )
+    .bind(state.world_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let today = town_core::world_day(epoch, now);
+    let after = town_core::trade::claim_daily(balance as u32, last_claim_day.map(i64::from), today)
+        .map_err(|e| ApiError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: e.code(),
+            message: e.to_string(),
+            index: None,
+        })?;
+    sqlx::query(
+        "UPDATE memberships SET balance = $1, last_claim_day = $2 WHERE world_id = $3 AND player_id = $4",
+    )
+    .bind(after as i32)
+    .bind(today as i32)
+    .bind(state.world_id)
+    .bind(player.id)
+    .execute(&mut *tx)
+    .await?;
+    write_ledger(
+        tx,
+        state,
+        player,
+        command_id,
+        (after - balance as u32) as i32,
+        "daily",
+        after,
+    )
+    .await?;
+    Ok(json!({ "balance": after }))
+}
+
 /// 岛屿行与规则状态。
 pub struct LoadedIsland {
     pub id: i64,
     pub owner_id: i64,
     pub version: i64,
     pub state: IslandState,
+    /// 商品行编号与版本（尚未上架为 None）。
+    pub listing_row: Option<(i64, i64)>,
     /// 与 state.buildings 一一对应的数据库编号。
     pub building_ids: Vec<i64>,
 }
@@ -218,15 +275,16 @@ pub async fn load_island(
         });
     }
 
-    let listing: Option<(String, String, String, i32, i32)> = sqlx::query_as(
-        "SELECT l.name, l.description, l.icon, l.price, l.stock FROM listings l
+    let listing: Option<(String, String, String, i32, i32, i64, i64)> = sqlx::query_as(
+        "SELECT l.name, l.description, l.icon, l.price, l.stock, l.id, l.version FROM listings l
          JOIN buildings b ON b.id = l.shop_id WHERE b.island_id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
+    let listing_row = listing.as_ref().map(|l| (l.5, l.6));
     let listing = match listing {
-        Some((name, description, icon, price, stock)) => Some(Listing {
+        Some((name, description, icon, price, stock, _, _)) => Some(Listing {
             name,
             description,
             icon: serde_json::from_value(Value::String(icon)).map_err(|_| {
@@ -251,6 +309,7 @@ pub async fn load_island(
             buildings,
             listing,
         },
+        listing_row,
         building_ids,
     })
 }
@@ -293,7 +352,7 @@ pub async fn member_balance(
     balance.map(|b| b as u32).ok_or_else(ApiError::not_member)
 }
 
-/// 建造与上架。锁顺序固定为：岛 → 成员。
+/// 建造与上架。锁顺序固定为：岛（按编号）→ 成员（按玩家编号）→ 商品。
 #[allow(clippy::too_many_arguments)]
 async fn apply(
     tx: &mut PgConnection,
@@ -316,6 +375,18 @@ async fn apply(
         ));
     }
     let balance = member_balance(tx, state.world_id, player.id, true).await?;
+    // 商品行最后锁（岛 → 成员 → 商品）。买家可能在此前改了库存，所以锁住后重读一遍。
+    let island = if island.listing_row.is_some() {
+        sqlx::query(
+            "SELECT l.id FROM listings l JOIN buildings b ON b.id = l.shop_id WHERE b.island_id = $1 FOR UPDATE OF l",
+        )
+        .bind(island.id)
+        .execute(&mut *tx)
+        .await?;
+        load_island(tx, state.world_id, island_id, true).await?
+    } else {
+        island
+    };
     let outcome = simulate(&island.state, balance, actions)?;
 
     let mut shop_id = island
@@ -351,6 +422,20 @@ async fn apply(
         .bind(icon.as_str())
         .bind(l.price as i32)
         .bind(l.stock as i32)
+        .execute(&mut *tx)
+        .await?;
+    } else if let (Some(old), Some(new), Some((listing_id, _))) = (
+        &island.state.listing,
+        &outcome.state.listing,
+        island.listing_row,
+    ) && (old.stock != new.stock || old.price != new.price)
+    {
+        sqlx::query(
+            "UPDATE listings SET stock = $1, price = $2, version = version + 1 WHERE id = $3",
+        )
+        .bind(new.stock as i32)
+        .bind(new.price as i32)
+        .bind(listing_id)
         .execute(&mut *tx)
         .await?;
     }
