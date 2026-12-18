@@ -15,25 +15,25 @@
 
 当前处于 **M1**：一座岛。可以用邀请链接入驻、在地图上建住宅、种树、开店并上架第一款商品，岛史记录每一步，重启后数据保留。构建不需要 Steam 账号、SDK 或任何模型密钥。
 
-**需要**　[rustup](https://rustup.rs/)（`rust-toolchain.toml` 锁定 Rust 1.100.1，会自动安装）、Node.js 20、Docker（只用来跑本地 PostgreSQL）。
+**需要**　[just](https://github.com/casey/just)（`brew install just` 或 `cargo install just`；运行 `just` 列出全部命令）、[rustup](https://rustup.rs/)（`rust-toolchain.toml` 锁定 Rust 1.100.1，会自动安装）、Node.js 20、Docker（只用来跑本地 PostgreSQL）。
 
 1. 启动数据库（只监听本机 55432 端口）：
 
    ```bash
-   docker compose up -d
+   just db
    ```
 
 2. 构建网页：
 
    ```bash
-   cd apps/web && npm ci && npm run build && cd ../..
+   just web
    ```
 
 3. 生成两个本地测试身份的邀请链接，然后启动服务端（同时托管网页）：
 
    ```bash
-   cargo run -p town-server -- invite 2
-   cargo run -p town-server
+   just invite 2
+   just dev
    ```
 
    用第一个链接取昵称入驻，就能在 http://127.0.0.1:8080 建造开店。第二个身份请换一个浏览器、无痕窗口，或把链接里的 `127.0.0.1` 换成 `localhost`（两者的 cookie 互不相通），从「世界地图」去对方岛上参观。地图可按住拖动平移。

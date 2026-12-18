@@ -6,13 +6,7 @@
 
 1. 先读 [README.md](README.md) 与 `docs/` 下三份方案，确认改动属于当前阶段。
 2. 先写能复现问题或描述新规则的失败测试，再实现。
-3. 提交前在本地跑通与 CI 相同的三条命令：
-
-   ```bash
-   cargo fmt --all -- --check
-   cargo clippy --workspace --all-targets --locked -- -D warnings
-   cargo test --workspace --locked
-   ```
+3. 提交前在本地跑通 `just check`（格式、clippy、Rust 测试、网页测试与构建）。涉及数据库时再先 `just db`，然后跑 `just test-db`。需要先安装 [just](https://github.com/casey/just)。
 
 ## 代码约定
 

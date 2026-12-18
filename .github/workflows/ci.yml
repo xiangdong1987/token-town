@@ -14,9 +14,12 @@ jobs:
       - uses: actions/checkout@v4
       # rust-toolchain.toml 锁定版本，rustup 会自动安装对应工具链与组件
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just fmt-check
+      - run: just clippy
+      - run: just test
 
   # 数据库事务测试（T01、T02）用真实 PostgreSQL，并检查导出的 TS 契约类型与 Rust 一致
   rust-db:
@@ -35,14 +38,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: cargo test --workspace --locked -- --include-ignored
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just test-db
       - run: git diff --exit-code -- apps/web/src/generated
 
   web:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,6 +53,8 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just web
+      - run: cd apps/web && npm test

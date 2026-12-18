@@ -1,0 +1,61 @@
+# Token Town 构建与测试入口。`just` 不带参数会列出全部命令。
+
+# rustup 经 Homebrew 安装时不在默认 PATH，cargo 也可能只在 ~/.cargo/bin。
+# 把这两个目录加到 PATH 前面（目录不存在时无害）。仅在类 Unix 上做，
+# Windows 的 PATH 分隔符是 `;`，那里 CI 已自带 cargo，保持原样。
+export PATH := if os_family() == "unix" { env("HOME", "") + "/.cargo/bin:/opt/homebrew/opt/rustup/bin:" + env("PATH", "") } else { env("PATH", "") }
+
+# Windows 默认用 PowerShell；GitHub runner 自带 Git Bash，统一用 sh 保证 recipe 一致。
+set windows-shell := ["sh", "-cu"]
+
+# 本地 docker compose 数据库；可用同名环境变量覆盖（CI 指向 5432）。
+export TOWN_TEST_DATABASE_URL := env("TOWN_TEST_DATABASE_URL", "postgres://town:town@127.0.0.1:55432/postgres")
+
+# 列出全部命令
+default:
+    @just --list
+
+# 提交前检查：格式、clippy、测试、网页测试与构建（不含数据库测试）
+check: fmt-check clippy test web-check
+
+# 格式化 Rust 代码
+fmt:
+    cargo fmt --all
+
+fmt-check:
+    cargo fmt --all -- --check
+
+clippy:
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+
+# 不依赖数据库的 Rust 测试
+test:
+    cargo test --workspace --locked
+
+# 网页测试与构建（缺 node_modules 时才安装依赖）
+web-check:
+    cd apps/web && { [ -d node_modules ] || npm ci; } && npm test && npm run build
+
+# 带 PostgreSQL 的全部测试（需先 `just db`）
+test-db:
+    cargo test --workspace --locked -- --include-ignored
+
+# 启动本地 PostgreSQL（只监听 127.0.0.1:55432）
+db:
+    docker compose up -d
+
+# 干净安装依赖并构建网页
+web:
+    cd apps/web && npm ci && npm run build
+
+# 构建网页后启动服务端（同时托管网页）
+dev: web
+    cargo run -p town-server
+
+# vite 开发服务器
+web-dev:
+    cd apps/web && npm run dev
+
+# 生成一次性邀请链接
+invite n="2":
+    cargo run -p town-server -- invite {{n}}
