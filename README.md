@@ -69,7 +69,7 @@ cd apps/web && npm test && npm run build
 
 UI 字体为 Fusion Pixel（SIL OFL 1.1），位于 `apps/web/public/fonts/fusion-pixel/`，详见 `assets/ASSETS.md`。
 
-**许可**　尚未确定。[开源与 Steam](docs/release.md) §1 中建议代码用 MIT，素材单独授权。确定版权主体之前，本仓不附 LICENSE 文件。
+**许可**　代码采用 [MIT 许可证](LICENSE)，版权归 Token Town contributors。美术、字体等素材不适用 MIT，各自的来源与许可见 [assets/ASSETS.md](assets/ASSETS.md)。
 
 ## 决策记录
 
