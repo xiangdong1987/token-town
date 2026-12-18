@@ -535,7 +535,8 @@ async fn require_member(state: &AppState, player_id: i64) -> ApiResult<()> {
     member.map(|_| ()).ok_or_else(ApiError::not_member)
 }
 
-/// 离线摘要：自己岛上已读之后的事件按类型计数，外加最近几条（新到旧，正文按屏蔽规则）。只读。
+/// 离线摘要：自己不在时别人在自己岛上做了什么——已读之后、操作者不是岛主的事件按类型计数，
+/// 外加最近几条（新到旧，正文按屏蔽规则）。还没入驻时返回空摘要。只读。
 async fn summary(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
     let player = auth::current(&state, &jar).await?;
     let mut conn = state.pool.acquire().await?;
@@ -548,12 +549,23 @@ async fn summary(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Jso
     .bind(player.id)
     .fetch_optional(&mut *conn)
     .await?;
-    let (island_id, current, last) = row.ok_or_else(ApiError::not_member)?;
+    let Some((island_id, current, last)) = row else {
+        return Ok(Json(json!({
+            "islandId": null,
+            "lastReadSeq": 0,
+            "currentSeq": 0,
+            "counts": {},
+            "recent": [],
+        })));
+    };
+    // 摘要的岛就是调用者自己的岛，岛主即 player.id。
     let counts: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT type, count(*) FROM events WHERE island_id = $1 AND seq > $2 GROUP BY type",
+        "SELECT type, count(*) FROM events
+         WHERE island_id = $1 AND seq > $2 AND actor_id <> $3 GROUP BY type",
     )
     .bind(island_id)
     .bind(last)
+    .bind(player.id)
     .fetch_all(&mut *conn)
     .await?;
     let counts: serde_json::Map<String, Value> =
@@ -561,11 +573,13 @@ async fn summary(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Jso
     let rows: Vec<EventRow> = sqlx::query_as(
         "SELECT e.seq, to_char(e.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), p.nickname, e.payload
          FROM events e JOIN players p ON p.id = e.actor_id
-         WHERE e.island_id = $1 AND e.seq > $2 ORDER BY e.seq DESC LIMIT $3",
+         WHERE e.island_id = $1 AND e.seq > $2 AND e.actor_id <> $4
+         ORDER BY e.seq DESC LIMIT $3",
     )
     .bind(island_id)
     .bind(last)
     .bind(SUMMARY_RECENT)
+    .bind(player.id)
     .fetch_all(&mut *conn)
     .await?;
     let recent = render_events(&mut conn, state.world_id, rows).await?;

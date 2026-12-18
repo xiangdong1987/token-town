@@ -509,6 +509,23 @@ async fn offline_summary() {
     assert_eq!(s["counts"], json!({}));
     assert!(s["recent"].as_array().unwrap().is_empty());
 
+    // 岛主自己的操作不算「错过的事」：调价后摘要仍为空
+    let r = apply(
+        &env,
+        &alice,
+        "price",
+        &a_id,
+        version,
+        json!([{"type": "set_price", "price": 6}]),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let s = summary(&env, &alice).await;
+    assert_eq!(s["currentSeq"], version + 1, "{s}");
+    assert_eq!(s["lastReadSeq"], version);
+    assert_eq!(s["counts"], json!({}), "{s}");
+    assert!(s["recent"].as_array().unwrap().is_empty(), "{s}");
+
     // B 购买并留言
     let r = buy(&env, &bob, "b1", &a_id).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
@@ -561,8 +578,13 @@ async fn offline_summary() {
     let r = mark_read(&env, &stranger, &a_id, 1).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert_eq!(r.body["code"], "NOT_MEMBER");
+    // 已登录但还没入驻：空摘要
     let r = get(&env, &stranger, "/api/v1/me/summary").await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body,
+        json!({"islandId": null, "lastReadSeq": 0, "currentSeq": 0, "counts": {}, "recent": []})
+    );
 
     cleanup(env).await;
 }
