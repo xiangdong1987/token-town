@@ -22,25 +22,18 @@ export function retryDelay(failures: number): number {
 }
 
 /**
- * 连接状态机：第一次连上什么都不做（页面刚加载过）；出过错之后再连上，
- * 期间可能漏了通知，要求全量刷新；服务端推 resync 时也全量刷新。
+ * 连接状态机：每次连上（包括第一次）都要求全量刷新——页面首次加载到连上之间、
+ * 以及断线期间都可能漏了通知；服务端推 resync 时也全量刷新。
  */
 export class StreamMachine {
-  private everOpened = false
-  private broken = false
   private failures = 0
 
   feed(input: StreamInput): StreamOutput[] {
     switch (input.type) {
-      case 'open': {
-        const reconnected = this.everOpened || this.broken
-        this.everOpened = true
-        this.broken = false
+      case 'open':
         this.failures = 0
-        return reconnected ? [{ type: 'resync' }] : []
-      }
+        return [{ type: 'resync' }]
       case 'error':
-        this.broken = true
         if (!input.closed) return []
         this.failures++
         return [{ type: 'reconnect', delayMs: retryDelay(this.failures) }]

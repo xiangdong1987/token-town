@@ -156,7 +156,6 @@ export const api = {
   settle: (key: string) => request<{ balance: number; islandId: number }>('POST', '/commands', { type: 'settle' }, key),
   islands: () => request<{ islands: IslandSummary[] }>('GET', '/islands'),
   island: (id: number) => request<Island>('GET', `/islands/${id}`),
-  events: (id: number) => request<{ events: IslandEvent[] }>('GET', `/islands/${id}/events`),
   preview: (id: number, actions: Action[]) => request<Preview>('POST', `/islands/${id}/preview`, { actions }),
   apply: (key: string, islandId: number, expectedVersion: number, actions: Action[]) =>
     request<ApplyResult>('POST', '/commands', { type: 'apply', islandId, expectedVersion, actions }, key),
@@ -193,15 +192,32 @@ export const EVENTS_PAGE = 50
 /** 签名簿、镇志一页的条数上限（与服务端一致）。 */
 export const LIST_PAGE = 50
 
-/** 读完整部岛史：按页往后取，直到某页不满。 */
-export async function allEvents(id: number): Promise<IslandEvent[]> {
+/** 一次最多往后读多少页岛史（50 × 200 = 10000 条）。 */
+export const MAX_EVENT_PAGES = 200
+
+/**
+ * 从 afterSeq 之后按页往后读，直到某页不满。读满 maxPages 页仍未读完时 truncated 为真。
+ * fetchPage 可替换，便于测试。
+ */
+export async function pageEvents(
+  fetchPage: (afterSeq: number) => Promise<IslandEvent[]>,
+  afterSeq: number,
+  maxPages = MAX_EVENT_PAGES,
+): Promise<{ events: IslandEvent[]; truncated: boolean }> {
   const all: IslandEvent[] = []
-  for (let page = 0; page < 200; page++) {
-    const batch = (await api.eventsAfter(id, all.length ? all[all.length - 1].seq : 0)).events
+  let after = afterSeq
+  for (let page = 0; page < maxPages; page++) {
+    const batch = await fetchPage(after)
     all.push(...batch)
-    if (batch.length < EVENTS_PAGE) break
+    if (batch.length < EVENTS_PAGE) return { events: all, truncated: false }
+    after = batch[batch.length - 1].seq
   }
-  return all
+  return { events: all, truncated: true }
+}
+
+/** 读某岛 afterSeq 之后的岛史（0 = 整部）。 */
+export function eventsSince(id: number, afterSeq: number) {
+  return pageEvents(async (after) => (await api.eventsAfter(id, after)).events, afterSeq)
 }
 
 /** 文本规则与服务端一致：去首尾空白后按字符（码点）计数。 */

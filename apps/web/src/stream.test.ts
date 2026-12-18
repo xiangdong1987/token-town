@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { type EventSourceLike, StreamMachine, VersionTracker, connectStream, retryDelay } from './stream'
 
 describe('StreamMachine', () => {
-  it('第一次连上不要求刷新', () => {
-    expect(new StreamMachine().feed({ type: 'open' })).toEqual([])
+  it('第一次连上也要求刷新（补上加载到连上之间的空档）', () => {
+    expect(new StreamMachine().feed({ type: 'open' })).toEqual([{ type: 'resync' }])
   })
 
   it('浏览器自动重连成功后要求全量刷新一次', () => {
@@ -118,14 +118,15 @@ describe('connectStream', () => {
     const s = h.sources[0]
     s.readyState = 1
     s.emit('open')
+    expect(h.resyncs()).toBe(1)
     s.emit('island', '{"islandId":4,"version":2}')
     expect(h.islands).toEqual([[4, 2]])
-    expect(h.resyncs()).toBe(0)
+    expect(h.resyncs()).toBe(1)
     s.readyState = 0
     s.emit('error')
     s.readyState = 1
     s.emit('open')
-    expect(h.resyncs()).toBe(1)
+    expect(h.resyncs()).toBe(2)
     expect(h.sources).toHaveLength(1)
   })
 
@@ -142,7 +143,7 @@ describe('connectStream', () => {
     first.emit('island', '{"islandId":1,"version":1}')
     expect(h.islands).toEqual([])
     h.sources[1].emit('open')
-    expect(h.resyncs()).toBe(1)
+    expect(h.resyncs()).toBe(2)
   })
 
   it('关闭后不再回调、不再重连', () => {

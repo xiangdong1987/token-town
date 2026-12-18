@@ -127,6 +127,7 @@ function when(at: string): string {
 <template>
   <section data-testid="guestbook">
     <h3>签名簿</h3>
+    <p v-if="readOnly" class="muted" data-testid="guestbook-replay-note">回放中：签名簿显示的是现在的留言</p>
     <p v-if="!hasShop" class="muted">这座岛还没开店。开店后，访客可以在这里留言。</p>
 
     <form v-if="hasShop && !readOnly" class="compose" @submit.prevent="send">

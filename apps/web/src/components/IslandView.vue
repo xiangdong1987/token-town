@@ -14,7 +14,7 @@ import {
   type BuyResult,
   type InventoryItem,
   type Summary,
-  allEvents,
+  eventsSince,
   api,
   newKey,
   textLength,
@@ -109,18 +109,32 @@ const summary = ref<Summary | null>(null)
 /** 各岛已持有的版本：挡住乱序到达的旧通知。 */
 const versions = new VersionTracker()
 
-async function load() {
+/** events 属于哪座岛（增量读取只能接在同一座岛的岛史后面）。 */
+let eventsIsland: number | null = null
+/** 每次 load 加一；读完时已不是最新一次的结果直接丢弃。 */
+let loadGen = 0
+
+/**
+ * 读岛屿与岛史。full（默认）重读整部岛史；incremental 只读已有最后一条之后的并追加，
+ * 用于实时通知。读到页数上限时提示。
+ */
+async function load(mode: 'full' | 'incremental' = 'full') {
   loadError.value = ''
   const id = props.islandId
+  const gen = ++loadGen
+  const base = mode === 'incremental' && eventsIsland === id ? events.value : []
+  const after = base.length ? base[base.length - 1].seq : 0
   try {
-    const [i, e] = await Promise.all([api.island(id), allEvents(id)])
-    // 读的过程中换了岛：丢弃旧结果
-    if (id !== props.islandId) return
+    const [i, e] = await Promise.all([api.island(id), eventsSince(id, after)])
+    // 读的过程中换了岛或有更新的读取：丢弃旧结果
+    if (gen !== loadGen || id !== props.islandId) return
     island.value = i
-    events.value = e
+    events.value = after ? [...base, ...e.events.filter((x) => x.seq > after)] : e.events
+    eventsIsland = id
     versions.hold(i.id, i.version)
+    if (e.truncated) notice.value = `岛史太长，这次只读到第 ${events.value[events.value.length - 1]?.seq ?? 0} 条`
   } catch (e) {
-    loadError.value = e instanceof ApiError ? e.message : '加载失败'
+    if (gen === loadGen) loadError.value = e instanceof ApiError ? e.message : '加载失败'
     return
   }
   await locateFocus()
@@ -499,12 +513,13 @@ async function closeSummary() {
 
 // 实时通知：只重读，不在本地累加任何数值
 function onIslandChanged(islandId: number, version: number) {
+  // 自己岛的通知总是重读 /me：版本可能已被别的读取越过，但余额仍可能没更新
+  if (islandId === props.me.member?.islandId) emit('refreshMe')
   if (!versions.accept(islandId, version)) return
   if (islandId === props.islandId) {
     guestbookRefresh.value++
-    void load().then(() => (draft.value.length ? runPreview() : undefined))
+    void load('incremental').then(() => (draft.value.length ? runPreview() : undefined))
   }
-  if (islandId === props.me.member?.islandId) emit('refreshMe')
 }
 
 function onResync() {
@@ -571,7 +586,7 @@ async function copyLink() {
     <div class="pixel-box hud-coins" :title="`${me.player.nickname} 的余额`">
       <span class="coin" /><b data-testid="balance">{{ balance }}</b>
       <button
-        v-if="dailyClaimable"
+        v-if="dailyClaimable && canWrite"
         class="btn daily"
         :disabled="dailyBusy"
         title="余额不足 10 币时，每个世界日可领一次"
