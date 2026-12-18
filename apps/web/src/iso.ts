@@ -4,7 +4,10 @@ export const MAP_SIZE = 32
 export const TILE_W = 32
 export const TILE_H = 16
 export const ORIGIN_X = (MAP_SIZE * TILE_W) / 2
-export const ORIGIN_Y = 40
+export const ORIGIN_Y = 16
+/** 世界（画布）尺寸：地图菱形外加底部土坡与建筑余量。 */
+export const WORLD_W = MAP_SIZE * TILE_W
+export const WORLD_H = MAP_SIZE * TILE_H + 48
 
 /** 地块中心点的画布坐标。 */
 export function tileToScreen(x: number, y: number): { sx: number; sy: number } {
@@ -24,13 +27,23 @@ export function screenToTile(sx: number, sy: number): { x: number; y: number } |
   return { x, y }
 }
 
-/** 地块菱形的四个顶点（上、右、下、左）。 */
-export function diamond(x: number, y: number): { x: number; y: number }[] {
-  const { sx, sy } = tileToScreen(x, y)
-  return [
-    { x: sx, y: sy - TILE_H / 2 },
-    { x: sx + TILE_W / 2, y: sy },
-    { x: sx, y: sy + TILE_H / 2 },
-    { x: sx - TILE_W / 2, y: sy },
-  ]
+export interface ViewCam {
+  scrollX: number
+  scrollY: number
+  zoom: number
+  width: number
+  height: number
+}
+
+/** 视口像素 → 地块，用 Phaser 相机的映射（绕视口中心缩放）。 */
+export function viewToTile(px: number, py: number, cam: ViewCam): { x: number; y: number } | null {
+  const wx = cam.scrollX + cam.width / 2 + (px - cam.width / 2) / cam.zoom
+  const wy = cam.scrollY + cam.height / 2 + (py - cam.height / 2) / cam.zoom
+  return screenToTile(wx, wy)
+}
+
+/** 缩放档位：整数倍，岛的陆地范围 896×480 尽量放进视口，限制在 2~4。 */
+export function pickZoom(viewW: number, viewH: number): number {
+  const z = Math.floor(Math.min(viewW / 896, viewH / 480))
+  return Math.max(2, Math.min(4, z))
 }

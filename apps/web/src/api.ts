@@ -11,6 +11,7 @@ export type { Kind } from './generated/Kind'
 export interface Me {
   player: { id: number; nickname: string }
   member: { balance: number; islandId: number } | null
+  worldDay: number
 }
 
 export interface Island {

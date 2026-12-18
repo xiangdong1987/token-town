@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>Token Town 界面草图 v1</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: #1b1b22; color: #eee; font-family: system-ui, 'PingFang SC', sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .note { color: #aaa; font-size: 13px; margin: 0 0 24px; max-width: 980px; line-height: 1.6; }
+  h2 { font-size: 16px; margin: 32px 0 4px; }
+  .sub { color: #aaa; font-size: 13px; margin: 0 0 10px; }
+
+  /* 一块 960×540 的"游戏屏幕" */
+  .screen { position: relative; width: 960px; height: 540px; overflow: hidden; border-radius: 6px; }
+  .screen canvas { position: absolute; inset: 0; width: 960px; height: 540px; image-rendering: pixelated; }
+  .px { font-family: 'Courier New', ui-monospace, monospace; font-weight: 700; letter-spacing: 0.5px; }
+
+  /* 像素描边：用阶梯阴影做出直角像素边框 */
+  .pixel-box {
+    position: absolute;
+    box-shadow:
+      0 -4px 0 0 var(--line), 0 4px 0 0 var(--line), -4px 0 0 0 var(--line), 4px 0 0 0 var(--line),
+      inset 0 -4px 0 0 var(--shade), inset 0 4px 0 0 var(--hi);
+    background: var(--panel);
+    color: var(--ink);
+  }
+  .btn {
+    white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; cursor: pointer;
+    background: var(--btn); color: var(--btn-ink);
+    box-shadow: 0 -3px 0 0 var(--line), 0 3px 0 0 var(--line), -3px 0 0 0 var(--line), 3px 0 0 0 var(--line), inset 0 -3px 0 0 var(--btn-shade);
+  }
+  .btn.ghost { background: var(--panel); color: var(--ink); box-shadow: 0 -3px 0 0 var(--line), 0 3px 0 0 var(--line), -3px 0 0 0 var(--line), 3px 0 0 0 var(--line), inset 0 -3px 0 0 var(--shade); }
+  .btn.off { opacity: .45; }
+  .btn.on { background: var(--accent); color: var(--btn-ink); }
+
+  .hud-title { left: 20px; top: 20px; padding: 8px 14px; font-size: 15px; }
+  .hud-title small { display: block; font-size: 11px; opacity: .7; font-weight: 600; }
+  .hud-coins { right: 20px; top: 20px; padding: 8px 14px; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+  .coin { width: 16px; height: 16px; background: #f6c445; box-shadow: inset -3px -3px 0 #c98a1b, inset 3px 3px 0 #fff1a8; }
+
+  .drawer { right: 20px; top: 84px; width: 248px; padding: 14px; font-size: 13px; }
+  .drawer h3 { margin: 0 0 10px; font-size: 14px; }
+  .items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .item { white-space: nowrap; font-size: 11px !important; text-align: center; padding: 8px 4px 6px; background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line); font-size: 12px; }
+  .item.sel { box-shadow: inset 0 0 0 3px var(--accent); }
+  .item canvas { position: static; width: 48px; height: 48px; display: block; margin: 0 auto 4px; }
+  .plan { border-top: 3px dashed var(--slot-line); padding-top: 10px; line-height: 1.8; }
+  .plan .row { display: flex; justify-content: space-between; }
+  .plan .total { margin-top: 6px; font-size: 14px; }
+  .plan .actions { margin-top: 10px; display: flex; gap: 10px; }
+
+  .toolbar { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 12px; display: flex; gap: 12px; font-size: 13px; }
+  .toast { left: 20px; bottom: 96px; padding: 8px 12px; font-size: 12px; max-width: 300px; }
+  .tip { position: absolute; font-size: 11px; padding: 3px 6px; background: rgba(0,0,0,.65); color: #fff; }
+
+  /* 方向 A：暖木牌 */
+  .theme-a { --line: #3b2414; --panel: #f3e2c0; --hi: #fff6df; --shade: #d9bf8f; --ink: #3b2414;
+             --btn: #b5532f; --btn-ink: #fff4dc; --btn-shade: #8a3a1e; --accent: #e08a2c;
+             --slot: #ead3a4; --slot-line: #c9a36a; }
+  /* 方向 B：海风 */
+  .theme-b { --line: #1d3b4a; --panel: #fdf8ec; --hi: #ffffff; --shade: #e3ddca; --ink: #1d3b4a;
+             --btn: #ff7a59; --btn-ink: #ffffff; --btn-shade: #d2553a; --accent: #2bb3a3;
+             --slot: #eaf5f2; --slot-line: #b9dcd5; }
+  .theme-b .hud-title, .theme-b .hud-coins { background: rgba(253, 248, 236, .92); }
+</style>
+</head>
+<body>
+<h1>Token Town 界面草图 v1</h1>
+<p class="note">
+  两版布局相同，只换配色和质感，方便对比。共同改动：地图铺满整屏、建筑放大；信息改成浮在地图上的像素面板；底部是工具栏。
+  地图在 320×180 的小画布上画、再放大 3 倍，所以是真实的像素颗粒。草地、沙滩、河流、房子、树和店铺都是代码画的占位图，正式版会换成 PixelLab 生成的素材。
+  界面字体暂时用系统等宽字体，正式版建议换成开源的中文像素字体（例如 Fusion Pixel，SIL OFL 许可）。
+</p>
+
+<h2>A · 暖木牌</h2>
+<p class="sub">木框、羊皮纸面板、砖红按钮。偏温馨、有手作小店的感觉。</p>
+<div class="screen theme-a px" id="screen-a"></div>
+
+<h2>B · 海风</h2>
+<p class="sub">深海蓝描边、奶白面板、珊瑚色按钮、薄荷绿选中。偏清爽、轻快。</p>
+<div class="screen theme-b px" id="screen-b"></div>
+
+<template id="hud">
+  <canvas width="320" height="180" class="map"></canvas>
+  <div class="pixel-box hud-title">Roberto 的岛<small>世界第 3 天 · 晴</small></div>
+  <div class="pixel-box hud-coins"><span class="coin"></span>40</div>
+  <div class="pixel-box drawer">
+    <h3>建造</h3>
+    <div class="items">
+      <div class="item"><canvas width="16" height="16" data-icon="home"></canvas>住宅 · 20</div>
+      <div class="item"><canvas width="16" height="16" data-icon="tree"></canvas>树 · 5</div>
+      <div class="item sel"><canvas width="16" height="16" data-icon="shop"></canvas>店铺 · 30</div>
+    </div>
+    <div class="plan">
+      <div class="row"><span>住宅 (6,9)</span><span>20</span></div>
+      <div class="row"><span>树 (7,9)</span><span>5</span></div>
+      <div class="row"><span>Fufu Coffee (8,9)</span><span>30</span></div>
+      <div class="row"><span>橘猫拿铁 ×5</span><span>5</span></div>
+      <div class="row total"><span>合计 60</span><span>余 40</span></div>
+      <div class="actions"><span class="btn">确认建造</span><span class="btn ghost">清空</span></div>
+    </div>
+  </div>
+  <div class="pixel-box toast">点草地放置。白色实线框可建，虚线加叉不可建。</div>
+  <div class="pixel-box toolbar">
+    <span class="btn on">🏝 我的岛</span>
+    <span class="btn ghost">🗺 世界地图</span>
+    <span class="btn ghost">🔨 建造</span>
+    <span class="btn ghost off">🎒 背包</span>
+    <span class="btn ghost off">📖 签名簿</span>
+    <span class="btn ghost">📜 岛史</span>
+  </div>
+</template>
+
+<script>
+// ---------- 像素小岛（低分辨率画布） ----------
+const N = 20, TW = 16, TH = 8, OX = 118, OY = 6;
+function rng(seed) { let s = seed; return () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648; }
+const r = rng(7);
+const terrain = [];
+for (let y = 0; y < N; y++) {
+  terrain.push([]);
+  for (let x = 0; x < N; x++) {
+    const dx = 2 * x - (N - 1), dy = 2 * y - (N - 1);
+    const rad = 16 + Math.floor(r() * 3);
+    terrain[y].push(dx * dx + dy * dy <= rad * rad ? 'g' : 's');
+  }
+}
+let rx = 11;
+for (let y = 0; y < N; y++) {
+  rx = Math.max(10, Math.min(13, rx + Math.floor(r() * 3) - 1));
+  for (const x of [rx, rx + 1]) if (terrain[y][x] === 'g') terrain[y][x] = 'r';
+}
+// 紧邻海的草地画成沙滩（只是视觉）
+const at = (x, y) => (terrain[y] && terrain[y][x]) || 's';
+const beach = (x, y) => at(x, y) === 'g' && ['s'].some(t => at(x + 1, y) === t || at(x - 1, y) === t || at(x, y + 1) === t || at(x, y - 1) === t);
+
+function diamond(ctx, cx, top, color) {
+  ctx.fillStyle = color;
+  for (let row = 0; row < TH; row++) {
+    const w = row < TH / 2 ? (row + 1) * 4 : (TH - row) * 4;
+    ctx.fillRect(cx - w / 2, top + row, w, 1);
+  }
+}
+const tileTop = (x, y) => ({ cx: OX + (x - y) * TW / 2, top: OY + (x + y) * TH / 2 });
+
+function drawHome(ctx, cx, top) {
+  const b = top - 6;
+  ctx.fillStyle = '#c98552'; ctx.fillRect(cx - 6, b + 2, 6, 8);
+  ctx.fillStyle = '#a6683c'; ctx.fillRect(cx, b + 2, 6, 8);
+  ctx.fillStyle = '#b5413a'; for (let i = 0; i < 5; i++) ctx.fillRect(cx - 7 + i, b + 2 - i, 15 - 2 * i, 1);
+  ctx.fillStyle = '#8c2e28'; ctx.fillRect(cx, b - 3, 1, 5);
+  ctx.fillStyle = '#ffd27a'; ctx.fillRect(cx - 4, b + 5, 2, 2);
+  ctx.fillStyle = '#5a3a24'; ctx.fillRect(cx + 2, b + 6, 2, 4);
+}
+function drawTree(ctx, cx, top) {
+  const b = top - 4;
+  ctx.fillStyle = '#6b4a2b'; ctx.fillRect(cx - 1, b + 4, 2, 6);
+  ctx.fillStyle = '#2f6b33'; ctx.fillRect(cx - 5, b - 4, 10, 8); ctx.fillRect(cx - 4, b - 6, 8, 12);
+  ctx.fillStyle = '#4c9a45'; ctx.fillRect(cx - 4, b - 5, 6, 5);
+  ctx.fillStyle = '#7cc767'; ctx.fillRect(cx - 3, b - 5, 2, 2);
+}
+function drawShop(ctx, cx, top) {
+  const b = top - 7;
+  ctx.fillStyle = '#7fb7ad'; ctx.fillRect(cx - 7, b + 3, 7, 9);
+  ctx.fillStyle = '#5f978d'; ctx.fillRect(cx, b + 3, 7, 9);
+  for (let i = 0; i < 7; i++) { ctx.fillStyle = i % 2 ? '#f6efe0' : '#d94b45'; ctx.fillRect(cx - 8 + i * 2 + 1, b + 1, 2, 3); }
+  ctx.fillStyle = '#ffd27a'; ctx.fillRect(cx + 1, b + 6, 4, 3);
+  ctx.fillStyle = '#ffe9b0'; ctx.fillRect(cx + 2, b + 7, 1, 1);
+  ctx.fillStyle = '#4b3a2f'; ctx.fillRect(cx - 5, b + 8, 3, 4);
+  ctx.fillStyle = '#3b2414'; ctx.fillRect(cx - 7, b - 3, 14, 4);
+  ctx.fillStyle = '#f6c445'; ctx.fillRect(cx - 5, b - 2, 10, 2);
+}
+
+function drawMap(canvas, t) {
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#2f6f98'; ctx.fillRect(0, 0, 320, 180);
+  // 海面闪光
+  const rs = rng(3);
+  for (let i = 0; i < 70; i++) {
+    const x = Math.floor(rs() * 320), y = Math.floor(rs() * 180), p = Math.floor(rs() * 40);
+    if ((Math.floor(t / 300) + p) % 40 < 6) { ctx.fillStyle = '#7fc4e8'; ctx.fillRect(x, y, 3, 1); }
+  }
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const { cx, top } = tileTop(x, y), k = terrain[y][x];
+    if (k === 's') continue;
+    // 岛边缘的土坡厚度
+    if (at(x, y + 1) === 's' || at(x + 1, y) === 's') { ctx.fillStyle = '#8b5a3c'; ctx.fillRect(cx - 8, top + 4, 16, 4); ctx.fillStyle = '#6e4430'; ctx.fillRect(cx, top + 4, 8, 4); }
+    if (k === 'r') {
+      diamond(ctx, cx, top, '#4fa6d4');
+      if ((y + Math.floor(t / 400)) % 3 === 0) { ctx.fillStyle = '#b8e4f5'; ctx.fillRect(cx - 3, top + 3, 4, 1); }
+    } else if (beach(x, y)) {
+      diamond(ctx, cx, top, (x + y) % 2 ? '#ecd8a0' : '#e4cd92');
+    } else {
+      diamond(ctx, cx, top, (x + y) % 2 ? '#86c35a' : '#7bb851');
+      if ((x * 7 + y * 13) % 5 === 0) { ctx.fillStyle = '#5f9a3e'; ctx.fillRect(cx - 2, top + 3, 1, 2); ctx.fillRect(cx + 1, top + 4, 1, 1); }
+      if ((x * 3 + y * 5) % 11 === 0) { ctx.fillStyle = '#f2e27a'; ctx.fillRect(cx + 3, top + 3, 1, 1); }
+    }
+  }
+  // 选中格（可建：白色实线）
+  const sel = tileTop(7, 12);
+  ctx.fillStyle = '#ffffff';
+  for (let row = 0; row < TH; row++) {
+    const w = row < TH / 2 ? (row + 1) * 4 : (TH - row) * 4;
+    ctx.fillRect(sel.cx - w / 2, sel.top + row, 1, 1); ctx.fillRect(sel.cx + w / 2 - 1, sel.top + row, 1, 1);
+  }
+  // 建筑（按前后顺序）
+  const objs = [['tree', 6, 8], ['tree', 9, 7], ['home', 6, 10], ['tree', 7, 10], ['shop', 8, 10], ['tree', 15, 13], ['tree', 14, 15]];
+  objs.sort((a, b) => a[1] + a[2] - (b[1] + b[2]));
+  for (const [kind, x, y] of objs) {
+    const { cx, top } = tileTop(x, y);
+    ({ home: drawHome, tree: drawTree, shop: drawShop })[kind](ctx, cx, top);
+  }
+}
+
+function drawIcon(canvas, kind) {
+  const ctx = canvas.getContext('2d');
+  ({ home: drawHome, tree: drawTree, shop: drawShop })[kind](ctx, 8, 6);
+}
+
+for (const id of ['screen-a', 'screen-b']) {
+  const host = document.getElementById(id);
+  host.appendChild(document.getElementById('hud').content.cloneNode(true));
+  host.querySelectorAll('[data-icon]').forEach(c => drawIcon(c, c.dataset.icon));
+  const map = host.querySelector('canvas.map');
+  // 店名牌
+  const sign = document.createElement('div');
+  sign.className = 'tip'; sign.textContent = 'Fufu Coffee';
+  const s = tileTop(8, 10); sign.style.left = (s.cx * 3 - 34) + 'px'; sign.style.top = (s.top * 3 - 66) + 'px';
+  host.appendChild(sign);
+  const loop = t => { drawMap(map, t); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

@@ -149,6 +149,11 @@ pub fn apply_spends(balance: u32, spends: &[Spend]) -> Result<u32, RuleError> {
         })
 }
 
+/// 世界日：自纪元起每 86400 秒一天，从第 1 天算起；纪元之前按第 1 天。
+pub fn world_day(epoch_secs: i64, now_secs: i64) -> i64 {
+    (now_secs - epoch_secs).max(0) / 86_400 + 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +181,15 @@ mod tests {
                 available: 50
             })
         );
+    }
+
+    /// 世界日：从 1 起算，每 86400 秒一天；纪元之前按第 1 天。
+    #[test]
+    fn world_day_counts_from_one() {
+        assert_eq!(world_day(0, 0), 1);
+        assert_eq!(world_day(0, 86_399), 1);
+        assert_eq!(world_day(0, 86_400), 2);
+        assert_eq!(world_day(100, 50), 1);
     }
 
     /// 每次备货 1–10 件。

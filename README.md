@@ -36,7 +36,7 @@
    cargo run -p town-server
    ```
 
-   用第一个链接取昵称入驻，就能在 http://127.0.0.1:8080 建造开店。第二个身份请换一个浏览器、无痕窗口，或把链接里的 `127.0.0.1` 换成 `localhost`（两者的 cookie 互不相通），从「世界目录」去对方岛上参观。
+   用第一个链接取昵称入驻，就能在 http://127.0.0.1:8080 建造开店。第二个身份请换一个浏览器、无痕窗口，或把链接里的 `127.0.0.1` 换成 `localhost`（两者的 cookie 互不相通），从「世界地图」去对方岛上参观。地图可按住拖动平移。
 
 **检查**（与 CI 相同）：
 
@@ -64,8 +64,10 @@ cd apps/web && npm test && npm run build
 | `crates/town-core` | 纯规则：地形生成、建造与上架校验、整数经济、事件 |
 | `crates/town-server` | 权威服务端：邀请、会话、命令幂等、事务、岛史；迁移在 `migrations/` |
 | `apps/web` | Vue 3 + Phaser 3 网页，只发命令和渲染 |
-| `assets/ASSETS.md` | 素材清单（M1 的图形全部由代码绘制，暂无素材文件） |
+| `assets/ASSETS.md` | 素材清单：建筑贴图与商品图标由 PixelLab（AI）生成，地形由代码绘制，UI 字体为 Fusion Pixel（OFL） |
 | `CONTRIBUTING.md` | 贡献指南 |
+
+UI 字体为 Fusion Pixel（SIL OFL 1.1），位于 `apps/web/public/fonts/fusion-pixel/`，详见 `assets/ASSETS.md`。
 
 **许可**　尚未确定。[开源与 Steam](docs/release.md) §1 中建议代码用 MIT，素材单独授权。确定版权主体之前，本仓不附 LICENSE 文件。
 
