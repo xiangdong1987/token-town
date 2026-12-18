@@ -82,6 +82,10 @@ export class IslandScene extends Phaser.Scene {
     })
     this.ready = true
     this.redraw()
+    // 字体按需加载：加载完再重绘，地图标签才不会停在回退字体
+    void document.fonts?.load('12px "Fusion Pixel"').then(() => {
+      if (this.sys.isActive()) this.redraw()
+    })
   }
 
   /** 视口变化只重选缩放档位，不动用户的平移位置。 */
@@ -147,7 +151,7 @@ export class IslandScene extends Phaser.Scene {
       paintBuilding(graphicsPainter(g, alpha), b.kind, cx, top)
       if (b.name) {
         const label = this.add
-          .text(cx, top - 14, shortLabel(b.name), { fontSize: '8px', color: '#fff8e8', backgroundColor: '#3b2414cc', padding: { x: 2, y: 1 } })
+          .text(cx, top - 14, shortLabel(b.name), { fontFamily: '"Fusion Pixel", monospace', fontSize: '12px', color: '#fff8e8', backgroundColor: '#3b2414cc', padding: { x: 2, y: 1 } })
           .setOrigin(0.5, 1)
           .setAlpha(alpha)
         this.labels.push(label)

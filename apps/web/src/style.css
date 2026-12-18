@@ -1,22 +1,27 @@
 /* 暖木牌主题（草图 A · .theme-a） */
+@font-face {
+  font-family: 'Fusion Pixel';
+  src: url('/fonts/fusion-pixel/fusion-pixel-12px-proportional-zh_hans.otf.woff2') format('woff2');
+  font-display: swap;
+}
 :root {
   --line: #3b2414; --panel: #f3e2c0; --hi: #fff6df; --shade: #d9bf8f; --ink: #3b2414;
   --btn: #b5532f; --btn-ink: #fff4dc; --btn-shade: #8a3a1e; --accent: #e08a2c;
   --slot: #ead3a4; --slot-line: #c9a36a;
   --sea: #2f6f98;
   --bad: #b3261e;
-  font-family: 'Courier New', ui-monospace, SFMono-Regular, Menlo, 'PingFang SC', 'Microsoft YaHei', monospace;
-  font-weight: 700;
-  letter-spacing: 0.5px;
+  font-family: 'Fusion Pixel', 'Courier New', ui-monospace, SFMono-Regular, Menlo, 'PingFang SC', 'Microsoft YaHei', monospace;
+  font-size: 12px;
+  font-synthesis: none;
   color: var(--ink);
   background: var(--sea);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
 h1, h3, h4 { margin: 0 0 10px; }
-h1 { font-size: 20px; }
-h3 { font-size: 14px; }
-h4 { font-size: 13px; margin-top: 14px; }
+h1 { font-size: 24px; font-weight: 400; }
+h3 { font-size: 12px; font-weight: 400; }
+h4 { font-size: 12px; font-weight: 400; margin-top: 14px; }
 p { margin: 8px 0; }
 
 /* 像素描边：用阶梯阴影做出直角像素边框 */
@@ -28,7 +33,7 @@ p { margin: 8px 0; }
   color: var(--ink);
 }
 
-button { font: inherit; letter-spacing: inherit; border: 0; border-radius: 0; margin: 0; cursor: pointer; }
+button { font: inherit; border: 0; border-radius: 0; margin: 0; cursor: pointer; }
 .btn {
   white-space: nowrap;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px;

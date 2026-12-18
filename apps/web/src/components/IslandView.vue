@@ -369,26 +369,26 @@ async function copyLink() {
 .stage { position: absolute; inset: 0; background: var(--sea); }
 .game > .pixel-box { position: absolute; z-index: 1; }
 
-.hud-title { left: 20px; top: 20px; padding: 8px 14px; font-size: 15px; max-width: calc(100vw - 180px); }
+.hud-title { left: 20px; top: 20px; padding: 8px 14px; font-size: 12px; max-width: calc(100vw - 180px); }
 .hud-title .owner { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-.hud-title small { display: block; font-size: 11px; opacity: .7; font-weight: 600; }
-.tag { margin-left: 8px; font-size: 11px; padding: 1px 6px; background: var(--line); color: var(--btn-ink); vertical-align: middle; }
-.hud-coins { right: 20px; top: 20px; padding: 8px 14px; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+.hud-title small { display: block; font-size: 12px; opacity: .7; }
+.tag { margin-left: 8px; font-size: 12px; padding: 1px 6px; background: var(--line); color: var(--btn-ink); vertical-align: middle; }
+.hud-coins { right: 20px; top: 20px; padding: 8px 14px; font-size: 24px; display: flex; align-items: center; gap: 8px; }
 .coin { width: 16px; height: 16px; background: #f6c445; box-shadow: inset -3px -3px 0 #c98a1b, inset 3px 3px 0 #fff1a8; }
 
 .drawer {
-  right: 20px; top: 84px; width: 272px; padding: 14px; font-size: 13px;
+  right: 20px; top: 84px; width: 272px; padding: 14px; font-size: 12px;
   max-height: calc(100vh - 84px - 104px); overflow-y: auto; overscroll-behavior: contain;
 }
 .drawer section + section, .shop + section { margin-top: 12px; }
-.close { position: absolute; right: 8px; top: 6px; background: none; color: var(--ink); font-size: 18px; line-height: 1; padding: 2px 6px; }
+.close { position: absolute; right: 8px; top: 6px; background: none; color: var(--ink); font-size: 24px; line-height: 1; padding: 2px 6px; }
 .shop { padding: 0 0 12px; margin-bottom: 12px; border-bottom: 3px dashed var(--slot-line); }
 .shop-name { margin: 0 22px 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--btn); }
 .shop p { margin: 4px 0; }
 
 .items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
 .item {
-  white-space: nowrap; font-size: 11px; text-align: center; padding: 8px 4px 6px; color: var(--ink);
+  white-space: nowrap; font-size: 12px; text-align: center; padding: 8px 4px 6px; color: var(--ink);
   background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
 }
 .item.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
@@ -401,7 +401,7 @@ async function copyLink() {
 .plan .row { display: flex; gap: 8px; align-items: baseline; }
 .plan .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan .row.bad { color: var(--bad); }
-.plan .total { margin-top: 6px; font-size: 14px; justify-content: space-between; }
+.plan .total { margin-top: 6px; font-size: 12px; justify-content: space-between; }
 .remove { background: none; color: var(--btn); padding: 0 2px; }
 .plan .actions { margin-top: 12px; display: flex; gap: 12px; }
 
@@ -409,14 +409,14 @@ async function copyLink() {
 .list li { padding: 6px 0; border-bottom: 2px dashed var(--slot-line); overflow-wrap: anywhere; }
 
 .toast { left: 20px; bottom: 96px; padding: 8px 12px; font-size: 12px; max-width: 300px; }
-.toolbar { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 12px; display: flex; gap: 12px; font-size: 13px; }
+.toolbar { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 12px; display: flex; gap: 12px; font-size: 12px; }
 
 @media (max-width: 860px) {
   .hud-title { left: 12px; top: 12px; }
   .hud-coins { right: 12px; top: 12px; }
   .drawer { left: 12px; right: 12px; top: 76px; width: auto; max-height: 45vh; }
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }
-  .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 8px; padding: 8px; font-size: 11px; }
+  .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 8px; padding: 8px; font-size: 12px; }
   .toolbar .btn { flex-direction: column; gap: 2px; padding: 4px 2px; flex: 1; min-width: 0; }
 }
 </style>

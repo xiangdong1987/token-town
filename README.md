@@ -67,6 +67,8 @@ cd apps/web && npm test && npm run build
 | `assets/ASSETS.md` | 素材清单（M1 的图形全部由代码绘制，暂无素材文件） |
 | `CONTRIBUTING.md` | 贡献指南 |
 
+UI 字体为 Fusion Pixel（SIL OFL 1.1），位于 `apps/web/public/fonts/fusion-pixel/`，详见 `assets/ASSETS.md`。
+
 **许可**　尚未确定。[开源与 Steam](docs/release.md) §1 中建议代码用 MIT，素材单独授权。确定版权主体之前，本仓不附 LICENSE 文件。
 
 ## 决策记录
