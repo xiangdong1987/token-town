@@ -3,7 +3,16 @@
 // 提案里的文字来自 AI / 其他玩家，一律按文本插值显示。
 import { computed, ref } from 'vue'
 import { ApiError, type Proposal, api } from '../api'
-import { countdown, formatTime, proposalBalanceAfter, proposalErrorText, proposalLines, proposalTitle, proposalTotal } from '../proposals'
+import {
+  type NoteContext,
+  countdown,
+  formatTime,
+  proposalBalanceAfter,
+  proposalErrorText,
+  proposalLines,
+  proposalTitle,
+  proposalTotal,
+} from '../proposals'
 
 const props = defineProps<{
   proposal: Proposal
@@ -13,8 +22,10 @@ const props = defineProps<{
   canWrite: boolean
   /** 正在显示的岛。 */
   islandId: number
-  /** 某条岛史的说明（手记提案用）。 */
-  about?: (seq: number) => string | null
+  /** 玩家自己的岛。 */
+  ownIslandId?: number | null
+  /** 某岛某条岛史的说明（手记提案用）。 */
+  about?: NoteContext['about']
 }>()
 const emit = defineEmits<{
   /** 确认 / 拒绝结束。ok：成功；text：给玩家看的结果。 */
@@ -23,7 +34,11 @@ const emit = defineEmits<{
 }>()
 
 const busy = ref(false)
-const lines = computed(() => proposalLines(props.proposal, props.about))
+/** 已成功确认 / 拒绝：等列表重读把卡拿掉之前保持禁用。 */
+const done = ref(false)
+const lines = computed(() =>
+  proposalLines(props.proposal, { shownIslandId: props.islandId, ownIslandId: props.ownIslandId, about: props.about }),
+)
 const total = computed(() => proposalTotal(props.proposal))
 const after = computed(() => proposalBalanceAfter(props.proposal, props.balance))
 const left = computed(() => countdown(props.proposal.expiresAt, props.nowMs))
@@ -33,11 +48,12 @@ const targetIsland = computed(() =>
 )
 
 async function confirm() {
-  if (busy.value || !left.value) return
+  if (busy.value || done.value || !left.value) return
   busy.value = true
   const p = props.proposal
   try {
     await api.confirmProposal(p.id, p.digest)
+    done.value = true
     emit('settled', true, `已执行 AI 方案「${proposalTitle(p)}」`, p)
   } catch (e) {
     emit('settled', false, e instanceof ApiError ? proposalErrorText(e.code, e.message) : '网络中断，请看列表确认方案是否已执行', p)
@@ -47,11 +63,12 @@ async function confirm() {
 }
 
 async function reject() {
-  if (busy.value) return
+  if (busy.value || done.value) return
   busy.value = true
   const p = props.proposal
   try {
     await api.rejectProposal(p.id)
+    done.value = true
     emit('settled', true, '已拒绝这个方案，没有花费任何东西', p)
   } catch (e) {
     emit('settled', false, e instanceof ApiError ? proposalErrorText(e.code, e.message) : '网络中断，请看列表确认方案状态', p)
@@ -91,10 +108,10 @@ async function reject() {
     </p>
 
     <div v-if="canWrite" class="actions">
-      <button class="btn" :disabled="busy || !left" data-testid="proposal-confirm" @click="confirm">
+      <button class="btn" :disabled="busy || done || !left" data-testid="proposal-confirm" @click="confirm">
         {{ busy ? '处理中…' : total > 0 ? `确认 · 花 ${total} 币` : '确认' }}
       </button>
-      <button class="btn ghost" :disabled="busy" data-testid="proposal-reject" @click="reject">拒绝</button>
+      <button class="btn ghost" :disabled="busy || done" data-testid="proposal-reject" @click="reject">拒绝</button>
     </div>
     <p v-else class="muted">回放中只能看，回到现在才能确认或拒绝。</p>
   </article>

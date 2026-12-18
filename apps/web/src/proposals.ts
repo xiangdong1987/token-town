@@ -26,10 +26,21 @@ export function proposalTitle(p: Proposal): string {
   return p.kind === 'buy' ? '购买' : '写手记'
 }
 
+/** 手记提案的上下文：正在显示哪座岛、自己的岛，以及查某岛某条岛史说明的函数。 */
+export interface NoteContext {
+  /** 正在显示的岛。 */
+  shownIslandId?: number | null
+  /** 玩家自己的岛。 */
+  ownIslandId?: number | null
+  /** 某岛第 seq 条岛史的说明；没读到该岛岛史时返回 null。 */
+  about?: (islandId: number, seq: number) => string | null
+}
+
 /**
- * 逐项说明。about 可选：给出某条岛史的说明（用于手记「写给哪件事」），没有时只显示序号。
+ * 逐项说明。手记「写给哪件事」只在方案所指的岛正显示、且查得到那条岛史时附上说明，
+ * 否则写明是哪座岛的第几条。
  */
-export function proposalLines(p: Proposal, about?: (seq: number) => string | null): ProposalLine[] {
+export function proposalLines(p: Proposal, ctx: NoteContext = {}): ProposalLine[] {
   switch (p.kind) {
     case 'apply':
       return p.payload.actions.map((a, i) => ({ text: describeAction(a), cost: p.preview.costs[i] ?? null }))
@@ -39,10 +50,12 @@ export function proposalLines(p: Proposal, about?: (seq: number) => string | nul
       return [{ text: `在 ${v.sellerNickname} 的${shop}买「${v.productName}」× 1`, cost: v.price }]
     }
     case 'note': {
-      const seq = p.payload.aboutSeq
-      const what = about?.(seq)
+      const { islandId, aboutSeq: seq } = p.payload
+      const shown = ctx.shownIslandId === islandId
+      const what = shown ? ctx.about?.(islandId, seq) : null
+      const place = shown ? '' : ctx.ownIslandId === islandId ? '我的岛' : `岛 #${islandId} `
       return [
-        { text: `写给第 ${seq} 条岛史${what ? `：${what}` : ''}`, cost: null },
+        { text: `写给${place}第 ${seq} 条岛史${what ? `：${what}` : ''}`, cost: null },
         { text: p.payload.text, cost: null },
       ]
     }

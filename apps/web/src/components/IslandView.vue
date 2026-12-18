@@ -278,6 +278,8 @@ async function runPreview() {
 
 function onTile(x: number, y: number) {
   if (!isOwner.value || !canWrite.value || !tool.value) return
+  // 方案面板打开时地图上是 AI 的预览，不接受玩家放置
+  if (drawerOpen.value && panel.value === 'ai') return
   if (tool.value === 'shop' && !shopName.value.trim()) {
     notice.value = '先在建造面板填写店名，再点地块放店铺'
     return
@@ -536,13 +538,16 @@ async function loadProposals() {
 
 /** 打开「AI 提的方案」面板（已打开则保持）。 */
 function openProposals() {
+  // 预览的建筑与玩家自己的放置互不干扰：打开方案面板时收起建造工具
+  tool.value = null
   panel.value = 'ai'
   drawerOpen.value = true
 }
 
 /** 提案的手记写给哪条岛史：本岛岛史里找得到就给出说明。 */
-function aboutSeq(seq: number): string | null {
-  const e = eventsIsland === props.islandId ? events.value.find((x) => x.seq === seq) : undefined
+function aboutSeq(islandId: number, seq: number): string | null {
+  if (islandId !== props.islandId || eventsIsland !== islandId) return null
+  const e = events.value.find((x) => x.seq === seq)
   return e ? describeEvent(e.payload) : null
 }
 
@@ -651,7 +656,7 @@ async function copyLink() {
         data-testid="claim-daily"
         @click="claimDaily"
       >
-        领委托 +5
+        <span class="full">领委托 +5</span><span class="short">委托</span>
       </button>
       <button
         v-if="pending.length"
@@ -660,7 +665,7 @@ async function copyLink() {
         data-testid="proposals-badge"
         @click="openProposals"
       >
-        AI 方案 {{ pending.length }}
+        <span class="full">AI 方案 {{ pending.length }}</span><span class="short">AI {{ pending.length }}</span>
       </button>
     </div>
 
@@ -802,6 +807,7 @@ async function copyLink() {
           :now-ms="nowMs"
           :can-write="canWrite"
           :island-id="islandId"
+          :own-island-id="me.member?.islandId ?? null"
           :about="aboutSeq"
           @settled="onProposalSettled"
           @visit="(id) => emit('navigate', id)"
@@ -909,12 +915,12 @@ async function copyLink() {
     <nav class="pixel-box toolbar">
       <button v-if="isOwner" class="btn on" @click="goHome"><span aria-hidden="true">🏝</span>我的岛</button>
       <button v-else class="btn ghost" @click="goHome"><span aria-hidden="true">🏠</span>回家</button>
-      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span>世界地图</button>
+      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span><span class="full">世界地图</span><span class="short">地图</span></button>
       <button v-if="isOwner && canWrite" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span aria-hidden="true">🔨</span>建造</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'bag' }" data-testid="open-bag" @click="openPanel('bag')"><span aria-hidden="true">🎒</span>背包</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'guestbook' }" data-testid="open-guestbook" @click="openPanel('guestbook')"><span aria-hidden="true">📖</span>签名簿</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" data-testid="open-history" @click="openPanel('history')"><span aria-hidden="true">📜</span>岛史</button>
-      <button class="btn ghost" :class="{ on: agentOpen }" data-testid="open-agent" @click="agentOpen = true"><span aria-hidden="true">🤖</span>连接 AI</button>
+      <button class="btn ghost" :class="{ on: agentOpen }" data-testid="open-agent" @click="agentOpen = true"><span aria-hidden="true">🤖</span><span class="full">连接 AI</span><span class="short">AI</span></button>
     </nav>
   </div>
 </template>
@@ -976,6 +982,7 @@ async function copyLink() {
 .badge { display: inline-block; margin-right: 6px; padding: 1px 6px; background: var(--accent); color: var(--btn-ink); }
 .daily, .ai-badge { font-size: 12px; padding: 4px 8px; margin-left: 4px; }
 .ai-badge { background: var(--accent); }
+.short { display: none; }
 
 .plan { border-top: 3px dashed var(--slot-line); margin-top: 12px; padding-top: 10px; line-height: 1.8; }
 .plan .row { display: flex; gap: 8px; align-items: baseline; }
@@ -1013,15 +1020,20 @@ async function copyLink() {
 
 @media (max-width: 860px) {
   .hud-title { left: 12px; top: 12px; max-width: calc(100vw - 190px); }
-  .hud-title.narrow { max-width: calc(100vw - 290px); }
-  .hud-title.narrower { max-width: calc(100vw - 390px); }
+  /* 窄屏按钮用短文字，标题至少留 100px */
+  .full { display: none; }
+  .short { display: inline; }
+  .hud-title.narrow { max-width: max(100px, calc(100vw - 250px)); }
+  .hud-title.narrower { max-width: max(100px, calc(100vw - 300px)); }
+  .hud-coins { padding: 8px 10px; gap: 6px; }
+  .daily, .ai-badge { padding: 4px 6px; margin-left: 0; }
   .hud-coins { right: 12px; top: 12px; }
   .drawer { left: 12px; right: 12px; top: 100px; width: auto; max-height: 45vh; }
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }
   /* 窄屏抽屉占上半屏，横幅放在工具栏上方，提示再往上让 */
   .game > .replay-pos { left: 12px; right: 12px; top: auto; bottom: 92px; max-width: none; }
   .toast.lifted { bottom: 180px; }
-  .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 8px; padding: 8px; font-size: 12px; }
-  .toolbar .btn { flex-direction: column; gap: 2px; padding: 4px 2px; flex: 1; min-width: 0; }
+  .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 6px; padding: 8px; font-size: 12px; }
+  .toolbar .btn { flex-direction: column; gap: 2px; padding: 4px 0; flex: 1 1 0; min-width: 0; overflow: hidden; }
 }
 </style>

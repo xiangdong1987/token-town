@@ -91,6 +91,11 @@ function close() {
   emit('close')
 }
 
+/** 点遮罩关闭；正显示令牌时不关，免得误点丢掉它（只能点 × 或「我已保存」）。 */
+function onScrim() {
+  if (!created.value) close()
+}
+
 function selectAll(e: Event) {
   ;(e.target as HTMLInputElement).select()
 }
@@ -100,7 +105,7 @@ onBeforeUnmount(forgetToken)
 </script>
 
 <template>
-  <div class="scrim" @click.self="close">
+  <div class="scrim" @click.self="onScrim">
     <div class="pixel-box dialog" role="dialog" aria-modal="true" aria-labelledby="agent-title" data-testid="agent-panel">
       <button class="close" aria-label="关闭" @click="close">×</button>
       <h3 id="agent-title">连接 AI</h3>

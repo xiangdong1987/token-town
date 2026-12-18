@@ -96,11 +96,20 @@ describe('proposal 展示', () => {
   })
 
   it('手记提案显示写给哪条岛史与正文，不花钱', () => {
-    expect(proposalLines(note)).toEqual([
+    expect(proposalLines(note, { shownIslandId: 7 })).toEqual([
       { text: '写给第 4 条岛史', cost: null },
       { text: '开张那天下着雨', cost: null },
     ])
-    expect(proposalLines(note, (seq) => (seq === 4 ? '「猫咖」开张' : null))[0].text).toBe('写给第 4 条岛史：「猫咖」开张')
+    const about = (island: number, seq: number) => (island === 7 && seq === 4 ? '「猫咖」开张' : '别的岛的事')
+    expect(proposalLines(note, { shownIslandId: 7, ownIslandId: 7, about })[0].text).toBe('写给第 4 条岛史：「猫咖」开张')
+  })
+
+  it('手记方案所指的岛不在显示时，不借用当前岛的岛史说明', () => {
+    const about = () => '当前岛第 4 条'
+    expect(proposalLines(note, { shownIslandId: 9, ownIslandId: 7, about })[0].text).toBe('写给我的岛第 4 条岛史')
+    expect(proposalLines(note, { shownIslandId: 9, ownIslandId: 3, about })[0].text).toBe('写给岛 #7 第 4 条岛史')
+    // 正显示该岛但岛史还没读到
+    expect(proposalLines(note, { shownIslandId: 7, about: () => null })[0].text).toBe('写给第 4 条岛史')
     expect(proposalTotal(note)).toBe(0)
     expect(proposalBalanceAfter(note, 30)).toBe(30)
   })
