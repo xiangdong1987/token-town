@@ -32,6 +32,10 @@ export interface Island {
     listingVersion: number | null
   } | null
   prices: { home: number; tree: number; shop: number; restockUnit: number }
+  /** 回放快照才有：第几条事件之后的状态。 */
+  replayAtSeq?: number
+  /** 回放快照才有，恒为 true：不能据此下任何命令。 */
+  readOnly?: boolean
 }
 
 export interface IslandSummary {
@@ -40,11 +44,48 @@ export interface IslandSummary {
   shopName: string | null
 }
 
+/** 玩家写下的文字（留言、手记）。被隐藏或屏蔽时 text 已是占位符、hidden 为 true。 */
+export interface ContentRef {
+  id: number
+  kind: 'note' | 'message'
+  author: string
+  text: string
+  hidden: boolean
+}
+
 export interface IslandEvent {
   seq: number
   occurredAt: string
   actor: string
   payload: EventPayload
+  /** note_written / message_left 才有。 */
+  content?: ContentRef
+}
+
+export interface GuestbookItem {
+  id: number
+  author: string
+  text: string
+  hidden: boolean
+  createdAt: string
+}
+
+export interface ChronicleItem {
+  eventId: number
+  islandId: number
+  ownerNickname: string
+  type: 'first_home' | 'first_shop' | 'first_sale'
+  occurredAt: string
+  text: string
+}
+
+/** 离线摘要：已读之后别人在自己岛上做的事。还没入驻时 islandId 为 null。 */
+export interface Summary {
+  islandId: number | null
+  lastReadSeq: number
+  currentSeq: number
+  counts: Partial<Record<string, number>>
+  recent: IslandEvent[]
 }
 
 export interface Preview {
@@ -124,6 +165,48 @@ export const api = {
     request<BuyResult>('POST', '/commands', { type: 'buy', listingId, expectedListingVersion, expectedPrice }, key),
   claimDaily: (key: string) => request<{ balance: number }>('POST', '/commands', { type: 'claim_daily' }, key),
   inventory: () => request<{ items: InventoryItem[] }>('GET', '/inventory'),
+  /** 第 seq 条事件之后的只读快照。 */
+  islandAt: (id: number, seq: number) => request<Island>('GET', `/islands/${id}?atSeq=${seq}`),
+  /** 岛史一页（最多 50 条），afterSeq 之后。 */
+  eventsAfter: (id: number, afterSeq: number) =>
+    request<{ events: IslandEvent[] }>('GET', `/islands/${id}/events?afterSeq=${afterSeq}`),
+  /** 签名簿一页（新到旧，最多 50 条）；before 为上一页最后一条的编号。 */
+  guestbook: (id: number, before?: number) =>
+    request<{ items: GuestbookItem[] }>('GET', `/islands/${id}/guestbook${before ? `?before=${before}` : ''}`),
+  /** 世界镇志一页（新到旧，最多 50 条）；before 为上一页最后一条的事件编号。 */
+  chronicle: (before?: number) => request<{ items: ChronicleItem[] }>('GET', `/chronicle${before ? `?before=${before}` : ''}`),
+  summary: () => request<Summary>('GET', '/me/summary'),
+  /** 标记读到第几条；只增不减，天然幂等。 */
+  markRead: (id: number, seq: number) => request<{ lastSeq: number }>('POST', `/islands/${id}/read`, { seq }),
+  writeNote: (key: string, islandId: number, aboutSeq: number, text: string) =>
+    request<{ contentId: number; version: number }>('POST', '/commands', { type: 'write_note', islandId, aboutSeq, text }, key),
+  leaveMessage: (key: string, islandId: number, text: string) =>
+    request<{ contentId: number; version: number }>('POST', '/commands', { type: 'leave_message', islandId, text }, key),
+  hideMessage: (key: string, contentId: number) =>
+    request<{ contentId: number; hidden: true }>('POST', '/commands', { type: 'hide_message', contentId }, key),
+  report: (key: string, contentId: number) =>
+    request<{ contentId: number; reported: true }>('POST', '/commands', { type: 'report', contentId }, key),
+}
+
+/** 一页岛史的条数上限（与服务端一致）。 */
+export const EVENTS_PAGE = 50
+/** 签名簿、镇志一页的条数上限（与服务端一致）。 */
+export const LIST_PAGE = 50
+
+/** 读完整部岛史：按页往后取，直到某页不满。 */
+export async function allEvents(id: number): Promise<IslandEvent[]> {
+  const all: IslandEvent[] = []
+  for (let page = 0; page < 200; page++) {
+    const batch = (await api.eventsAfter(id, all.length ? all[all.length - 1].seq : 0)).events
+    all.push(...batch)
+    if (batch.length < EVENTS_PAGE) break
+  }
+  return all
+}
+
+/** 文本规则与服务端一致：去首尾空白后按字符（码点）计数。 */
+export function textLength(text: string): number {
+  return [...text.trim()].length
 }
 
 /** 新的幂等键。同一次确认的重试必须复用同一个键。 */
