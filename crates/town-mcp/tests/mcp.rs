@@ -51,7 +51,11 @@ async fn setup() -> Env {
         db_url,
         pool,
         base: format!("http://{addr}"),
-        http: reqwest::Client::new(),
+        http: {
+            // 测试自己的 HTTP 客户端也走 ring（town-mcp 不带默认加密实现）。
+            town_mcp::client::install_tls_provider();
+            reqwest::Client::new()
+        },
         server,
     }
 }
@@ -162,7 +166,7 @@ async fn grant(env: &Env, cookie: &str, scope: &str) -> String {
 /// 进程内连上 town-mcp 的工具服务（内存管道）。
 async fn connect(env: &Env, token: &str) -> RunningService<RoleClient, ()> {
     let (server_io, client_io) = tokio::io::duplex(1 << 16);
-    let client = TownClient::new(&env.base, Arc::new(StaticToken::new(token)));
+    let client = TownClient::new(&env.base, Arc::new(StaticToken::new(token))).unwrap();
     let tools = TownTools::new(client);
     tokio::spawn(async move {
         if let Ok(running) = tools.serve(server_io).await {
@@ -273,6 +277,7 @@ async fn mcp_tools_end_to_end() {
             "list_islands",
             "propose_actions",
             "propose_buy",
+            "propose_note",
         ]
     );
     for t in &tools {
@@ -336,6 +341,16 @@ async fn mcp_tools_end_to_end() {
     let proposal_id = proposal["id"].clone();
     assert!(proposal["digest"].is_string());
 
+    // 服务器的规则错误原样变成工具错误（带 code）。放在待确认满 3 个之前。
+    let (is_error, body, text) = call(
+        &mcp,
+        "propose_actions",
+        json!({"islandId": a_island, "expectedVersion": 9, "maxSpend": 100, "actions": sample_actions()}),
+    )
+    .await;
+    assert!(is_error, "{text}");
+    assert_eq!(body["error"]["code"], "STATE_CHANGED", "{text}");
+
     // get_proposal：能查到同一个提案。
     let got = call_ok(&mcp, "get_proposal", json!({"proposalId": proposal_id})).await;
     assert_eq!(got["id"], proposal_id);
@@ -350,18 +365,63 @@ async fn mcp_tools_end_to_end() {
     )
     .await;
     assert_eq!(buy["status"], "pending", "{buy}");
+    // propose_note：给自己岛的第 1 条事件（入驻）写手记，同样待确认，预览里有正文。
+    let note = call_ok(
+        &mcp,
+        "propose_note",
+        json!({"islandId": a_island, "aboutSeq": 1, "text": "今天搬来了小岛"}),
+    )
+    .await;
+    assert_eq!(note["status"], "pending", "{note}");
+    assert_eq!(note["preview"]["text"], ext("今天搬来了小岛"), "{note}");
+    assert_eq!(note["preview"]["aboutSeq"], 1);
+    assert_eq!(note["preview"]["spent"], 0);
+    let got = call_ok(&mcp, "get_proposal", json!({"proposalId": note["id"]})).await;
+    assert_eq!(got["kind"], "note");
+    assert_eq!(got["payload"]["text"], ext("今天搬来了小岛"));
     let me = call_ok(&mcp, "get_me", json!({})).await;
     assert_eq!(me["member"]["balance"], balance, "提案不扣钱");
-
-    // 服务器的规则错误原样变成工具错误（带 code）。
+    // 已有 3 个待确认：第 4 个被服务器拒绝。
     let (is_error, body, text) = call(
         &mcp,
-        "propose_actions",
-        json!({"islandId": a_island, "expectedVersion": 9, "maxSpend": 100, "actions": sample_actions()}),
+        "propose_note",
+        json!({"islandId": a_island, "aboutSeq": 1, "text": "再写一段"}),
     )
     .await;
     assert!(is_error, "{text}");
-    assert_eq!(body["error"]["code"], "STATE_CHANGED", "{text}");
+    assert_eq!(body["error"]["code"], "TOO_MANY_PROPOSALS", "{text}");
+
+    // 浏览器里真实买一件：两座岛的成交事件里买家、卖家、店名都标成外部数据。
+    command(
+        &env,
+        &alice,
+        "buy",
+        json!({"type": "buy", "listingId": listing_id,
+               "expectedListingVersion": island["shop"]["listingVersion"], "expectedPrice": 5}),
+    )
+    .await;
+    let trade = |history: &Value, kind: &str| -> Value {
+        history["events"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["payload"]["type"] == kind)
+            .unwrap_or_else(|| panic!("没有 {kind} 事件：{history}"))["payload"]
+            .clone()
+    };
+    let seller_side = call_ok(&mcp, "get_island_history", json!({"islandId": b_island})).await;
+    let sold = trade(&seller_side, "sold");
+    assert_eq!(sold["buyer"], ext("阿橘"), "{sold}");
+    assert_eq!(sold["name"], ext("橘猫拿铁"), "{sold}");
+    let buyer_side = call_ok(&mcp, "get_island_history", json!({"islandId": a_island})).await;
+    let bought = trade(&buyer_side, "bought");
+    assert_eq!(bought["seller"], ext("小布"), "{bought}");
+    assert_eq!(bought["shop"], ext("Fufu Coffee"), "{bought}");
+    assert_eq!(bought["name"], ext("橘猫拿铁"), "{bought}");
+    // 岛上的 shop 仍是对象，只有里面的名字被包裹。
+    let island = call_ok(&mcp, "get_island", json!({"islandId": b_island})).await;
+    assert_eq!(island["shop"]["name"], ext("Fufu Coffee"));
+    assert_eq!(island["shop"]["listing"]["stock"], 4);
 
     // T08 补测：被隐藏的留言经 MCP 读岛史与签名簿时只有占位符，原文不出现。
     let (is_error, history, text) =

@@ -30,6 +30,10 @@ const PLAYER_TEXT_KEYS: &[&str] = &[
     "author",
     "actor",
     "label",
+    // 成交事件：sold.buyer、bought.seller、bought.shop（岛上 `shop` 是对象，只包字符串所以不受影响）。
+    "buyer",
+    "seller",
+    "shop",
 ];
 
 /// 包玩家文字用的字段名。
@@ -162,6 +166,17 @@ pub struct ProposeBuyArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct ProposeNoteArgs {
+    /// 自己的岛编号（get_me 的 member.islandId）。
+    pub island_id: i64,
+    /// 手记挂在本岛第几条事件上（get_island_history 的 seq）。
+    pub about_seq: i64,
+    /// 手记正文，纯文本。
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct GetProposalArgs {
     /// 提案编号（propose_actions / propose_buy 返回的 id）。
     pub proposal_id: i64,
@@ -224,7 +239,7 @@ impl TownTools {
         name = "get_island_history",
         description = concat!(
             "查看一座岛的历史：events 为岛史事件（每页最多 50 条，可用 afterSeq 翻页；留言、手记事件附带 content），",
-            "guestbook 为签名簿最新一页留言。被隐藏或屏蔽的内容只显示占位符。",
+            "guestbook 总是签名簿最新的一页留言（不随 afterSeq 翻页）。被隐藏或屏蔽的内容只显示占位符。",
             external_note!()
         )
     )]
@@ -295,6 +310,25 @@ impl TownTools {
             "kind": "buy",
             "listingId": args.listing_id,
             "expectedPrice": args.expected_price,
+        });
+        respond(self.client.propose(&body).await)
+    }
+
+    #[tool(
+        name = "propose_note",
+        description = concat!(
+            "为玩家自己的岛提交一段岛主手记的提案（例如开张故事），挂在本岛第 aboutSeq 条事件上；不花钱。",
+            "确认后以玩家本人的名义写入岛史。",
+            confirm_note!(),
+            external_note!()
+        )
+    )]
+    async fn propose_note(&self, Parameters(args): Parameters<ProposeNoteArgs>) -> CallToolResult {
+        let body = json!({
+            "kind": "note",
+            "islandId": args.island_id,
+            "aboutSeq": args.about_seq,
+            "text": args.text,
         });
         respond(self.client.propose(&body).await)
     }
@@ -414,6 +448,131 @@ mod tests {
         );
     }
 
+    /// 每种岛史事件的一个实例。match 不带通配：town-core 新增事件类型时这里编译失败，
+    /// 逼着检查新字段是否带玩家文字。
+    fn every_event() -> Vec<town_core::island::EventPayload> {
+        use town_core::Kind;
+        use town_core::island::{EventPayload as E, Icon};
+        let all = vec![
+            E::Settled {
+                nickname: "p1".into(),
+                balance: 100,
+            },
+            E::Built {
+                kind: Kind::Shop,
+                x: 1,
+                y: 2,
+                name: Some("p2".into()),
+            },
+            E::ShopOpened { name: "p3".into() },
+            E::Listed {
+                name: "p4".into(),
+                icon: Icon::Coffee,
+                price: 5,
+                stock: 5,
+            },
+            E::Restocked { added: 1, stock: 2 },
+            E::PriceChanged { from: 5, to: 6 },
+            E::Sold {
+                purchase_id: 1,
+                buyer: "p5".into(),
+                name: "p6".into(),
+                price: 5,
+            },
+            E::Bought {
+                purchase_id: 1,
+                seller: "p7".into(),
+                shop: "p8".into(),
+                name: "p9".into(),
+                price: 5,
+            },
+            E::NoteWritten {
+                content_id: 1,
+                about_seq: 1,
+            },
+            E::MessageLeft { content_id: 1 },
+        ];
+        let mut seen = [false; 10];
+        for e in &all {
+            let i = match e {
+                E::Settled { .. } => 0,
+                E::Built { .. } => 1,
+                E::ShopOpened { .. } => 2,
+                E::Listed { .. } => 3,
+                E::Restocked { .. } => 4,
+                E::PriceChanged { .. } => 5,
+                E::Sold { .. } => 6,
+                E::Bought { .. } => 7,
+                E::NoteWritten { .. } => 8,
+                E::MessageLeft { .. } => 9,
+            };
+            seen[i] = true;
+        }
+        assert!(seen.iter().all(|s| *s), "每种事件都要有样本");
+        all
+    }
+
+    /// 结构性字符串（枚举值）：事件类型、建筑种类、图标。其余字符串都必须被包裹。
+    const STRUCTURAL: &[&str] = &["type", "kind", "icon"];
+
+    fn unwrapped_strings(v: &Value, key: &str, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) if !STRUCTURAL.contains(&key) => out.push(format!("{key}={s}")),
+            Value::Object(m) => {
+                if m.len() == 1 && m.get(EXTERNAL_KEY).is_some_and(Value::is_string) {
+                    return;
+                }
+                for (k, v) in m {
+                    unwrapped_strings(v, k, out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| unwrapped_strings(v, key, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_event_payload_string_is_wrapped() {
+        for event in every_event() {
+            let raw = serde_json::to_value(&event).unwrap();
+            let wrapped = mark_external(raw.clone());
+            let mut leaks = Vec::new();
+            unwrapped_strings(&wrapped, "", &mut leaks);
+            assert!(leaks.is_empty(), "{raw} 有未包裹的玩家文字：{leaks:?}");
+        }
+    }
+
+    #[test]
+    fn trade_events_and_previews_are_wrapped() {
+        let out = mark_external(json!({
+            "sold": { "type": "sold", "buyer": "阿橘", "name": "橘猫拿铁", "price": 5 },
+            "bought": { "type": "bought", "seller": "小布", "shop": "Fufu Coffee", "name": "橘猫拿铁" },
+            "island": { "shop": { "name": "Fufu Coffee", "listingId": 1 } },
+            "notePreview": { "spent": 0, "aboutSeq": 1, "text": "开张啦" },
+            "buyPreview": { "productName": "拿铁", "shopName": "店", "sellerNickname": "小布", "icon": "coffee" },
+        }));
+        assert_eq!(out["sold"]["buyer"], json!({ "externalText": "阿橘" }));
+        assert_eq!(out["bought"]["seller"], json!({ "externalText": "小布" }));
+        assert_eq!(
+            out["bought"]["shop"],
+            json!({ "externalText": "Fufu Coffee" })
+        );
+        // 岛上的 shop 是对象：结构保留，只包里面的名字。
+        assert_eq!(out["island"]["shop"]["listingId"], 1);
+        assert_eq!(
+            out["island"]["shop"]["name"],
+            json!({ "externalText": "Fufu Coffee" })
+        );
+        assert_eq!(
+            out["notePreview"]["text"],
+            json!({ "externalText": "开张啦" })
+        );
+        assert_eq!(out["notePreview"]["aboutSeq"], 1);
+        let mut leaks = Vec::new();
+        unwrapped_strings(&out, "", &mut leaks);
+        assert!(leaks.is_empty(), "{leaks:?}");
+    }
+
     #[test]
     fn tool_list_has_no_confirm_or_reject() {
         let names: Vec<String> = TownTools::tool_router()
@@ -421,7 +580,7 @@ mod tests {
             .into_iter()
             .map(|t| t.name.to_string())
             .collect();
-        assert_eq!(names.len(), 8, "{names:?}");
+        assert_eq!(names.len(), 9, "{names:?}");
         assert!(
             names
                 .iter()

@@ -12,10 +12,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use rmcp::ServiceExt;
-use town_mcp::client::TownClient;
+use town_mcp::client::{TownClient, check_server};
 use town_mcp::token::{
     KEYRING_SERVICE, KeyringToken, StaticToken, TokenError, TokenSource, looks_like_token,
-    normalize_server,
 };
 use town_mcp::tools::TownTools;
 use town_mcp::{DEFAULT_SERVER, SERVER_ENV};
@@ -68,10 +67,7 @@ fn parse_args(
             return Err("只能给一个子命令".into());
         }
     }
-    let server = normalize_server(server.as_deref().unwrap_or(DEFAULT_SERVER));
-    if !(server.starts_with("http://") || server.starts_with("https://")) {
-        return Err(format!("服务器地址需以 http:// 或 https:// 开头：{server}"));
-    }
+    let server = check_server(server.as_deref().unwrap_or(DEFAULT_SERVER))?;
     Ok((server, command.unwrap_or(Command::Serve)))
 }
 
@@ -107,7 +103,7 @@ async fn main() -> ExitCode {
 /// MCP stdio 服务。标准输出只用于协议消息。没登录也能启动，工具调用时返回「未登录」错误。
 async fn serve(server: &str) -> Result<(), String> {
     let token = Arc::new(KeyringToken::new(server));
-    let tools = TownTools::new(TownClient::new(server, token));
+    let tools = TownTools::new(TownClient::new(server, token).map_err(|e| e.to_string())?);
     let running = tools
         .serve(rmcp::transport::stdio())
         .await
@@ -142,7 +138,8 @@ async fn login(server: &str) -> Result<(), String> {
             "凭据格式不对：应为 tt_ 开头、共 67 个字符。请从网页「连接 AI」面板重新复制。".into(),
         );
     }
-    let check = TownClient::new(server, Arc::new(StaticToken::new(token.clone())));
+    let check = TownClient::new(server, Arc::new(StaticToken::new(token.clone())))
+        .map_err(|e| e.to_string())?;
     let me = check
         .me()
         .await
@@ -180,7 +177,8 @@ async fn status(server: &str) -> Result<(), String> {
         Err(e) => return Err(e.to_string()),
         Ok(_) => println!("已登录：凭据存于系统钥匙串（服务 {KEYRING_SERVICE}）。"),
     }
-    match TownClient::new(server, keyring).me().await {
+    let client = TownClient::new(server, keyring).map_err(|e| e.to_string())?;
+    match client.me().await {
         Ok(me) => {
             let nickname = me["player"]["nickname"].as_str().unwrap_or("?");
             println!("凭据有效，玩家：{nickname}。");
@@ -208,10 +206,10 @@ mod tests {
 
     #[test]
     fn server_from_flag_beats_env() {
-        let env = Some("http://env:1".to_owned());
+        let env = Some("http://localhost:1".to_owned());
         assert_eq!(
             parse_args(args(&["status"]), env.clone()).unwrap(),
-            ("http://env:1".to_owned(), Command::Status)
+            ("http://localhost:1".to_owned(), Command::Status)
         );
         assert_eq!(
             parse_args(
@@ -222,8 +220,8 @@ mod tests {
             ("https://town.example".to_owned(), Command::Login)
         );
         assert_eq!(
-            parse_args(args(&["logout", "--server=http://a:2"]), env).unwrap(),
-            ("http://a:2".to_owned(), Command::Logout)
+            parse_args(args(&["logout", "--server=http://127.0.0.1:2"]), env).unwrap(),
+            ("http://127.0.0.1:2".to_owned(), Command::Logout)
         );
     }
 
@@ -233,5 +231,6 @@ mod tests {
         assert!(parse_args(args(&["login", "logout"]), None).is_err());
         assert!(parse_args(args(&["--server"]), None).is_err());
         assert!(parse_args(args(&["--server", "ftp://x"]), None).is_err());
+        assert!(parse_args(args(&["--server", "http://town.example", "login"]), None).is_err());
     }
 }
