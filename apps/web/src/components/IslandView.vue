@@ -369,7 +369,7 @@ async function copyLink() {
 .stage { position: absolute; inset: 0; background: var(--sea); }
 .game > .pixel-box { position: absolute; z-index: 1; }
 
-.hud-title { left: 20px; top: 20px; padding: 8px 14px; font-size: 12px; max-width: calc(100vw - 180px); }
+.hud-title { left: 20px; top: 20px; padding: 8px 14px; font-size: 24px; max-width: calc(100vw - 200px); }
 .hud-title .owner { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .hud-title small { display: block; font-size: 12px; opacity: .7; }
 .tag { margin-left: 8px; font-size: 12px; padding: 1px 6px; background: var(--line); color: var(--btn-ink); vertical-align: middle; }
@@ -383,7 +383,8 @@ async function copyLink() {
 .drawer section + section, .shop + section { margin-top: 12px; }
 .close { position: absolute; right: 8px; top: 6px; background: none; color: var(--ink); font-size: 24px; line-height: 1; padding: 2px 6px; }
 .shop { padding: 0 0 12px; margin-bottom: 12px; border-bottom: 3px dashed var(--slot-line); }
-.shop-name { margin: 0 22px 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--btn); }
+.drawer h3 { font-size: 24px; margin-right: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shop-name { margin: 0 40px 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--btn); }
 .shop p { margin: 4px 0; }
 
 .items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
@@ -412,9 +413,9 @@ async function copyLink() {
 .toolbar { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 12px; display: flex; gap: 12px; font-size: 12px; }
 
 @media (max-width: 860px) {
-  .hud-title { left: 12px; top: 12px; }
+  .hud-title { left: 12px; top: 12px; max-width: calc(100vw - 190px); }
   .hud-coins { right: 12px; top: 12px; }
-  .drawer { left: 12px; right: 12px; top: 76px; width: auto; max-height: 45vh; }
+  .drawer { left: 12px; right: 12px; top: 100px; width: auto; max-height: 45vh; }
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }
   .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 8px; padding: 8px; font-size: 12px; }
   .toolbar .btn { flex-direction: column; gap: 2px; padding: 4px 2px; flex: 1; min-width: 0; }

@@ -85,7 +85,7 @@ export class IslandScene extends Phaser.Scene {
     // 字体按需加载：加载完再重绘，地图标签才不会停在回退字体
     void document.fonts?.load('12px "Fusion Pixel"').then(() => {
       if (this.sys.isActive()) this.redraw()
-    })
+    }).catch(() => {})
   }
 
   /** 视口变化只重选缩放档位，不动用户的平移位置。 */
