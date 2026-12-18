@@ -1,0 +1,20 @@
+[package]
+name = "town-server"
+description = "Token Town 权威服务端（M0：仅健康检查）。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = "0.8.9"
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net"] }
+town-core = { path = "../town-core" }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", features = ["util"] }
