@@ -17,6 +17,7 @@ use crate::error::ApiResult;
 
 const PAGE_ISLANDS: i64 = 20;
 const PAGE_EVENTS: i64 = 50;
+const PAGE_INVENTORY: i64 = 50;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -24,6 +25,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/invites/redeem", post(redeem))
         .route("/api/v1/logout", post(logout))
         .route("/api/v1/me", get(me))
+        .route("/api/v1/inventory", get(inventory))
         .route("/api/v1/islands", get(list_islands))
         .route("/api/v1/islands/{id}", get(get_island))
         .route("/api/v1/islands/{id}/events", get(island_events))
@@ -62,8 +64,8 @@ async fn logout(
 }
 
 async fn me_json(state: &AppState, player: &Player) -> ApiResult<Value> {
-    let member: Option<(i32, i64)> = sqlx::query_as(
-        "SELECT m.balance, i.id FROM memberships m
+    let member: Option<(i32, i64, Option<i32>)> = sqlx::query_as(
+        "SELECT m.balance, i.id, m.last_claim_day FROM memberships m
          JOIN islands i ON i.world_id = m.world_id AND i.owner_id = m.player_id
          WHERE m.world_id = $1 AND m.player_id = $2",
     )
@@ -72,22 +74,62 @@ async fn me_json(state: &AppState, player: &Player) -> ApiResult<Value> {
     .fetch_optional(&state.pool)
     .await?;
     let (epoch, now): (i64, i64) = sqlx::query_as(
-        "SELECT extract(epoch from epoch)::BIGINT, extract(epoch from now())::BIGINT
+        "SELECT floor(extract(epoch from epoch))::BIGINT, floor(extract(epoch from now()))::BIGINT
          FROM worlds WHERE id = $1",
     )
     .bind(state.world_id)
     .fetch_one(&state.pool)
     .await?;
+    let today = town_core::world_day(epoch, now);
     Ok(json!({
         "player": { "id": player.id, "nickname": player.nickname },
-        "worldDay": town_core::world_day(epoch, now),
-        "member": member.map(|(balance, island_id)| json!({ "balance": balance, "islandId": island_id })),
+        "worldDay": today,
+        "member": member.map(|(balance, island_id, last_claim)| json!({
+            "balance": balance,
+            "islandId": island_id,
+            "dailyClaimable": town_core::trade::claim_daily(balance as u32, last_claim.map(i64::from), today).is_ok(),
+        })),
     }))
 }
 
 async fn me(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
     let player = auth::current(&state, &jar).await?;
     Ok(Json(me_json(&state, &player).await?))
+}
+
+/// 购买编号、店名、商品名、图标、单价、卖家昵称、卖家岛、成交时间。
+type InventoryRow = (i64, String, String, String, i32, String, i64, String);
+
+/// 背包：本人在本世界买到的纪念品，最新的在前，最多 50 件。内容是成交时的快照。
+async fn inventory(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
+    let player = auth::current(&state, &jar).await?;
+    let rows: Vec<InventoryRow> = sqlx::query_as(
+        "SELECT pu.id, pu.shop_name, pu.product_name, pu.icon, pu.unit_price, s.nickname, pu.seller_island_id,
+                to_char(pu.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+         FROM purchases pu JOIN players s ON s.id = pu.seller_id
+         WHERE pu.world_id = $1 AND pu.buyer_id = $2 ORDER BY pu.id DESC LIMIT $3",
+    )
+    .bind(state.world_id)
+    .bind(player.id)
+    .bind(PAGE_INVENTORY)
+    .fetch_all(&state.pool)
+    .await?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, shop, product, icon, price, seller, island, at)| {
+            json!({
+                "purchaseId": id,
+                "shopName": shop,
+                "productName": product,
+                "icon": icon,
+                "price": price,
+                "sellerNickname": seller,
+                "sellerIslandId": island,
+                "boughtAt": at,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items })))
 }
 
 #[derive(Deserialize)]
@@ -142,10 +184,13 @@ async fn get_island(
         .lines()
         .map(str::to_owned)
         .collect();
-    let shop = island
-        .state
-        .shop()
-        .map(|b| json!({ "name": b.name, "x": b.x, "y": b.y, "listing": island.state.listing }));
+    let shop = island.state.shop().map(|b| {
+        json!({
+            "name": b.name, "x": b.x, "y": b.y, "listing": island.state.listing,
+            "listingId": island.listing_row.map(|r| r.0),
+            "listingVersion": island.listing_row.map(|r| r.1),
+        })
+    });
     Ok(Json(json!({
         "id": island.id,
         "owner": { "id": island.owner_id, "nickname": owner },

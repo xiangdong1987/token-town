@@ -5,4 +5,4 @@ import type { Kind } from "./Kind";
 /**
  * 写入岛史的已结算事件。保存结果，不用新规则重算。
  */
-export type EventPayload = { "type": "settled", nickname: string, balance: number, } | { "type": "built", kind: Kind, x: number, y: number, name: string | null, } | { "type": "shop_opened", name: string, } | { "type": "listed", name: string, icon: Icon, price: number, stock: number, };
+export type EventPayload = { "type": "settled", nickname: string, balance: number, } | { "type": "built", kind: Kind, x: number, y: number, name: string | null, } | { "type": "shop_opened", name: string, } | { "type": "listed", name: string, icon: Icon, price: number, stock: number, } | { "type": "restocked", added: number, stock: number, } | { "type": "price_changed", from: number, to: number, } | { "type": "sold", purchase_id: number, buyer: string, name: string, price: number, } | { "type": "bought", purchase_id: number, seller: string, shop: string, name: string, price: number, };

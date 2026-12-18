@@ -13,43 +13,33 @@
 
 ## 本地构建
 
-当前处于 **M1**：一座岛。可以用邀请链接入驻、在地图上建住宅、种树、开店并上架第一款商品，岛史记录每一步，重启后数据保留。构建不需要 Steam 账号、SDK 或任何模型密钥。
+当前处于 **M2**：第一笔生意。在 M1（邀请入驻、建住宅、种树、开店上架、岛史、重启保留数据）之上，访客可以去别人的岛上购买商品，店主可以补货和调价，余额低于 10 时可领每日委托，买到的纪念品放进背包，另有不产生写入的演练。构建不需要 Steam 账号、SDK 或任何模型密钥。
 
-**需要**　[rustup](https://rustup.rs/)（`rust-toolchain.toml` 锁定 Rust 1.100.1，会自动安装）、Node.js 20、Docker（只用来跑本地 PostgreSQL）。
+**需要**　[just](https://github.com/casey/just)（`brew install just` 或 `cargo install just`；运行 `just` 列出全部命令）、[rustup](https://rustup.rs/)（`rust-toolchain.toml` 锁定 Rust 1.100.1，会自动安装）、Node.js 20、Docker（只用来跑本地 PostgreSQL）。
 
 1. 启动数据库（只监听本机 55432 端口）：
 
    ```bash
-   docker compose up -d
+   just db
    ```
 
-2. 构建网页：
+2. 生成两个本地测试身份的邀请链接，然后启动服务端（同时托管网页）：
 
    ```bash
-   cd apps/web && npm ci && npm run build && cd ../..
+   just invite 2
+   just dev
    ```
 
-3. 生成两个本地测试身份的邀请链接，然后启动服务端（同时托管网页）：
-
-   ```bash
-   cargo run -p town-server -- invite 2
-   cargo run -p town-server
-   ```
-
-   用第一个链接取昵称入驻，就能在 http://127.0.0.1:8080 建造开店。第二个身份请换一个浏览器、无痕窗口，或把链接里的 `127.0.0.1` 换成 `localhost`（两者的 cookie 互不相通），从「世界地图」去对方岛上参观。地图可按住拖动平移。
+   `just dev` 会先构建网页再启动服务端。用第一个链接取昵称入驻，就能在 http://127.0.0.1:8080 建造开店。第二个身份请换一个浏览器、无痕窗口，或把链接里的 `127.0.0.1` 换成 `localhost`（两者的 cookie 互不相通），从「世界地图」去对方岛上参观并购买商品。想复现 M2 的结果：店主 A 上架后，B 买一件，最终 A=45、B=95、库存 4。地图可按住拖动平移。
 
 **检查**（与 CI 相同）：
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-# 连真实 PostgreSQL 的 T01、T02（每个测试新建并在通过后删除一个 town_test_* 库）
-TOWN_TEST_DATABASE_URL=postgres://town:town@127.0.0.1:55432/postgres cargo test --workspace --locked -- --include-ignored
-cd apps/web && npm test && npm run build
+just check
+just db && just test-db   # 连真实 PostgreSQL 的测试
 ```
 
-`cargo test` 会把 Rust 里的动作、建筑、事件类型导出到 `apps/web/src/generated`，CI 会检查它与 Rust 一致。前端开发可用 `npm run dev`（http://127.0.0.1:5180，`/api` 转给 8080）。
+`cargo test` 会把 Rust 里的动作、建筑、事件类型导出到 `apps/web/src/generated`，CI 会检查它与 Rust 一致。前端开发可用 `just web-dev`（http://127.0.0.1:5180，`/api` 转给 8080）。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|

@@ -11,12 +11,16 @@ import {
   type Kind,
   type Me,
   type Preview,
+  type BuyResult,
   api,
   newKey,
 } from '../api'
 import { paintBuilding } from '../buildingArt'
 import { describeEvent, kindName } from '../events'
+import { type RehearsalStep, rehearse } from '../rehearsal'
 import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
+import BuyDialog from './BuyDialog.vue'
+import InventoryPanel from './InventoryPanel.vue'
 import IslandMap from './IslandMap.vue'
 
 const props = defineProps<{ me: Me; islandId: number }>()
@@ -25,7 +29,8 @@ const emit = defineEmits<{ navigate: [islandId: number]; refreshMe: [] }>()
 const island = ref<Island | null>(null)
 const events = ref<IslandEvent[]>([])
 const directory = ref<IslandSummary[]>([])
-const panel = ref<'build' | 'history' | 'world'>('build')
+type Panel = 'build' | 'history' | 'world' | 'bag'
+const panel = ref<Panel>('build')
 // 窄屏默认收起抽屉，点工具栏再展开
 const drawerOpen = ref(!window.matchMedia('(max-width: 860px)').matches)
 const loadError = ref('')
@@ -53,6 +58,19 @@ const product = ref({ name: '', description: '', icon: 'coffee' as Icon, price: 
 
 const SHOP_REF = 'shop1'
 
+// 店铺卡：访客购买、店主补货 / 调价 / 演练
+const buyOpen = ref(false)
+const restockQty = ref(5)
+const newPrice = ref(5)
+const rehearsal = ref<RehearsalStep[] | null>(null)
+const rehearsalStep = ref(0)
+/** 背包面板的刷新计数：买到东西后加一。 */
+const bagRefresh = ref(0)
+
+// 每日委托：键保留到成功，网络中断可用同一键再点
+const dailyKey = ref(newKey())
+const dailyBusy = ref(false)
+
 async function load() {
   loadError.value = ''
   try {
@@ -64,6 +82,12 @@ async function load() {
   }
 }
 
+/** 购买框用：重读岛屿并返回最新数据。 */
+async function reloadIsland(): Promise<Island | null> {
+  await load()
+  return island.value
+}
+
 async function loadDirectory() {
   directory.value = (await api.islands()).islands
 }
@@ -73,6 +97,8 @@ watch(
   () => {
     clearDraft()
     tool.value = null
+    buyOpen.value = false
+    rehearsal.value = null
     void load()
   },
   { immediate: true },
@@ -88,7 +114,22 @@ watch(panel, (p) => {
   if (p === 'world') void loadDirectory()
 })
 
+// 调价输入框默认显示当前单价
+watch(
+  () => island.value?.shop?.listing?.price,
+  (p) => {
+    if (p != null) newPrice.value = p
+  },
+  { immediate: true },
+)
+
 const isOwner = computed(() => island.value?.isOwner ?? false)
+const listing = computed(() => island.value?.shop?.listing ?? null)
+const dailyClaimable = computed(() => props.me.member?.dailyClaimable ?? false)
+/** 计划里只有补货 / 调价时，确认按钮不叫「确认建造」。 */
+const confirmLabel = computed(() =>
+  draft.value.every((a) => a.type === 'restock' || a.type === 'set_price') ? '确认修改' : '确认建造',
+)
 const balance = computed(() => props.me.member?.balance ?? 0)
 const hasShop = computed(() => !!island.value?.shop || draft.value.some((a) => a.type === 'build' && a.kind === 'shop'))
 const hasListing = computed(() => !!island.value?.shop?.listing || draft.value.some((a) => a.type === 'list'))
@@ -118,6 +159,8 @@ function price(kind: Kind): number {
 
 function describeAction(a: Action): string {
   if (a.type === 'build') return `${kindName(a.kind)}${a.name ? `「${a.name}」` : ''} @ (${a.x}, ${a.y})`
+  if (a.type === 'restock') return `补货 ${a.stock} 件`
+  if (a.type === 'set_price') return `调价为 ${a.price} 币`
   return `上架「${a.name}」${a.price} 币 × 备货 ${a.stock}`
 }
 
@@ -206,8 +249,63 @@ async function confirm() {
   }
 }
 
+/** 店主补货 / 调价：加入计划，走与建造相同的预览 → 确认。 */
+function addShopAction(a: Action) {
+  panel.value = 'build'
+  drawerOpen.value = true
+  void changeDraft([...draft.value, a])
+}
+
+function onBought(_result: BuyResult, name: string) {
+  buyOpen.value = false
+  notice.value = `买到了「${name}」，已放进背包`
+  // 余额、库存都以服务端为准：重读 /me、岛屿和背包，不用返回值改本地数字
+  refreshAfterBuy()
+}
+
+/** 成交后，或网络中断后关框（购买可能已成交）：重读 /me、岛屿和背包。 */
+function refreshAfterBuy() {
+  emit('refreshMe')
+  bagRefresh.value++
+  void load()
+}
+
+async function claimDaily() {
+  if (dailyBusy.value) return
+  dailyBusy.value = true
+  try {
+    await api.claimDaily(dailyKey.value)
+    dailyKey.value = newKey()
+    notice.value = '领到每日委托 5 币'
+    emit('refreshMe')
+  } catch (e) {
+    if (e instanceof ApiError && e.code !== 'NETWORK') {
+      notice.value = e.message
+      dailyKey.value = newKey()
+      emit('refreshMe')
+    } else {
+      notice.value = '网络中断，可再次点击领取（不会重复发放）'
+    }
+  } finally {
+    dailyBusy.value = false
+  }
+}
+
+/** 演练只在浏览器里展示 rehearse 的步骤，不发任何请求。 */
+function startRehearsal() {
+  if (!listing.value) return
+  rehearsal.value = rehearse(listing.value, island.value?.shop?.name)
+  rehearsalStep.value = 0
+}
+
+function nextRehearsalStep() {
+  if (!rehearsal.value) return
+  if (rehearsalStep.value + 1 < rehearsal.value.length) rehearsalStep.value++
+  else rehearsal.value = null
+}
+
 /** 工具栏切换面板；再点一次当前面板则收起抽屉。 */
-function openPanel(p: 'build' | 'history' | 'world') {
+function openPanel(p: Panel) {
   drawerOpen.value = !(drawerOpen.value && panel.value === p)
   panel.value = p
   if (p === 'history' && drawerOpen.value) void load()
@@ -256,13 +354,23 @@ async function copyLink() {
       <IslandMap v-if="island" :view="sceneView" @tile="onTile" />
     </section>
 
-    <div class="pixel-box hud-title">
+    <div class="pixel-box hud-title" :class="{ narrow: dailyClaimable }">
       <span class="owner">{{ island ? `${island.owner.nickname} 的岛` : '加载中…' }}</span>
       <span v-if="island && !isOwner" class="tag">访客</span>
       <small>世界第 {{ me.worldDay }} 天</small>
     </div>
     <div class="pixel-box hud-coins" :title="`${me.player.nickname} 的余额`">
       <span class="coin" /><b data-testid="balance">{{ balance }}</b>
+      <button
+        v-if="dailyClaimable"
+        class="btn daily"
+        :disabled="dailyBusy"
+        title="余额不足 10 币时，每个世界日可领一次"
+        data-testid="claim-daily"
+        @click="claimDaily"
+      >
+        领委托 +5
+      </button>
     </div>
 
     <aside v-if="island && drawerOpen" class="pixel-box drawer">
@@ -280,6 +388,37 @@ async function copyLink() {
         </div>
         <p v-if="island.shop.listing?.description" class="muted">{{ island.shop.listing.description }}</p>
         <p v-else-if="!island.shop.listing" class="muted">还没有上架商品</p>
+
+        <div v-if="listing && !isOwner && me.member" class="shop-actions">
+          <button v-if="listing.stock > 0" class="btn" data-testid="buy" @click="buyOpen = true">购买 {{ listing.price }} 币</button>
+          <button v-else class="btn off" disabled>已售罄</button>
+        </div>
+
+        <template v-if="listing && isOwner">
+          <div class="pair tight">
+            <label>补货（1–10）<input v-model.number="restockQty" type="number" min="1" max="10" /></label>
+            <button class="btn ghost" data-testid="restock" @click="addShopAction({ type: 'restock', stock: Number(restockQty) })">补货</button>
+          </div>
+          <div class="pair tight">
+            <label>新单价（1–20）<input v-model.number="newPrice" type="number" min="1" max="20" /></label>
+            <button class="btn ghost" data-testid="set-price" @click="addShopAction({ type: 'set_price', price: Number(newPrice) })">调价</button>
+          </div>
+          <p class="muted">补货、调价会先加入计划，看过花费再确认。</p>
+          <div class="shop-actions">
+            <button class="btn ghost" data-testid="rehearse" @click="startRehearsal">演练一次购买</button>
+          </div>
+        </template>
+
+        <div v-if="rehearsal" class="rehearsal" data-testid="rehearsal" aria-live="polite">
+          <span class="badge">{{ rehearsal[rehearsalStep].label }}</span>
+          <span class="muted">第 {{ rehearsalStep + 1 }} / {{ rehearsal.length }} 步</span>
+          <p>{{ rehearsal[rehearsalStep].text }}</p>
+          <div class="actions">
+            <button class="btn" @click="nextRehearsalStep">{{ rehearsalStep + 1 < rehearsal.length ? '下一步' : '结束演练' }}</button>
+            <button class="btn ghost" @click="rehearsal = null">退出</button>
+          </div>
+        </div>
+
         <button v-if="isOwner" class="link" @click="copyLink">复制访问链接</button>
       </div>
 
@@ -346,7 +485,7 @@ async function copyLink() {
             {{ previewError.index != null ? `第 ${previewError.index + 1} 项：` : '' }}{{ previewError.message }}
           </p>
           <div class="actions">
-            <button class="btn" :disabled="!preview || busy" @click="confirm">确认建造</button>
+            <button class="btn" :disabled="!preview || busy" @click="confirm">{{ confirmLabel }}</button>
             <button class="btn ghost" @click="clearDraft">清空</button>
           </div>
         </div>
@@ -361,6 +500,8 @@ async function copyLink() {
           </li>
         </ol>
       </section>
+
+      <InventoryPanel v-if="panel === 'bag'" :refresh="bagRefresh" @navigate="(id) => emit('navigate', id)" />
 
       <section v-if="panel === 'world'">
         <h3>世界地图</h3>
@@ -377,12 +518,22 @@ async function copyLink() {
     <div v-else-if="notice" class="pixel-box toast">{{ notice }}</div>
     <div v-else-if="isOwner && tool" class="pixel-box toast">点草地放置。实线框可建，虚线加叉不可建。</div>
 
+    <BuyDialog
+      v-if="buyOpen && island"
+      :island="island"
+      :balance="balance"
+      :reload="reloadIsland"
+      @close="buyOpen = false"
+      @bought="onBought"
+      @uncertain="refreshAfterBuy"
+    />
+
     <nav class="pixel-box toolbar">
       <button v-if="isOwner" class="btn on" @click="goHome"><span aria-hidden="true">🏝</span>我的岛</button>
       <button v-else class="btn ghost" @click="goHome"><span aria-hidden="true">🏠</span>回家</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span>世界地图</button>
       <button v-if="isOwner" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span aria-hidden="true">🔨</span>建造</button>
-      <button class="btn ghost off" disabled title="即将开放"><span aria-hidden="true">🎒</span>背包</button>
+      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'bag' }" data-testid="open-bag" @click="openPanel('bag')"><span aria-hidden="true">🎒</span>背包</button>
       <button class="btn ghost off" disabled title="即将开放"><span aria-hidden="true">📖</span>签名簿</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" @click="openPanel('history')"><span aria-hidden="true">📜</span>岛史</button>
     </nav>
@@ -396,6 +547,7 @@ async function copyLink() {
 
 .hud-title { left: 20px; top: 20px; padding: 8px 14px; font-size: 24px; max-width: calc(100vw - 200px); }
 .hud-title .owner { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.hud-title.narrow { max-width: calc(100vw - 300px); }
 .hud-title small { display: block; font-size: 12px; opacity: .7; }
 .tag { margin-left: 8px; font-size: 12px; padding: 1px 6px; background: var(--line); color: var(--btn-ink); vertical-align: middle; }
 .hud-coins { right: 20px; top: 20px; padding: 8px 14px; font-size: 24px; display: flex; align-items: center; gap: 8px; }
@@ -434,6 +586,15 @@ async function copyLink() {
 
 .pair { display: flex; gap: 10px; }
 .pair label { flex: 1; }
+.pair.tight { align-items: flex-end; }
+.pair.tight label { margin: 4px 0; }
+.pair.tight .btn { margin-bottom: 7px; }
+.shop-actions { margin: 10px 0 8px; display: flex; gap: 12px; }
+.rehearsal { margin: 10px 0; padding: 8px 10px; background: var(--hi); box-shadow: inset 0 0 0 3px var(--accent); }
+.rehearsal p { margin: 6px 0; }
+.rehearsal .actions { display: flex; gap: 12px; margin-top: 8px; }
+.badge { display: inline-block; margin-right: 6px; padding: 1px 6px; background: var(--accent); color: var(--btn-ink); }
+.daily { font-size: 12px; padding: 4px 8px; margin-left: 4px; }
 
 .plan { border-top: 3px dashed var(--slot-line); margin-top: 12px; padding-top: 10px; line-height: 1.8; }
 .plan .row { display: flex; gap: 8px; align-items: baseline; }
@@ -451,6 +612,7 @@ async function copyLink() {
 
 @media (max-width: 860px) {
   .hud-title { left: 12px; top: 12px; max-width: calc(100vw - 190px); }
+  .hud-title.narrow { max-width: calc(100vw - 290px); }
   .hud-coins { right: 12px; top: 12px; }
   .drawer { left: 12px; right: 12px; top: 100px; width: auto; max-height: 45vh; }
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }

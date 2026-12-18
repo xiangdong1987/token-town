@@ -4,6 +4,7 @@
 
 pub mod island;
 pub mod terrain;
+pub mod trade;
 
 /// 规则版本，写入事件，回放时据此选择规则。
 pub const RULES_VERSION: u32 = 1;
@@ -16,6 +17,15 @@ pub const RESTOCK_UNIT_COST: u32 = 1;
 
 /// 单次备货件数范围。
 pub const RESTOCK_RANGE: std::ops::RangeInclusive<u32> = 1..=10;
+
+/// 单件商品库存上限。
+pub const STOCK_CAP: u32 = 20;
+
+/// 每日委托发放的币数。
+pub const DAILY_GRANT: u32 = 5;
+
+/// 余额低于此值才可领取每日委托。
+pub const DAILY_THRESHOLD: u32 = 10;
 
 /// 可建造的物件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
@@ -82,6 +92,18 @@ pub enum RuleError {
     TooManyActions,
     /// 文本字段为空、过长或含控制字符。
     InvalidText(&'static str),
+    ListingNotFound,
+    StockCapExceeded {
+        total: u32,
+    },
+    CannotBuyOwn,
+    PriceChanged {
+        expected: u32,
+        actual: u32,
+    },
+    SoldOut,
+    DailyNotEligible,
+    DailyAlreadyClaimed,
 }
 
 impl RuleError {
@@ -100,6 +122,13 @@ impl RuleError {
             RuleError::EmptyBatch => "EMPTY_BATCH",
             RuleError::TooManyActions => "TOO_MANY_ACTIONS",
             RuleError::InvalidText(_) => "INVALID_TEXT",
+            RuleError::ListingNotFound => "LISTING_NOT_FOUND",
+            RuleError::StockCapExceeded { .. } => "STOCK_CAP_EXCEEDED",
+            RuleError::CannotBuyOwn => "CANNOT_BUY_OWN",
+            RuleError::PriceChanged { .. } => "PRICE_CHANGED",
+            RuleError::SoldOut => "SOLD_OUT",
+            RuleError::DailyNotEligible => "DAILY_NOT_ELIGIBLE",
+            RuleError::DailyAlreadyClaimed => "DAILY_ALREADY_CLAIMED",
         }
     }
 }
@@ -121,6 +150,19 @@ impl std::fmt::Display for RuleError {
             RuleError::EmptyBatch => write!(f, "没有要执行的动作"),
             RuleError::TooManyActions => write!(f, "每批最多 8 项"),
             RuleError::InvalidText(field) => write!(f, "{field} 为空、过长或含非法字符"),
+            RuleError::ListingNotFound => write!(f, "没有在售的商品"),
+            RuleError::StockCapExceeded { total } => {
+                write!(f, "补货后库存 {total} 超过上限 {STOCK_CAP}")
+            }
+            RuleError::CannotBuyOwn => write!(f, "不能购买自己店里的商品"),
+            RuleError::PriceChanged { expected, actual } => {
+                write!(f, "价格已变化：你看到的是 {expected}，现价 {actual}")
+            }
+            RuleError::SoldOut => write!(f, "商品已售罄"),
+            RuleError::DailyNotEligible => {
+                write!(f, "余额不低于 {DAILY_THRESHOLD}，暂不能领取每日委托")
+            }
+            RuleError::DailyAlreadyClaimed => write!(f, "今天已经领取过每日委托"),
         }
     }
 }
