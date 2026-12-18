@@ -124,4 +124,41 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
 | T10 | 无 AI 时全流程可玩，教学演练无经济影响。游戏服务器在无模型密钥、无模型网络请求时完成同一流程 |
 | T11 | 隔离恢复备份，按岛对比恢复前后的账本、余额、库存和关键事件序号 |
 
-Rust 规则及服务端用 cargo test，前端组件用 Vitest，事务测试使用真实隔离 PostgreSQL，双人流程用 Playwright。保留种子地形、固定时钟及失败日志。开源及桌面测试 T12–T16 见[发行方案](release.md)。所有测试目前均为计划，未执行游戏开发或联调。
+| T18 | 普通玩家会话、MCP 凭据访问任何 /admin 接口均失败。运营调整单写入新账本行和审计记录，旧账本行不可修改。调整后余额不能为负 |
+| T19 | 参数改动只对生效时间之后提交的命令起作用。修改前已生成的提案确认时按新参数重验，不一致返回 STATE_CHANGED |
+| T20 | 冻结账号后其交易、转卖、零工结算均失败，浏览和画画不受影响。解冻后恢复。冻结期间的待结算收入不会提前释放 |
+
+Rust 规则及服务端用 cargo test，前端组件用 Vitest，事务测试使用真实隔离 PostgreSQL，双人流程用 Playwright。保留种子地形、固定时钟及失败日志。开源、桌面与 Steam 测试 T12–T17 见[发行方案](release.md)。所有测试目前均为计划，未执行游戏开发或联调。
+
+## 8. 经济管理后台（v0.3 提案）
+
+对应[游戏设计 §8.6](game-design.md)。后台只给运营使用，和玩家接口完全隔离。下列表结构和接口均为拟定。
+
+**身份与隔离**　运营账号单独存表，不复用玩家账号，登录要求第二因素。接口统一放在 /admin/v1，使用独立会话 Cookie，不签发 MCP 凭据，town-mcp 中不出现任何后台工具。后台前端建议单独放在 apps/admin，不打进玩家网页和桌面包，社区构建可以不部署。角色先分两种：只读（看板、查询）和处置（冻结、调整、改参数）。
+
+**新增数据**
+
+| 表 | 核心字段与约束 |
+|---|---|
+| admin_users、admin_sessions | 运营账号、角色、第二因素状态、会话。只存密钥摘要 |
+| admin_actions | id、admin_id、action（freeze、unfreeze、adjust、takedown、set_param）、target、reason（必填）、payload、created_at。只追加，不可修改或删除 |
+| economy_params | version、effective_from、params（初始余额、建筑价格、转卖倍数上限、作者分成比例、每日交易对上限、自动接单上限等）、admin_action_id。按版本只追加，town-core 以显式传入的规则版本计算 |
+| pending_settlements | id、member、amount、source（resale、royalty、job）、release_day、status。转卖和零工收入先入此表，到 release_day 后在下一次写入或登录时转入余额并记账 |
+| member_flags | member、frozen、reason、admin_action_id。冻结只禁止经济写入，不影响浏览和画画 |
+| anomaly_alerts | id、rule、members、evidence、status（open、dismissed、actioned）、created_at |
+
+ledger 的 reason 扩展为 resale_buy、resale_sell、royalty、job_payment、settlement_release、admin_adjust。admin_adjust 行必须关联 admin_actions.id，补发或扣回都写新行，不改旧行，扣回后余额不得为负。转卖一笔写三行（买家扣款、卖家入待结算、作者分成入待结算），三行合计为零。
+
+**接口**
+
+| HTTP | 用途 |
+|---|---|
+| GET /admin/v1/overview | 世界总币量、按日发币与回收、转卖成交量与均价、待结算总额 |
+| GET /admin/v1/members/:id/ledger，GET /admin/v1/artworks/:id/trail | 玩家流水；作品流转链（创作、每份首发与转卖、每次分成） |
+| GET /admin/v1/alerts，POST /admin/v1/alerts/:id/resolve | 异常列表与处理结果 |
+| POST /admin/v1/actions | 冻结、解冻、调整单、撤下作品，必须带原因和 Idempotency-Key |
+| GET /admin/v1/params，POST /admin/v1/params | 查看与新增参数版本，生效时写一条世界镇志公告 |
+
+**异常检测**　首版用定时 SQL 查询（每小时一次），不做实时流处理。初始规则：同一对账号每日交易触顶连续多日；新号首周收入远高于中位数；作品短时间内多次以接近上限价转卖；零工委托提交后极短时间内被采用。规则只产生提醒，不自动处罚。
+
+**总览数据**　首版直接从 ledger 和 pending_settlements 聚合，数据量变大后再加按日汇总表。看板数字和账本必须能对上：世界总币量 = 所有成员余额 + 待结算总额。
