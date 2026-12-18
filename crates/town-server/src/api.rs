@@ -1,7 +1,7 @@
 //! /api/v1 路由。所有读写都要求登录；写入身份只取自会话，不信任客户端提交的主人或余额。
 //!
 //! 每个处理函数用提取器声明调用者：[`Session`]（只收浏览器会话，默认）、[`Reader`]（AI 可读接口，
-//! 会话或 Bearer）、[`NoAgent`]（无需登录但拒绝 Bearer）。不要在处理函数里直接解析 cookie。
+//! 会话或 Bearer）、[`agent::Agent`]（只收 Bearer，提交提案）、[`NoAgent`]（无需登录但拒绝 Bearer）。不要在处理函数里直接解析 cookie。
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -20,12 +20,13 @@ use tokio::sync::broadcast::error::RecvError;
 use town_core::island::{Action, EventPayload, IslandState};
 use town_core::{Kind, RULES_VERSION};
 
-use crate::AppState;
 use crate::agent::{self, NoAgent, Reader, Session};
 use crate::auth::{self, Player};
 use crate::commands::{self, load_island};
 use crate::content::{EventRow, content_text, render_events};
 use crate::error::{ApiError, ApiResult};
+use crate::proposals;
+use crate::{AppState, Notice};
 
 const PAGE_ISLANDS: i64 = 20;
 const PAGE_EVENTS: i64 = 50;
@@ -62,6 +63,13 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/agent-grants/{id}/revoke",
             post(agent::revoke_grant),
         )
+        .route(
+            "/api/v1/proposals",
+            get(proposals::list).post(proposals::create),
+        )
+        .route("/api/v1/proposals/{id}", get(proposals::get))
+        .route("/api/v1/proposals/{id}/confirm", post(proposals::confirm))
+        .route("/api/v1/proposals/{id}/reject", post(proposals::reject))
 }
 
 async fn health() -> Json<Value> {
@@ -412,21 +420,28 @@ async fn command(
     Ok(Json(commands::execute(&state, &player, key, body).await?))
 }
 
-/// 实时通知（SSE）：本世界某座岛提交后版本变化时推送 `island`，data 只有岛编号与新版本。
+/// 实时通知（SSE）：本世界某座岛提交后版本变化时推送 `island`，data 只有岛编号与新版本；
+/// 本人的提案新建或状态变化时推送 `proposal`，data 只有提案编号与状态（别人的提案不推）。
 /// 客户端据此重新拉取，不靠通知累加任何数值。订阅者落后丢了通知时推送 `resync`，客户端应全量刷新。
 async fn stream_events(
     State(state): State<AppState>,
-    _: Session,
+    Session(player): Session,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     // 在返回响应前订阅，之后提交的命令都能收到。
     let rx = state.events.subscribe();
     let world_id = state.world_id;
+    let player_id = player.id;
     let events = stream::unfold(rx, move |mut rx| async move {
         loop {
             let event = match rx.recv().await {
-                Ok(c) if c.world_id == world_id => Event::default()
+                Ok(Notice::Island(c)) if c.world_id == world_id => Event::default()
                     .event("island")
                     .data(json!({ "islandId": c.island_id, "version": c.version }).to_string()),
+                Ok(Notice::Proposal(p)) if p.world_id == world_id && p.player_id == player_id => {
+                    Event::default().event("proposal").data(
+                        json!({ "proposalId": p.proposal_id, "status": p.status }).to_string(),
+                    )
+                }
                 Ok(_) => continue,
                 Err(RecvError::Lagged(_)) => Event::default().event("resync").data("{}"),
                 Err(RecvError::Closed) => return None,

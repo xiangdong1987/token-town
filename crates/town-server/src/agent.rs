@@ -6,6 +6,7 @@
 //! 处理函数用提取器声明自己接受谁：
 //! - [`Session`]：只接受浏览器会话（默认选它；新接口没有特别理由都用它）。
 //! - [`Reader`]：AI 可读接口，会话或 Bearer 都行。
+//! - [`Proposer`]：只接受 propose 范围的 Bearer（提交提案）。
 //! - [`NoAgent`]：无需登录但也不接受 Bearer（兑换邀请码、注销）。
 
 use axum::Json;
@@ -53,7 +54,6 @@ impl Scope {
 }
 
 /// 发起请求的一方。
-#[allow(dead_code)] // grant_id / scope 供 M4 后续的提案接口使用。
 pub enum Caller {
     Browser(Player),
     Agent {
@@ -79,7 +79,7 @@ fn not_allowed() -> ApiError {
     )
 }
 
-fn token_invalid() -> ApiError {
+pub fn token_invalid() -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,
         "AGENT_TOKEN_INVALID",
@@ -166,6 +166,42 @@ impl FromRequestParts<AppState> for Reader {
         Ok(Reader(
             current_caller(state, &parts.headers, &jar, true).await?,
         ))
+    }
+}
+
+/// 提交提案的 AI：只接受 Bearer，且凭据范围须为 propose。
+/// 没带 Authorization 头（浏览器会话或未登录）→ 401 AGENT_REQUIRED；read 范围 → 403 AGENT_SCOPE。
+pub struct Proposer {
+    pub player: Player,
+    pub grant_id: i64,
+}
+
+impl FromRequestParts<AppState> for Proposer {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        if !parts.headers.contains_key(header::AUTHORIZATION) {
+            return Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "AGENT_REQUIRED",
+                "提案只能由 AI 凭据提交；网页请直接操作",
+            ));
+        }
+        let jar = CookieJar::from_headers(&parts.headers);
+        match current_caller(state, &parts.headers, &jar, true).await? {
+            Caller::Agent {
+                player,
+                grant_id,
+                scope: Scope::Propose,
+            } => Ok(Proposer { player, grant_id }),
+            Caller::Agent { .. } => Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "AGENT_SCOPE",
+                "这个 AI 凭据只能读取，不能提交提案",
+            )),
+            // 有 Authorization 头时 current_caller 只会返回 Agent。
+            Caller::Browser(_) => Err(token_invalid()),
+        }
     }
 }
 
@@ -288,12 +324,16 @@ pub async fn list_grants(
     Ok(Json(json!({ "items": items })))
 }
 
-/// 撤销本人的凭据，立即生效。重复撤销保留第一次的时间。别人的凭据一律 404。
+/// 撤销本人的凭据，立即生效；同一事务内把它提交的待确认提案全部置为 revoked。
+/// 重复撤销保留第一次的时间。别人的凭据一律 404。
+///
+/// 锁顺序：凭据行 → 提案行（提案确认只读凭据、不锁它，所以不会与此成环）。
 pub async fn revoke_grant(
     State(state): State<AppState>,
     Session(player): Session,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
+    let mut tx = state.pool.begin().await?;
     let row: Option<GrantRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE agent_grants SET revoked_at = COALESCE(revoked_at, now())
          WHERE id = $1 AND world_id = $2 AND player_id = $3
@@ -302,7 +342,19 @@ pub async fn revoke_grant(
     .bind(id)
     .bind(state.world_id)
     .bind(player.id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(Json(grant_json(row.ok_or_else(grant_not_found)?)))
+    let row = row.ok_or_else(grant_not_found)?;
+    let revoked: Vec<i64> = sqlx::query_scalar(
+        "UPDATE proposals SET status = 'revoked', decided_at = now()
+         WHERE grant_id = $1 AND status = 'pending' RETURNING id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    for proposal_id in revoked {
+        crate::proposals::notify(&state, player.id, proposal_id, "revoked");
+    }
+    Ok(Json(grant_json(row)))
 }

@@ -1,4 +1,4 @@
-//! M4 验收（服务端部分）：T06 AI 凭据与 Bearer 鉴权。
+//! M4 验收（服务端部分）：T06 AI 凭据与 Bearer 鉴权、提案与网页确认。
 //!
 //! 需要 PostgreSQL，运行方式同 m1.rs。
 
@@ -373,6 +373,535 @@ async fn t06_grants() {
     .await
     .unwrap();
     assert_eq!(hashed, 1);
+
+    cleanup(env).await;
+}
+
+const PROPOSALS: &str = "/api/v1/proposals";
+
+async fn propose_token(env: &Env, cookie: &str, label: &str) -> (Value, String) {
+    let r = create_grant(env, cookie, json!({"scope": "propose", "label": label})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let token = r.body["token"].as_str().unwrap().to_owned();
+    (r.body["id"].clone(), bearer(&token))
+}
+
+async fn propose(env: &Env, auth: &str, body: Value) -> Reply {
+    call_auth(&env.app, Method::POST, PROPOSALS, auth, None, Some(body)).await
+}
+
+fn apply_proposal(island: &Value, version: i64, max_spend: i64, actions: Value) -> Value {
+    json!({"kind": "apply", "islandId": island, "expectedVersion": version,
+           "maxSpend": max_spend, "actions": actions})
+}
+
+/// 提交并断言成功，返回（编号, 摘要）。
+async fn propose_ok(env: &Env, auth: &str, body: Value) -> (i64, String) {
+    let r = propose(env, auth, body).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["status"], "pending", "{}", r.body);
+    (
+        r.body["id"].as_i64().unwrap(),
+        r.body["digest"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn confirm(env: &Env, cookie: &str, id: i64, digest: &str) -> Reply {
+    call(
+        &env.app,
+        Method::POST,
+        &format!("{PROPOSALS}/{id}/confirm"),
+        Some(cookie),
+        None,
+        Some(json!({ "digest": digest })),
+    )
+    .await
+}
+
+async fn reject(env: &Env, cookie: &str, id: i64) -> Reply {
+    call(
+        &env.app,
+        Method::POST,
+        &format!("{PROPOSALS}/{id}/reject"),
+        Some(cookie),
+        None,
+        None,
+    )
+    .await
+}
+
+async fn get_proposal(env: &Env, cookie: &str, id: i64) -> Reply {
+    call(
+        &env.app,
+        Method::GET,
+        &format!("{PROPOSALS}/{id}"),
+        Some(cookie),
+        None,
+        None,
+    )
+    .await
+}
+
+async fn balance(env: &Env, cookie: &str) -> i64 {
+    me(env, cookie).await["member"]["balance"].as_i64().unwrap()
+}
+
+/// 一座岛的历史（去掉入驻事件、时间与编号）：事件、建筑、商品、岛主账本。用来对比两座岛做了同样的事。
+async fn history(env: &Env, island_id: &Value) -> Value {
+    let id = island_id.as_i64().unwrap();
+    let events: Vec<(i64, String, Value)> = sqlx::query_as(
+        "SELECT seq, type, payload FROM events WHERE island_id = $1 AND type <> 'settled' ORDER BY seq",
+    )
+    .bind(id)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    let buildings: Vec<(String, i16, i16, Option<String>)> =
+        sqlx::query_as("SELECT kind, x, y, name FROM buildings WHERE island_id = $1 ORDER BY id")
+            .bind(id)
+            .fetch_all(&env.pool)
+            .await
+            .unwrap();
+    let listings: Vec<(String, String, String, i32, i32, i64)> = sqlx::query_as(
+        "SELECT l.name, l.description, l.icon, l.price, l.stock, l.version FROM listings l
+         JOIN buildings b ON b.id = l.shop_id WHERE b.island_id = $1",
+    )
+    .bind(id)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    let ledger: Vec<(i32, String, i32)> = sqlx::query_as(
+        "SELECT l.delta, l.reason, l.balance_after FROM ledger l
+         JOIN islands i ON i.owner_id = l.player_id WHERE i.id = $1 ORDER BY l.id",
+    )
+    .bind(id)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    json!({ "events": events, "buildings": buildings, "listings": listings, "ledger": ledger })
+}
+
+async fn proposal_count(env: &Env) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM proposals")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn t06_proposals() {
+    use std::time::Duration;
+    let env = setup().await;
+    let a = join(&env, "阿橘").await;
+    let b = join(&env, "小白").await;
+    let c = join(&env, "小黑").await;
+    for (cookie, key) in [(&a, "a-settle"), (&b, "b-settle"), (&c, "c-settle")] {
+        assert_eq!(settle(&env, cookie, key).await.status, StatusCode::OK);
+    }
+    let a_island = me(&env, &a).await["member"]["islandId"].clone();
+    let c_island = me(&env, &c).await["member"]["islandId"].clone();
+    let (_, a_read) = new_token(&env, &a, "只读").await;
+    let a_read = bearer(&a_read);
+    let (a_grant, a_auth) = propose_token(&env, &a, "提案").await;
+    let (_, b_auth) = propose_token(&env, &b, "B 的提案").await;
+    let sample = apply_proposal(&a_island, 1, 100, sample_actions());
+
+    let mut a_stream = open_stream(&env, &a).await;
+    let mut a_buf = String::new();
+    let mut b_stream = open_stream(&env, &b).await;
+    let mut b_buf = String::new();
+
+    // 只有 propose 范围的 Bearer 能提交；read 凭据 403，浏览器会话 401，都不建提案。
+    let r = propose(&env, &a_read, sample.clone()).await;
+    assert_err(&r, StatusCode::FORBIDDEN, "AGENT_SCOPE");
+    let r = call(
+        &env.app,
+        Method::POST,
+        PROPOSALS,
+        Some(&a),
+        None,
+        Some(sample.clone()),
+    )
+    .await;
+    assert_err(&r, StatusCode::UNAUTHORIZED, "AGENT_REQUIRED");
+    // 预演失败不建提案：版本不对、规则不过、超过 maxSpend。
+    let r = propose(
+        &env,
+        &a_auth,
+        apply_proposal(&a_island, 9, 100, sample_actions()),
+    )
+    .await;
+    assert_err(&r, StatusCode::CONFLICT, "STATE_CHANGED");
+    let r = propose(
+        &env,
+        &a_auth,
+        apply_proposal(
+            &a_island,
+            1,
+            100,
+            json!([{"type":"build","kind":"home","x":32,"y":3}]),
+        ),
+    )
+    .await;
+    assert_err(&r, StatusCode::UNPROCESSABLE_ENTITY, "OUT_OF_BOUNDS");
+    let r = propose(
+        &env,
+        &a_auth,
+        apply_proposal(&a_island, 1, 59, sample_actions()),
+    )
+    .await;
+    assert_err(&r, StatusCode::UNPROCESSABLE_ENTITY, "OVER_MAX_SPEND");
+    assert_eq!(proposal_count(&env).await, 0);
+
+    // 提交 M1 示例批次：pending，预览花费 60、余 40，余额不变、什么都没写。
+    let before = snapshot(&env).await;
+    let r = propose(&env, &a_auth, sample.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["status"], "pending");
+    assert!(r.body["expiresAt"].is_string(), "{}", r.body);
+    assert_eq!(r.body["preview"]["spent"], 60, "{}", r.body);
+    assert_eq!(r.body["preview"]["balanceAfter"], 40, "{}", r.body);
+    let costs: i64 = r.body["preview"]["costs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_i64().unwrap())
+        .sum();
+    assert_eq!(costs, 60);
+    assert!(!r.body["preview"]["events"].as_array().unwrap().is_empty());
+    let p1 = r.body["id"].as_i64().unwrap();
+    let d1 = r.body["digest"].as_str().unwrap().to_owned();
+    assert_eq!(d1.len(), 64, "SHA-256 十六进制：{d1}");
+    assert_eq!(snapshot(&env).await, before, "提案不应改变游戏状态");
+    assert_eq!(balance(&env, &a).await, 100);
+    let ok_5min: bool = sqlx::query_scalar(
+        "SELECT expires_at - created_at = interval '5 minutes' FROM proposals WHERE id = $1",
+    )
+    .bind(p1)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert!(ok_5min);
+
+    // SSE：A 收到自己的提案事件，B 收不到。
+    let (name, data) = next_event(&mut a_stream, &mut a_buf, Duration::from_secs(5))
+        .await
+        .expect("A 应收到提案事件");
+    assert_eq!(name, "proposal");
+    assert_eq!(data, json!({"proposalId": p1, "status": "pending"}));
+    assert!(
+        next_event(&mut b_stream, &mut b_buf, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "B 不应收到 A 的提案事件"
+    );
+
+    // 查看：本人会话与本人 Bearer 可以；B 一律 404。待确认列表只给会话。
+    let r = get_proposal(&env, &a, p1).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["status"], "pending");
+    assert_eq!(r.body["digest"], d1.as_str());
+    assert_eq!(r.body["kind"], "apply");
+    let r = call_auth(
+        &env.app,
+        Method::GET,
+        &format!("{PROPOSALS}/{p1}"),
+        &a_auth,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = get_proposal(&env, &b, p1).await;
+    assert_err(&r, StatusCode::NOT_FOUND, "PROPOSAL_NOT_FOUND");
+    let r = call_auth(
+        &env.app,
+        Method::GET,
+        &format!("{PROPOSALS}/{p1}"),
+        &b_auth,
+        None,
+        None,
+    )
+    .await;
+    assert_err(&r, StatusCode::NOT_FOUND, "PROPOSAL_NOT_FOUND");
+    let r = call(
+        &env.app,
+        Method::GET,
+        &format!("{PROPOSALS}?status=pending"),
+        Some(&a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let items = r.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", r.body);
+    assert_eq!(items[0]["id"], p1);
+    let r = call(
+        &env.app,
+        Method::GET,
+        &format!("{PROPOSALS}?status=pending"),
+        Some(&b),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.body["items"], json!([]), "{}", r.body);
+    let r = call_auth(
+        &env.app,
+        Method::GET,
+        &format!("{PROPOSALS}?status=pending"),
+        &a_auth,
+        None,
+        None,
+    )
+    .await;
+    assert_err(&r, StatusCode::UNAUTHORIZED, "AGENT_NOT_ALLOWED");
+
+    // 他人确认 → 404；本人用 Bearer 确认 / 拒绝 → 401 AGENT_NOT_ALLOWED（带着会话也不行）。
+    let r = confirm(&env, &b, p1, &d1).await;
+    assert_err(&r, StatusCode::NOT_FOUND, "PROPOSAL_NOT_FOUND");
+    let r = reject(&env, &b, p1).await;
+    assert_err(&r, StatusCode::NOT_FOUND, "PROPOSAL_NOT_FOUND");
+    for cookie in [None, Some(a.as_str())] {
+        for action in ["confirm", "reject"] {
+            let r = call_auth(
+                &env.app,
+                Method::POST,
+                &format!("{PROPOSALS}/{p1}/{action}"),
+                &a_auth,
+                cookie,
+                Some(json!({ "digest": d1 })),
+            )
+            .await;
+            assert_err(&r, StatusCode::UNAUTHORIZED, "AGENT_NOT_ALLOWED");
+        }
+    }
+    assert_eq!(snapshot(&env).await, before);
+
+    // 拒绝：rejected，余额不变；之后再确认 → PROPOSAL_NOT_PENDING。
+    let r = reject(&env, &a, p1).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["status"], "rejected");
+    let (name, data) = next_event(&mut a_stream, &mut a_buf, Duration::from_secs(5))
+        .await
+        .expect("拒绝后 A 应收到提案事件");
+    assert_eq!(name, "proposal");
+    assert_eq!(data, json!({"proposalId": p1, "status": "rejected"}));
+    assert!(
+        next_event(&mut b_stream, &mut b_buf, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+    drop(a_stream);
+    drop(b_stream);
+    let r = confirm(&env, &a, p1, &d1).await;
+    assert_err(&r, StatusCode::CONFLICT, "PROPOSAL_NOT_PENDING");
+    let r = reject(&env, &a, p1).await;
+    assert_err(&r, StatusCode::CONFLICT, "PROPOSAL_NOT_PENDING");
+    assert_eq!(snapshot(&env).await, before, "拒绝不应有任何经济影响");
+    assert_eq!(balance(&env, &a).await, 100);
+
+    // 篡改：SQL 改 payload 后用原摘要确认 → DIGEST_MISMATCH，什么都不变；摘要写错也一样。
+    let (p2, d2) = propose_ok(&env, &a_auth, sample.clone()).await;
+    let r = confirm(&env, &a, p2, &"0".repeat(64)).await;
+    assert_err(&r, StatusCode::CONFLICT, "DIGEST_MISMATCH");
+    sqlx::query(
+        "UPDATE proposals SET payload = jsonb_set(payload, '{maxSpend}', '1000') WHERE id = $1",
+    )
+    .bind(p2)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let r = confirm(&env, &a, p2, &d2).await;
+    assert_err(&r, StatusCode::CONFLICT, "DIGEST_MISMATCH");
+    assert_eq!(snapshot(&env).await, before);
+    assert_eq!(reject(&env, &a, p2).await.status, StatusCode::OK);
+
+    // 过期：SQL 把 expires_at 改到过去 → PROPOSAL_EXPIRED，状态变为 expired。
+    let (p3, d3) = propose_ok(&env, &a_auth, sample.clone()).await;
+    sqlx::query("UPDATE proposals SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(p3)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(get_proposal(&env, &a, p3).await.body["status"], "expired");
+    let r = confirm(&env, &a, p3, &d3).await;
+    assert_err(&r, StatusCode::CONFLICT, "PROPOSAL_EXPIRED");
+    assert_eq!(get_proposal(&env, &a, p3).await.body["status"], "expired");
+    assert_eq!(snapshot(&env).await, before);
+
+    // 正常确认（同时确认两次）：只执行一次，余 40，与 C 手动执行的岛史完全一致。
+    let (p4, d4) = propose_ok(&env, &a_auth, sample.clone()).await;
+    let (r1, r2) = tokio::join!(confirm(&env, &a, p4, &d4), confirm(&env, &a, p4, &d4));
+    let (ok, other) = if r1.status == StatusCode::OK {
+        (r1, r2)
+    } else {
+        (r2, r1)
+    };
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
+    assert_eq!(ok.body["status"], "confirmed");
+    assert_eq!(ok.body["result"]["balance"], 40, "{}", ok.body);
+    assert_err(&other, StatusCode::CONFLICT, "PROPOSAL_NOT_PENDING");
+    assert_eq!(balance(&env, &a).await, 40);
+    let r = get_proposal(&env, &a, p4).await;
+    assert_eq!(r.body["status"], "confirmed");
+    assert_eq!(r.body["result"], ok.body["result"]);
+    let key: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commands WHERE idempotency_key = 'proposal:' || $1::text",
+    )
+    .bind(p4)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(key, 1, "确认走命令执行路径，幂等键 proposal:<id>");
+    let manual = apply(&env, &c, "c-build", &c_island, 1, sample_actions()).await;
+    assert_eq!(manual.status, StatusCode::OK, "{}", manual.body);
+    assert_eq!(
+        history(&env, &a_island).await,
+        history(&env, &c_island).await
+    );
+    let a_view = island(&env, &a, &a_island).await;
+    let c_view = island(&env, &c, &c_island).await;
+    for field in ["version", "buildings"] {
+        assert_eq!(a_view[field], c_view[field], "{field}");
+    }
+    assert_eq!(a_view["shop"]["listing"], c_view["shop"]["listing"]);
+    // 玩家不能自己用 proposal: 前缀的幂等键。
+    let r = apply(
+        &env,
+        &a,
+        &format!("proposal:{}", p4 + 100),
+        &a_island,
+        a_view["version"].as_i64().unwrap(),
+        json!([{"type":"set_price","price":6}]),
+    )
+    .await;
+    assert_err(&r, StatusCode::BAD_REQUEST, "IDEMPOTENCY_KEY_RESERVED");
+
+    // 购买提案：B 确认后 A=45、B=95。
+    let shop = a_view["shop"].clone();
+    let buy = json!({"kind": "buy", "listingId": shop["listingId"], "expectedPrice": 5});
+    let r = propose(&env, &b_auth, buy.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["preview"]["price"], 5, "{}", r.body);
+    assert_eq!(r.body["preview"]["balanceAfter"], 95, "{}", r.body);
+    let (pb, db) = (
+        r.body["id"].as_i64().unwrap(),
+        r.body["digest"].as_str().unwrap().to_owned(),
+    );
+    assert_eq!(balance(&env, &b).await, 100);
+    let r = confirm(&env, &b, pb, &db).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(balance(&env, &a).await, 45);
+    assert_eq!(balance(&env, &b).await, 95);
+    // 价格变化后确认 → PRICE_CHANGED，提案 failed，无变化。
+    let (pb2, db2) = propose_ok(&env, &b_auth, buy.clone()).await;
+    let v = island(&env, &a, &a_island).await["version"]
+        .as_i64()
+        .unwrap();
+    let r = apply(
+        &env,
+        &a,
+        "a-price",
+        &a_island,
+        v,
+        json!([{"type":"set_price","price":7}]),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let before = snapshot(&env).await;
+    let r = confirm(&env, &b, pb2, &db2).await;
+    assert_err(&r, StatusCode::UNPROCESSABLE_ENTITY, "PRICE_CHANGED");
+    assert_eq!(snapshot(&env).await, before);
+    let r = get_proposal(&env, &b, pb2).await;
+    assert_eq!(r.body["status"], "failed", "{}", r.body);
+    assert_eq!(r.body["result"]["code"], "PRICE_CHANGED", "{}", r.body);
+    let r = confirm(&env, &b, pb2, &db2).await;
+    assert_err(&r, StatusCode::CONFLICT, "PROPOSAL_NOT_PENDING");
+
+    // 岛版本变化：A 先手动建了一棵树，再确认 → STATE_CHANGED、提案 failed、无变化。
+    let v = island(&env, &a, &a_island).await["version"]
+        .as_i64()
+        .unwrap();
+    let (p5, d5) = propose_ok(
+        &env,
+        &a_auth,
+        apply_proposal(&a_island, v, 10, json!([{"type":"restock","stock":1}])),
+    )
+    .await;
+    let r = apply(
+        &env,
+        &a,
+        "a-tree",
+        &a_island,
+        v,
+        json!([{"type":"build","kind":"tree","x":6,"y":10}]),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let before = snapshot(&env).await;
+    let r = confirm(&env, &a, p5, &d5).await;
+    assert_err(&r, StatusCode::CONFLICT, "STATE_CHANGED");
+    assert_eq!(snapshot(&env).await, before);
+    let r = get_proposal(&env, &a, p5).await;
+    assert_eq!(r.body["status"], "failed", "{}", r.body);
+    assert_eq!(r.body["result"]["code"], "STATE_CHANGED", "{}", r.body);
+
+    // 每人最多 3 个待确认：第 4 个 → TOO_MANY_PROPOSALS。
+    let v = island(&env, &a, &a_island).await["version"]
+        .as_i64()
+        .unwrap();
+    let restock = apply_proposal(&a_island, v, 10, json!([{"type":"restock","stock":1}]));
+    let mut pending = Vec::new();
+    for _ in 0..3 {
+        pending.push(propose_ok(&env, &a_auth, restock.clone()).await);
+    }
+    let r = propose(&env, &a_auth, restock.clone()).await;
+    assert_err(&r, StatusCode::UNPROCESSABLE_ENTITY, "TOO_MANY_PROPOSALS");
+    // B 的名额不受 A 影响。
+    let r = propose(
+        &env,
+        &b_auth,
+        json!({"kind": "buy", "listingId": shop["listingId"], "expectedPrice": 7}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // 撤销凭据：同事务把它的 pending 提案全部置 revoked；确认 → AGENT_TOKEN_INVALID。
+    let before = snapshot(&env).await;
+    let r = call(
+        &env.app,
+        Method::POST,
+        &format!("{GRANTS}/{a_grant}/revoke"),
+        Some(&a),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    for (id, digest) in &pending {
+        let r = get_proposal(&env, &a, *id).await;
+        assert_eq!(r.body["status"], "revoked", "{}", r.body);
+        let r = confirm(&env, &a, *id, digest).await;
+        assert_err(&r, StatusCode::CONFLICT, "AGENT_TOKEN_INVALID");
+    }
+    assert_eq!(get_proposal(&env, &a, p4).await.body["status"], "confirmed");
+    assert_eq!(snapshot(&env).await, before);
+    let r = propose(&env, &a_auth, restock).await;
+    assert_err(&r, StatusCode::UNAUTHORIZED, "AGENT_TOKEN_INVALID");
+    // B 的提案不受 A 撤销影响。
+    let r = call(
+        &env.app,
+        Method::GET,
+        &format!("{PROPOSALS}?status=pending"),
+        Some(&b),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 1, "{}", r.body);
 
     cleanup(env).await;
 }
