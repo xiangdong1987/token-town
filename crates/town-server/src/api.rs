@@ -1,13 +1,19 @@
 //! /api/v1 路由。所有读写都要求登录；写入身份只取自会话，不信任客户端提交的主人或余额。
 
+use std::convert::Infallible;
+use std::time::Duration;
+
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
+use futures_util::stream::{self, Stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::broadcast::error::RecvError;
 use town_core::island::{Action, EventPayload, IslandState};
 use town_core::{Kind, RULES_VERSION};
 
@@ -24,6 +30,8 @@ const PAGE_GUESTBOOK: i64 = 50;
 const PAGE_CHRONICLE: i64 = 50;
 /// 离线摘要里最多列出的事件条数。
 const SUMMARY_RECENT: i64 = 5;
+/// 实时通知的注释心跳间隔，防止代理断开空闲连接。
+const STREAM_KEEP_ALIVE: Duration = Duration::from_secs(25);
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -41,6 +49,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/islands/{id}/read", post(mark_read))
         .route("/api/v1/islands/{id}/preview", post(preview))
         .route("/api/v1/commands", post(command))
+        .route("/api/v1/stream", get(stream_events))
 }
 
 async fn health() -> Json<Value> {
@@ -385,6 +394,32 @@ async fn command(
     let player = auth::current(&state, &jar).await?;
     let key = headers.get("Idempotency-Key").and_then(|v| v.to_str().ok());
     Ok(Json(commands::execute(&state, &player, key, body).await?))
+}
+
+/// 实时通知（SSE）：本世界某座岛提交后版本变化时推送 `island`，data 只有岛编号与新版本。
+/// 客户端据此重新拉取，不靠通知累加任何数值。订阅者落后丢了通知时推送 `resync`，客户端应全量刷新。
+async fn stream_events(
+    State(state): State<AppState>,
+    jar: CookieJar,
+) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    auth::current(&state, &jar).await?;
+    // 在返回响应前订阅，之后提交的命令都能收到。
+    let rx = state.events.subscribe();
+    let world_id = state.world_id;
+    let events = stream::unfold(rx, move |mut rx| async move {
+        loop {
+            let event = match rx.recv().await {
+                Ok(c) if c.world_id == world_id => Event::default()
+                    .event("island")
+                    .data(json!({ "islandId": c.island_id, "version": c.version }).to_string()),
+                Ok(_) => continue,
+                Err(RecvError::Lagged(_)) => Event::default().event("resync").data("{}"),
+                Err(RecvError::Closed) => return None,
+            };
+            return Some((Ok(event), rx));
+        }
+    });
+    Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(STREAM_KEEP_ALIVE)))
 }
 
 #[derive(Deserialize)]

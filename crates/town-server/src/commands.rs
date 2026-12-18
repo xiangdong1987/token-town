@@ -8,9 +8,9 @@ use town_core::island::{Action, Building, EventPayload, IslandState, Listing, si
 use town_core::terrain::Terrain;
 use town_core::{Kind, RULES_VERSION, RuleError, STARTING_BALANCE};
 
-use crate::AppState;
 use crate::auth::{Player, digest};
 use crate::error::{ApiError, ApiResult};
+use crate::{AppState, IslandChanged};
 
 const MAX_KEY_LEN: usize = 128;
 
@@ -114,9 +114,12 @@ pub async fn execute(
 
     let command: Command = serde_json::from_value(body)
         .map_err(|e| ApiError::bad_request(format!("命令格式错误：{e}")))?;
-    let result = match command {
+    let (result, changed) = match command {
         Command::Settle => settle(&mut tx, state, player, command_id).await?,
-        Command::ClaimDaily => claim_daily_command(&mut tx, state, player, command_id).await?,
+        Command::ClaimDaily => (
+            claim_daily_command(&mut tx, state, player, command_id).await?,
+            Vec::new(),
+        ),
         Command::Apply {
             island_id,
             expected_version,
@@ -161,10 +164,15 @@ pub async fn execute(
         Command::LeaveMessage { island_id, text } => {
             leave_message(&mut tx, state, player, command_id, island_id, &text).await?
         }
-        Command::HideMessage { content_id } => {
-            hide_message(&mut tx, state, player, content_id).await?
-        }
-        Command::Report { content_id } => report(&mut tx, state, player, content_id).await?,
+        // 隐藏与举报不改岛版本，不发通知。
+        Command::HideMessage { content_id } => (
+            hide_message(&mut tx, state, player, content_id).await?,
+            Vec::new(),
+        ),
+        Command::Report { content_id } => (
+            report(&mut tx, state, player, content_id).await?,
+            Vec::new(),
+        ),
     };
 
     sqlx::query("UPDATE commands SET result = $1 WHERE id = $2")
@@ -173,8 +181,19 @@ pub async fn execute(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // 提交之后才通知；没有订阅者时 send 报错，忽略即可。
+    for (island_id, version) in changed {
+        let _ = state.events.send(IslandChanged {
+            world_id: state.world_id,
+            island_id,
+            version,
+        });
+    }
     Ok(result)
 }
+
+/// 本命令改变了版本的岛：（岛编号, 新版本）。
+type Changed = Vec<(i64, i64)>;
 
 /// 入驻：首次加入世界时发 100 币并生成小岛；之后重复调用只返回现状。
 async fn settle(
@@ -182,7 +201,8 @@ async fn settle(
     state: &AppState,
     player: &Player,
     command_id: i64,
-) -> ApiResult<Value> {
+) -> ApiResult<(Value, Changed)> {
+    let mut changed = Vec::new();
     let joined: Option<i64> = sqlx::query_scalar(
         "INSERT INTO memberships (world_id, player_id, balance) VALUES ($1, $2, $3)
          ON CONFLICT (world_id, player_id) DO NOTHING RETURNING player_id",
@@ -220,7 +240,8 @@ async fn settle(
             nickname: player.nickname.clone(),
             balance: STARTING_BALANCE,
         };
-        write_events(tx, state, player, command_id, island_id, 0, &[event]).await?;
+        let version = write_events(tx, state, player, command_id, island_id, 0, &[event]).await?;
+        changed.push((island_id, version));
     }
 
     let (balance, island_id): (i32, i64) = sqlx::query_as(
@@ -232,7 +253,10 @@ async fn settle(
     .bind(player.id)
     .fetch_one(&mut *tx)
     .await?;
-    Ok(json!({ "balance": balance, "islandId": island_id }))
+    Ok((
+        json!({ "balance": balance, "islandId": island_id }),
+        changed,
+    ))
 }
 
 /// 每日委托：锁成员行，按世界日（取数据库时钟）判定，发 5 币并记 daily 账本。
@@ -430,7 +454,7 @@ async fn apply(
     island_id: i64,
     expected_version: i64,
     actions: &[Action],
-) -> ApiResult<Value> {
+) -> ApiResult<(Value, Changed)> {
     let island = load_island(tx, state.world_id, island_id, true).await?;
     if island.owner_id != player.id {
         return Err(ApiError::not_owner());
@@ -537,12 +561,15 @@ async fn apply(
     )
     .await?;
 
-    Ok(json!({
-        "balance": outcome.balance_after,
-        "islandId": island.id,
-        "version": version,
-        "spent": outcome.spent,
-    }))
+    Ok((
+        json!({
+            "balance": outcome.balance_after,
+            "islandId": island.id,
+            "version": version,
+            "spent": outcome.spent,
+        }),
+        vec![(island.id, version)],
+    ))
 }
 
 /// 跨岛购买一件商品。
@@ -557,7 +584,7 @@ async fn buy(
     command_id: i64,
     listing_id: i64,
     expected_price: u32,
-) -> ApiResult<Value> {
+) -> ApiResult<(Value, Changed)> {
     // 同世界：其他世界或不存在的商品一律 404
     let seller: Option<(i64, i64)> = sqlx::query_as(
         "SELECT i.id, i.owner_id FROM listings l
@@ -721,7 +748,7 @@ async fn buy(
         name: listing.name,
         price,
     };
-    write_events(
+    let seller_version = write_events(
         tx,
         state,
         player,
@@ -731,7 +758,7 @@ async fn buy(
         &[sold],
     )
     .await?;
-    write_events(
+    let buyer_version = write_events(
         tx,
         state,
         player,
@@ -742,7 +769,13 @@ async fn buy(
     )
     .await?;
 
-    Ok(json!({ "balance": buyer_after, "purchaseId": purchase_id, "stock": stock }))
+    Ok((
+        json!({ "balance": buyer_after, "purchaseId": purchase_id, "stock": stock }),
+        vec![
+            (seller_island_id, seller_version),
+            (buyer_island_id, buyer_version),
+        ],
+    ))
 }
 
 /// 规则层错误（文本校验、无店等）一律 422。
@@ -802,7 +835,7 @@ async fn write_note(
     island_id: i64,
     about_seq: i64,
     text: &str,
-) -> ApiResult<Value> {
+) -> ApiResult<(Value, Changed)> {
     let (owner_id, version) = lock_island(tx, state.world_id, island_id).await?;
     if owner_id != player.id {
         return Err(ApiError::new(
@@ -832,7 +865,10 @@ async fn write_note(
         about_seq,
     };
     let version = write_events(tx, state, player, command_id, island_id, version, &[event]).await?;
-    Ok(json!({ "contentId": content_id, "islandId": island_id, "version": version }))
+    Ok((
+        json!({ "contentId": content_id, "islandId": island_id, "version": version }),
+        vec![(island_id, version)],
+    ))
 }
 
 /// 留言：成员对任意有店的岛留言（包括自己的岛），并在该岛记 message_left。
@@ -843,7 +879,7 @@ async fn leave_message(
     command_id: i64,
     island_id: i64,
     text: &str,
-) -> ApiResult<Value> {
+) -> ApiResult<(Value, Changed)> {
     let (_, version) = lock_island(tx, state.world_id, island_id).await?;
     member_balance(tx, state.world_id, player.id, false).await?;
     let body = town_core::content::clean_message(text).map_err(rule_error)?;
@@ -858,7 +894,10 @@ async fn leave_message(
     let content_id = insert_content(tx, state, player, island_id, "message", &body, None).await?;
     let event = EventPayload::MessageLeft { content_id };
     let version = write_events(tx, state, player, command_id, island_id, version, &[event]).await?;
-    Ok(json!({ "contentId": content_id, "islandId": island_id, "version": version }))
+    Ok((
+        json!({ "contentId": content_id, "islandId": island_id, "version": version }),
+        vec![(island_id, version)],
+    ))
 }
 
 /// 岛主隐藏自己签名簿上的一条留言。已被运营屏蔽的保持 removed。

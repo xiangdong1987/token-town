@@ -566,3 +566,125 @@ async fn offline_summary() {
 
     cleanup(env).await;
 }
+
+/// 打开 SSE 订阅，返回响应体；处理器返回时已完成订阅。
+async fn open_stream(env: &Env, cookie: &str) -> axum::body::Body {
+    use tower::ServiceExt;
+    let req = axum::http::Request::builder()
+        .uri("/api/v1/stream")
+        .header(axum::http::header::COOKIE, cookie)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let res = env.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()[axum::http::header::CONTENT_TYPE],
+        "text/event-stream"
+    );
+    res.into_body()
+}
+
+/// 从 SSE 响应体读下一条事件（跳过注释心跳），返回（事件名, data）。超时返回 None。
+async fn next_event(
+    body: &mut axum::body::Body,
+    buf: &mut String,
+    wait: std::time::Duration,
+) -> Option<(String, Value)> {
+    use http_body_util::BodyExt;
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        while let Some(end) = buf.find("\n\n") {
+            let block: String = buf.drain(..end + 2).collect();
+            let mut name = String::from("message");
+            let mut data = String::new();
+            for line in block.lines() {
+                if let Some(v) = line.strip_prefix("event:") {
+                    name = v.trim().to_owned();
+                } else if let Some(v) = line.strip_prefix("data:") {
+                    data.push_str(v.trim());
+                }
+            }
+            if !data.is_empty() {
+                return Some((name, serde_json::from_str(&data).unwrap()));
+            }
+        }
+        let frame = tokio::time::timeout_at(deadline, body.frame())
+            .await
+            .ok()??;
+        if let Ok(bytes) = frame.unwrap().into_data() {
+            buf.push_str(std::str::from_utf8(&bytes).unwrap());
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn stream_notifies_after_commit() {
+    use std::time::Duration;
+    let env = setup().await;
+    let (a, a_island) = open_shop(&env, "阿岚").await;
+    let (b, b_island) = settled(&env, "小布").await;
+
+    // 未登录不能订阅
+    let r = get(&env, "", "/api/v1/stream").await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+
+    let mut body = open_stream(&env, &a).await;
+    let mut buf = String::new();
+
+    // B 购买：A 收到卖家岛与买家岛各一条，版本与接口一致
+    let shop = island(&env, &b, &a_island).await["shop"].clone();
+    let order = json!({
+        "type": "buy",
+        "listingId": shop["listingId"],
+        "expectedListingVersion": shop["listingVersion"],
+        "expectedPrice": shop["listing"]["price"],
+    });
+    let r = cmd(&env, &b, "buy1", order.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let mut got = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let (name, data) = next_event(&mut body, &mut buf, Duration::from_secs(5))
+            .await
+            .expect("5 秒内收到事件");
+        assert_eq!(name, "island");
+        assert_eq!(
+            data.as_object().unwrap().len(),
+            2,
+            "只含 islandId 与 version：{data}"
+        );
+        got.insert(
+            data["islandId"].as_i64().unwrap(),
+            data["version"].as_i64().unwrap(),
+        );
+    }
+    for id in [&a_island, &b_island] {
+        let v = island(&env, &a, id).await["version"].as_i64().unwrap();
+        assert_eq!(got.get(&id.as_i64().unwrap()), Some(&v), "{got:?}");
+    }
+
+    // 同键重放：返回原结果，不发新事件
+    let r = cmd(&env, &b, "buy1", order).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(
+        next_event(&mut body, &mut buf, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+
+    // 失败购买（售罄）：事务回滚，不发事件
+    sqlx::query("UPDATE listings SET stock = 0")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let r = buy(&env, &b, "buy2", &a_island).await;
+    assert_eq!(r.body["code"], "SOLD_OUT", "{}", r.body);
+    assert!(
+        next_event(&mut body, &mut buf, Duration::from_millis(300))
+            .await
+            .is_none()
+    );
+
+    drop(body);
+    cleanup(env).await;
+}
