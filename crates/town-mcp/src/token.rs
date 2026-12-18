@@ -112,6 +112,23 @@ pub fn normalize_server(url: &str) -> String {
     url.trim().trim_end_matches('/').to_owned()
 }
 
+/// 从粘贴内容里取出令牌。终端可能给粘贴内容包上「括号粘贴」控制符（`ESC[200~` … `ESC[201~`），
+/// 也可能带上换行或空白：找到第一个 `tt_` 加 64 位十六进制就只取这一段；找不到就原样去掉首尾空白，
+/// 交给 [`looks_like_token`] 报格式错误。
+pub fn extract_token(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut from = 0;
+    while let Some(pos) = raw[from..].find("tt_") {
+        let start = from + pos;
+        let hex = &bytes[start + 3..];
+        if hex.len() >= 64 && hex[..64].iter().all(u8::is_ascii_hexdigit) {
+            return raw[start..start + 67].to_owned();
+        }
+        from = start + 3;
+    }
+    raw.trim().to_owned()
+}
+
 /// 粗查令牌格式：`tt_` 加 64 位十六进制。只用来尽早提示粘贴错了，真正的校验在服务器。
 pub fn looks_like_token(token: &str) -> bool {
     token
@@ -143,5 +160,18 @@ mod tests {
         assert!(looks_like_token(&format!("tt_{}", "a1".repeat(32))));
         assert!(!looks_like_token("tt_short"));
         assert!(!looks_like_token(&format!("xx_{}", "a1".repeat(32))));
+    }
+
+    #[test]
+    fn extracts_token_from_pasted_text() {
+        let tok = format!("tt_{}", "a1".repeat(32));
+        // 括号粘贴控制符、换行、空白、重复粘贴都只取第一个完整令牌
+        assert_eq!(extract_token(&format!("\x1b[200~{tok}\x1b[201~")), tok);
+        assert_eq!(extract_token(&format!("  {tok}\r\n")), tok);
+        assert_eq!(extract_token(&format!("{tok}{tok}")), tok);
+        assert_eq!(extract_token(&format!("tt_x {tok}")), tok);
+        // 找不到完整令牌就原样去空白，交给格式检查报错
+        assert_eq!(extract_token("  tt_short \n"), "tt_short");
+        assert!(!looks_like_token(&extract_token("tt_short")));
     }
 }

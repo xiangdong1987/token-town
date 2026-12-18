@@ -14,7 +14,8 @@ use std::sync::Arc;
 use rmcp::ServiceExt;
 use town_mcp::client::{TownClient, check_server};
 use town_mcp::token::{
-    KEYRING_SERVICE, KeyringToken, StaticToken, TokenError, TokenSource, looks_like_token,
+    KEYRING_SERVICE, KeyringToken, StaticToken, TokenError, TokenSource, extract_token,
+    looks_like_token,
 };
 use town_mcp::tools::TownTools;
 use town_mcp::{DEFAULT_SERVER, SERVER_ENV};
@@ -128,7 +129,7 @@ fn read_token() -> Result<String, String> {
             .map_err(|e| format!("读取凭据失败：{e}"))?;
         line
     };
-    Ok(raw.trim().to_owned())
+    Ok(extract_token(&raw))
 }
 
 async fn login(server: &str) -> Result<(), String> {
