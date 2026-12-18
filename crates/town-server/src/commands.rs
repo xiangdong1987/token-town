@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use town_core::island::{Action, Building, EventPayload, IslandState, Listing, simulate};
 use town_core::terrain::Terrain;
-use town_core::{Kind, RULES_VERSION, STARTING_BALANCE};
+use town_core::{Kind, RULES_VERSION, RuleError, STARTING_BALANCE};
 
 use crate::AppState;
 use crate::auth::{Player, digest};
@@ -26,6 +26,15 @@ enum Command {
         #[serde(rename = "expectedVersion")]
         expected_version: i64,
         actions: Vec<Action>,
+    },
+    Buy {
+        #[serde(rename = "listingId")]
+        listing_id: i64,
+        /// 只用于提示：价格没变时版本不同（例如店主补了货）不阻止成交。
+        #[serde(rename = "expectedListingVersion")]
+        _expected_listing_version: i64,
+        #[serde(rename = "expectedPrice")]
+        expected_price: u32,
     },
 }
 
@@ -97,6 +106,21 @@ pub async fn execute(
             )
             .await?
         }
+        Command::Buy {
+            listing_id,
+            expected_price,
+            ..
+        } => {
+            buy(
+                &mut tx,
+                state,
+                player,
+                command_id,
+                listing_id,
+                expected_price,
+            )
+            .await?
+        }
     };
 
     sqlx::query("UPDATE commands SET result = $1 WHERE id = $2")
@@ -141,7 +165,7 @@ async fn settle(
         write_ledger(
             tx,
             state,
-            player,
+            player.id,
             command_id,
             STARTING_BALANCE as i32,
             "settle",
@@ -209,7 +233,7 @@ async fn claim_daily_command(
     write_ledger(
         tx,
         state,
-        player,
+        player.id,
         command_id,
         (after - balance as u32) as i32,
         "daily",
@@ -449,7 +473,7 @@ async fn apply(
     write_ledger(
         tx,
         state,
-        player,
+        player.id,
         command_id,
         -(outcome.spent as i32),
         "build",
@@ -475,10 +499,218 @@ async fn apply(
     }))
 }
 
-async fn write_ledger(
+/// 跨岛购买一件商品。
+///
+/// 先不加锁地从商品找到卖家岛与店主，再按全局顺序加锁：
+/// 岛（买家岛与卖家岛，按编号升序）→ 成员（买卖双方，按玩家编号升序）→ 商品行。
+/// 锁住之后重读商品与余额再做判断，不依据加锁前读到的数据成交。
+async fn buy(
     tx: &mut PgConnection,
     state: &AppState,
     player: &Player,
+    command_id: i64,
+    listing_id: i64,
+    expected_price: u32,
+) -> ApiResult<Value> {
+    // 同世界：其他世界或不存在的商品一律 404
+    let seller: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT i.id, i.owner_id FROM listings l
+         JOIN buildings b ON b.id = l.shop_id
+         JOIN islands i ON i.id = b.island_id
+         WHERE l.id = $1 AND i.world_id = $2",
+    )
+    .bind(listing_id)
+    .bind(state.world_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (seller_island_id, seller_id) = seller.ok_or_else(listing_not_found)?;
+    // 买家必须已入驻（入驻时同时建岛），购入事件写在买家岛上
+    let buyer_island_id: i64 =
+        sqlx::query_scalar("SELECT id FROM islands WHERE world_id = $1 AND owner_id = $2")
+            .bind(state.world_id)
+            .bind(player.id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(ApiError::not_member)?;
+
+    // 1) 岛：按编号升序（自买时两者相同，只锁一次）
+    let mut island_ids = vec![buyer_island_id, seller_island_id];
+    island_ids.sort_unstable();
+    island_ids.dedup();
+    let mut versions = Vec::with_capacity(island_ids.len());
+    for id in &island_ids {
+        let version: i64 =
+            sqlx::query_scalar("SELECT version FROM islands WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        versions.push(version);
+    }
+    let version_of = |id: i64| versions[island_ids.binary_search(&id).expect("上面已锁")];
+    // 2) 成员：按玩家编号升序
+    let mut player_ids = vec![player.id, seller_id];
+    player_ids.sort_unstable();
+    player_ids.dedup();
+    let mut balances = Vec::with_capacity(player_ids.len());
+    for id in &player_ids {
+        balances.push(member_balance(tx, state.world_id, *id, true).await?);
+    }
+    let balance_of = |id: i64| balances[player_ids.binary_search(&id).expect("上面已锁")];
+    // 3) 商品行，锁住后重读（店名一并取出作快照）
+    let row: Option<(String, String, String, i32, i32, Option<String>)> = sqlx::query_as(
+        "SELECT l.name, l.description, l.icon, l.price, l.stock, b.name FROM listings l
+         JOIN buildings b ON b.id = l.shop_id
+         WHERE l.id = $1 AND b.island_id = $2 FOR UPDATE OF l",
+    )
+    .bind(listing_id)
+    .bind(seller_island_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let listing = match &row {
+        Some((name, description, icon, price, stock, _)) => Some(Listing {
+            name: name.clone(),
+            description: description.clone(),
+            icon: serde_json::from_value(Value::String(icon.clone())).map_err(|_| {
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL",
+                    "图标数据损坏",
+                )
+            })?,
+            price: *price as u32,
+            stock: *stock as u32,
+        }),
+        None => None,
+    };
+
+    let price = town_core::trade::check_purchase(
+        listing.as_ref(),
+        balance_of(player.id),
+        expected_price,
+        seller_id == player.id,
+    )
+    .map_err(|e| ApiError {
+        status: if e == RuleError::ListingNotFound {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::UNPROCESSABLE_ENTITY
+        },
+        code: e.code(),
+        message: e.to_string(),
+        index: None,
+    })?;
+    let (Some(listing), Some((_, _, icon, _, _, shop_name))) = (listing, row) else {
+        return Err(listing_not_found());
+    };
+    let shop_name = shop_name.unwrap_or_default();
+
+    let stock: i32 = sqlx::query_scalar(
+        "UPDATE listings SET stock = stock - 1, version = version + 1 WHERE id = $1 RETURNING stock",
+    )
+    .bind(listing_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let buyer_after = balance_of(player.id) - price;
+    let seller_after = balance_of(seller_id) + price;
+    for (id, balance) in [(player.id, buyer_after), (seller_id, seller_after)] {
+        sqlx::query("UPDATE memberships SET balance = $1 WHERE world_id = $2 AND player_id = $3")
+            .bind(balance as i32)
+            .bind(state.world_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let purchase_id: i64 = sqlx::query_scalar(
+        "INSERT INTO purchases (world_id, command_id, buyer_id, seller_id, listing_id, seller_island_id,
+                                unit_price, shop_name, product_name, icon)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+    )
+    .bind(state.world_id)
+    .bind(command_id)
+    .bind(player.id)
+    .bind(seller_id)
+    .bind(listing_id)
+    .bind(seller_island_id)
+    .bind(price as i32)
+    .bind(&shop_name)
+    .bind(&listing.name)
+    .bind(&icon)
+    .fetch_one(&mut *tx)
+    .await?;
+    write_ledger(
+        tx,
+        state,
+        player.id,
+        command_id,
+        -(price as i32),
+        "purchase",
+        buyer_after,
+    )
+    .await?;
+    write_ledger(
+        tx,
+        state,
+        seller_id,
+        command_id,
+        price as i32,
+        "sale",
+        seller_after,
+    )
+    .await?;
+
+    let seller_nickname: String = sqlx::query_scalar("SELECT nickname FROM players WHERE id = $1")
+        .bind(seller_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let sold = EventPayload::Sold {
+        purchase_id,
+        buyer: player.nickname.clone(),
+        name: listing.name.clone(),
+        price,
+    };
+    let bought = EventPayload::Bought {
+        purchase_id,
+        seller: seller_nickname,
+        shop: shop_name,
+        name: listing.name,
+        price,
+    };
+    write_events(
+        tx,
+        state,
+        player,
+        command_id,
+        seller_island_id,
+        version_of(seller_island_id),
+        &[sold],
+    )
+    .await?;
+    write_events(
+        tx,
+        state,
+        player,
+        command_id,
+        buyer_island_id,
+        version_of(buyer_island_id),
+        &[bought],
+    )
+    .await?;
+
+    Ok(json!({ "balance": buyer_after, "purchaseId": purchase_id, "stock": stock }))
+}
+
+fn listing_not_found() -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "LISTING_NOT_FOUND",
+        RuleError::ListingNotFound.to_string(),
+    )
+}
+
+async fn write_ledger(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player_id: i64,
     command_id: i64,
     delta: i32,
     reason: &str,
@@ -489,7 +721,7 @@ async fn write_ledger(
     )
     .bind(command_id)
     .bind(state.world_id)
-    .bind(player.id)
+    .bind(player_id)
     .bind(delta)
     .bind(reason)
     .bind(balance_after as i32)

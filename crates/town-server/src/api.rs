@@ -17,6 +17,7 @@ use crate::error::ApiResult;
 
 const PAGE_ISLANDS: i64 = 20;
 const PAGE_EVENTS: i64 = 50;
+const PAGE_INVENTORY: i64 = 50;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -24,6 +25,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/invites/redeem", post(redeem))
         .route("/api/v1/logout", post(logout))
         .route("/api/v1/me", get(me))
+        .route("/api/v1/inventory", get(inventory))
         .route("/api/v1/islands", get(list_islands))
         .route("/api/v1/islands/{id}", get(get_island))
         .route("/api/v1/islands/{id}/events", get(island_events))
@@ -93,6 +95,41 @@ async fn me_json(state: &AppState, player: &Player) -> ApiResult<Value> {
 async fn me(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
     let player = auth::current(&state, &jar).await?;
     Ok(Json(me_json(&state, &player).await?))
+}
+
+/// 购买编号、店名、商品名、图标、单价、卖家昵称、卖家岛、成交时间。
+type InventoryRow = (i64, String, String, String, i32, String, i64, String);
+
+/// 背包：本人在本世界买到的纪念品，最新的在前，最多 50 件。内容是成交时的快照。
+async fn inventory(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
+    let player = auth::current(&state, &jar).await?;
+    let rows: Vec<InventoryRow> = sqlx::query_as(
+        "SELECT pu.id, pu.shop_name, pu.product_name, pu.icon, pu.unit_price, s.nickname, pu.seller_island_id,
+                to_char(pu.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+         FROM purchases pu JOIN players s ON s.id = pu.seller_id
+         WHERE pu.world_id = $1 AND pu.buyer_id = $2 ORDER BY pu.id DESC LIMIT $3",
+    )
+    .bind(state.world_id)
+    .bind(player.id)
+    .bind(PAGE_INVENTORY)
+    .fetch_all(&state.pool)
+    .await?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, shop, product, icon, price, seller, island, at)| {
+            json!({
+                "purchaseId": id,
+                "shopName": shop,
+                "productName": product,
+                "icon": icon,
+                "price": price,
+                "sellerNickname": seller,
+                "sellerIslandId": island,
+                "boughtAt": at,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items })))
 }
 
 #[derive(Deserialize)]
