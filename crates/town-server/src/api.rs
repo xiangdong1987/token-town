@@ -1,7 +1,7 @@
 //! /api/v1 路由。所有读写都要求登录；写入身份只取自会话，不信任客户端提交的主人或余额。
 //!
 //! 每个处理函数用提取器声明调用者：[`Session`]（只收浏览器会话，默认）、[`Reader`]（AI 可读接口，
-//! 会话或 Bearer）、[`agent::Agent`]（只收 Bearer，提交提案）、[`NoAgent`]（无需登录但拒绝 Bearer）。不要在处理函数里直接解析 cookie。
+//! 会话或 Bearer）、[`agent::Proposer`]（只收 propose 范围的 Bearer，提交提案）、[`NoAgent`]（无需登录但拒绝 Bearer）。不要在处理函数里直接解析 cookie。
 
 use std::convert::Infallible;
 use std::time::Duration;

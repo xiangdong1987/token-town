@@ -718,6 +718,20 @@ async fn t06_proposals() {
     assert_err(&r, StatusCode::CONFLICT, "DIGEST_MISMATCH");
     assert_eq!(snapshot(&env).await, before);
     assert_eq!(reject(&env, &a, p2).await.status, StatusCode::OK);
+    // 改动作：把房子挪个位置 → 同样 DIGEST_MISMATCH，不执行。
+    let (p2b, d2b) = propose_ok(&env, &a_auth, sample.clone()).await;
+    sqlx::query(
+        "UPDATE proposals SET payload = jsonb_set(payload, '{actions,0,x}', '5') WHERE id = $1",
+    )
+    .bind(p2b)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let r = confirm(&env, &a, p2b, &d2b).await;
+    assert_err(&r, StatusCode::CONFLICT, "DIGEST_MISMATCH");
+    assert_eq!(snapshot(&env).await, before);
+    assert_eq!(get_proposal(&env, &a, p2b).await.body["status"], "pending");
+    assert_eq!(reject(&env, &a, p2b).await.status, StatusCode::OK);
 
     // 过期：SQL 把 expires_at 改到过去 → PROPOSAL_EXPIRED，状态变为 expired。
     let (p3, d3) = propose_ok(&env, &a_auth, sample.clone()).await;
@@ -796,6 +810,20 @@ async fn t06_proposals() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(balance(&env, &a).await, 45);
     assert_eq!(balance(&env, &b).await, 95);
+    // 改商品编号 → DIGEST_MISMATCH，不执行。
+    let (pbt, dbt) = propose_ok(&env, &b_auth, buy.clone()).await;
+    sqlx::query(
+        "UPDATE proposals SET payload = jsonb_set(payload, '{listingId}', '999999') WHERE id = $1",
+    )
+    .bind(pbt)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let before = snapshot(&env).await;
+    let r = confirm(&env, &b, pbt, &dbt).await;
+    assert_err(&r, StatusCode::CONFLICT, "DIGEST_MISMATCH");
+    assert_eq!(snapshot(&env).await, before);
+    assert_eq!(reject(&env, &b, pbt).await.status, StatusCode::OK);
     // 价格变化后确认 → PRICE_CHANGED，提案 failed，无变化。
     let (pb2, db2) = propose_ok(&env, &b_auth, buy.clone()).await;
     let v = island(&env, &a, &a_island).await["version"]
@@ -848,6 +876,99 @@ async fn t06_proposals() {
     let r = get_proposal(&env, &a, p5).await;
     assert_eq!(r.body["status"], "failed", "{}", r.body);
     assert_eq!(r.body["result"]["code"], "STATE_CHANGED", "{}", r.body);
+
+    // 确认时复核 maxSpend：即使有人连摘要一起改小了上限，实际花费超出 → OVER_MAX_SPEND、failed、无变化。
+    let v = island(&env, &a, &a_island).await["version"]
+        .as_i64()
+        .unwrap();
+    let (p6, _) = propose_ok(
+        &env,
+        &a_auth,
+        apply_proposal(&a_island, v, 10, json!([{"type":"restock","stock":1}])),
+    )
+    .await;
+    let d6: String = sqlx::query_scalar(
+        "UPDATE proposals SET payload = jsonb_set(payload, '{maxSpend}', '0'),
+                digest = sha256(convert_to(jsonb_set(payload, '{maxSpend}', '0')::text, 'UTF8'))
+         WHERE id = $1 RETURNING encode(digest, 'hex')",
+    )
+    .bind(p6)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    let before = snapshot(&env).await;
+    let r = confirm(&env, &a, p6, &d6).await;
+    assert_err(&r, StatusCode::UNPROCESSABLE_ENTITY, "OVER_MAX_SPEND");
+    assert_eq!(snapshot(&env).await, before);
+    let r = get_proposal(&env, &a, p6).await;
+    assert_eq!(r.body["status"], "failed", "{}", r.body);
+    assert_eq!(r.body["result"]["code"], "OVER_MAX_SPEND", "{}", r.body);
+
+    // 手记提案：AI 写开张故事 → 预演不写库 → 本人确认后以本人名义记 note_written。
+    let story = "今天小镇的第一家咖啡店开张了，橘猫拿铁五块一杯。";
+    let note = |seq: i64, text: &str| json!({"kind": "note", "islandId": a_island, "aboutSeq": seq, "text": text});
+    let r = propose(&env, &a_auth, note(9999, story)).await;
+    assert_err(&r, StatusCode::UNPROCESSABLE_ENTITY, "EVENT_NOT_FOUND");
+    let r = propose(&env, &a_auth, note(1, &"字".repeat(281))).await;
+    assert_err(&r, StatusCode::UNPROCESSABLE_ENTITY, "INVALID_TEXT");
+    let r = propose(&env, &b_auth, note(1, story)).await;
+    assert_err(&r, StatusCode::FORBIDDEN, "NOT_OWNER");
+    let proposals_before = proposal_count(&env).await;
+    let before = snapshot(&env).await;
+    let r = propose(&env, &a_auth, note(1, story)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body["preview"],
+        json!({"spent": 0, "aboutSeq": 1, "text": story}),
+        "{}",
+        r.body
+    );
+    let (pn, dn) = (
+        r.body["id"].as_i64().unwrap(),
+        r.body["digest"].as_str().unwrap().to_owned(),
+    );
+    assert_eq!(proposal_count(&env).await, proposals_before + 1);
+    assert_eq!(snapshot(&env).await, before);
+    // 改正文 → DIGEST_MISMATCH。
+    let (pnt, dnt) = propose_ok(&env, &a_auth, note(1, story)).await;
+    sqlx::query(
+        "UPDATE proposals SET payload = jsonb_set(payload, '{text}', '\"被改了\"') WHERE id = $1",
+    )
+    .bind(pnt)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let r = confirm(&env, &a, pnt, &dnt).await;
+    assert_err(&r, StatusCode::CONFLICT, "DIGEST_MISMATCH");
+    assert_eq!(snapshot(&env).await, before);
+    assert_eq!(reject(&env, &a, pnt).await.status, StatusCode::OK);
+    let r = confirm(&env, &a, pn, &dn).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["status"], "confirmed");
+    let (kind, actor, body): (String, String, String) = sqlx::query_as(
+        "SELECT e.type, p.nickname, c.body FROM events e
+         JOIN players p ON p.id = e.actor_id
+         JOIN content c ON c.island_id = e.island_id AND c.kind = 'note'
+         WHERE e.island_id = $1 ORDER BY e.seq DESC LIMIT 1",
+    )
+    .bind(a_island.as_i64().unwrap())
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (kind.as_str(), actor.as_str(), body.as_str()),
+        ("note_written", "阿橘", story)
+    );
+    let r = call_auth(
+        &env.app,
+        Method::GET,
+        &format!("/api/v1/islands/{a_island}/events"),
+        &a_auth,
+        None,
+        None,
+    )
+    .await;
+    assert!(r.body.to_string().contains(story), "{}", r.body);
 
     // 每人最多 3 个待确认：第 4 个 → TOO_MANY_PROPOSALS。
     let v = island(&env, &a, &a_island).await["version"]

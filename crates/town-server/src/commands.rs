@@ -824,17 +824,15 @@ async fn insert_content(
     .await?)
 }
 
-/// 手记：只限岛主，挂在本岛已有的事件上，并在本岛记 note_written。
-async fn write_note(
-    tx: &mut PgConnection,
-    state: &AppState,
+/// 手记规则（写入与提案预演共用）：只有岛主能写，所评事件须在本岛，正文按 clean_note 清洗。返回清洗后的正文。
+async fn check_note(
+    conn: &mut PgConnection,
+    owner_id: i64,
     player: &Player,
-    command_id: i64,
     island_id: i64,
     about_seq: i64,
     text: &str,
-) -> ApiResult<(Value, Changed)> {
-    let (owner_id, version) = lock_island(tx, state.world_id, island_id).await?;
+) -> ApiResult<String> {
     if owner_id != player.id {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
@@ -847,7 +845,7 @@ async fn write_note(
         sqlx::query_scalar("SELECT 1 FROM events WHERE island_id = $1 AND seq = $2")
             .bind(island_id)
             .bind(about_seq)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *conn)
             .await?;
     if exists.is_none() {
         return Err(ApiError::new(
@@ -856,6 +854,41 @@ async fn write_note(
             "本岛没有这条事件",
         ));
     }
+    Ok(body)
+}
+
+/// 预演一条手记（不加锁、不写库），规则与 `write_note` 相同。
+pub async fn preview_note(
+    conn: &mut PgConnection,
+    world_id: i64,
+    player: &Player,
+    island_id: i64,
+    about_seq: i64,
+    text: &str,
+) -> ApiResult<Value> {
+    let owner_id: Option<i64> =
+        sqlx::query_scalar("SELECT owner_id FROM islands WHERE id = $1 AND world_id = $2")
+            .bind(island_id)
+            .bind(world_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let owner_id = owner_id.ok_or_else(ApiError::island_not_found)?;
+    let body = check_note(conn, owner_id, player, island_id, about_seq, text).await?;
+    Ok(json!({ "spent": 0, "aboutSeq": about_seq, "text": body }))
+}
+
+/// 手记：只限岛主，挂在本岛已有的事件上，并在本岛记 note_written。
+async fn write_note(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    command_id: i64,
+    island_id: i64,
+    about_seq: i64,
+    text: &str,
+) -> ApiResult<(Value, Changed)> {
+    let (owner_id, version) = lock_island(tx, state.world_id, island_id).await?;
+    let body = check_note(tx, owner_id, player, island_id, about_seq, text).await?;
     let content_id =
         insert_content(tx, state, player, island_id, "note", &body, Some(about_seq)).await?;
     let event = EventPayload::NoteWritten {

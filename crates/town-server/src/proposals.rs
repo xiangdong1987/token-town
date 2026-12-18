@@ -1,10 +1,11 @@
 //! AI 提案：AI 只能提交，只有登录本人能在网页确认或拒绝。
 //!
 //! - 提交（只限 propose 范围的 Bearer）：服务器按规则预演，保存 payload、摘要与预览；不扣钱、不占库存。
+//!   种类：apply（建造 / 经营批次，带 maxSpend）、buy（一次购买）、note（岛主手记）。
 //!   预演失败返回规则错误码且不建提案。5 分钟到期，每人最多 3 个待确认。
 //! - 确认（只限会话）：锁提案行，依次检查 待确认 → 未过期 → 凭据仍有效 → 摘要一致（存的 payload 重算
 //!   的摘要等于存的摘要，也等于网页提交的摘要），然后在保存点里以幂等键 `proposal:<id>` 走与 /commands
-//!   相同的执行路径（[`commands::run`]），执行恰好一次。执行的业务失败回滚保存点，提案置 failed 并记原因。
+//!   相同的执行路径（[`commands::run`]），执行恰好一次；apply 在释放保存点前复核实际花费 ≤ maxSpend。执行的业务失败回滚保存点，提案置 failed 并记原因。
 //! - 锁顺序：提案行 → 岛 → 成员 → 商品。提案行总是最先锁；没有路径在持有岛锁之后再锁提案。
 //!   撤销凭据是 凭据行 → 提案行；确认只读凭据不锁它，因此不成环。
 //! - 通知（SSE `proposal`）只在提交成功后发送，只推给提案的主人。
@@ -45,6 +46,12 @@ enum Body {
         listing_id: i64,
         expected_price: u32,
     },
+    /// 岛主手记（例如 AI 写的开张故事），确认后以玩家本人名义写入。
+    Note {
+        island_id: i64,
+        about_seq: i64,
+        text: String,
+    },
 }
 
 impl Body {
@@ -52,7 +59,17 @@ impl Body {
         match self {
             Body::Apply { .. } => "apply",
             Body::Buy { .. } => "buy",
+            Body::Note { .. } => "note",
         }
+    }
+
+    /// 确认时复核：apply 实际花费不得超过 maxSpend（结果里缺少花费时按超出处理）。
+    fn over_budget(&self, result: &Value) -> Option<ApiError> {
+        let Body::Apply { max_spend, .. } = self else {
+            return None;
+        };
+        let spent = result["spent"].as_u64().unwrap_or(u64::MAX);
+        (spent > u64::from(*max_spend)).then(|| over_max_spend(spent, *max_spend))
     }
 
     /// 确认时交给 /commands 执行路径的命令。
@@ -79,6 +96,16 @@ impl Body {
                 "expectedListingVersion": 0,
                 "expectedPrice": expected_price,
             }),
+            Body::Note {
+                island_id,
+                about_seq,
+                text,
+            } => json!({
+                "type": "write_note",
+                "islandId": island_id,
+                "aboutSeq": about_seq,
+                "text": text,
+            }),
         }
     }
 }
@@ -91,6 +118,14 @@ pub fn notify(state: &AppState, player_id: i64, proposal_id: i64, status: &'stat
         proposal_id,
         status,
     }));
+}
+
+fn over_max_spend(spent: u64, max_spend: u32) -> ApiError {
+    ApiError::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "OVER_MAX_SPEND",
+        format!("需要花费 {spent}，超过上限 {max_spend}"),
+    )
 }
 
 fn not_found() -> ApiError {
@@ -184,11 +219,7 @@ pub async fn create(
             )
             .await?;
             if spent > *max_spend {
-                return Err(ApiError::new(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "OVER_MAX_SPEND",
-                    format!("需要花费 {spent}，超过上限 {max_spend}"),
-                ));
+                return Err(over_max_spend(u64::from(spent), *max_spend));
             }
             (*island_id, preview)
         }
@@ -204,6 +235,22 @@ pub async fn create(
                 *expected_price,
             )
             .await?
+        }
+        Body::Note {
+            island_id,
+            about_seq,
+            text,
+        } => {
+            let preview = commands::preview_note(
+                &mut tx,
+                state.world_id,
+                &player,
+                *island_id,
+                *about_seq,
+                text,
+            )
+            .await?;
+            (*island_id, preview)
         }
     };
 
@@ -446,7 +493,12 @@ pub async fn confirm(
     // 在保存点里执行：业务失败只回滚执行部分，提案行锁一直持有，再在同一事务里记 failed。
     let key = format!("{PROPOSAL_KEY_PREFIX}{id}");
     let mut sp = (&mut *tx).begin().await?;
-    match commands::run(&mut sp, &state, &player, &key, proposal.command()).await {
+    // 释放保存点之前复核花费上限；超出与其他业务失败一样回滚执行部分。
+    let outcome = match commands::run(&mut sp, &state, &player, &key, proposal.command()).await {
+        Ok((result, _)) if let Some(e) = proposal.over_budget(&result) => Err(e),
+        other => other,
+    };
+    match outcome {
         Ok((result, changed)) => {
             sp.commit().await?;
             set_status(&mut tx, id, "confirmed", Some(&result)).await?;
