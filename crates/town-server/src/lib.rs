@@ -3,6 +3,7 @@
 mod api;
 mod auth;
 mod commands;
+mod content;
 mod error;
 
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
 pub use auth::create_invites;
+pub use content::moderate;
 
 /// 本地开发默认数据库（compose.yaml 中的 PostgreSQL）。
 pub const DEFAULT_DATABASE_URL: &str = "postgres://town:town@127.0.0.1:55432/town";

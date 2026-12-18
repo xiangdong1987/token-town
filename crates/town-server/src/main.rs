@@ -2,6 +2,7 @@
 //!
 //! - `town-server`：启动服务（TOWN_DATABASE_URL、TOWN_ADDR、TOWN_WEB_DIR、TOWN_MAP_SEED）
 //! - `town-server invite [数量]`：生成一次性邀请链接
+//! - `town-server moderate hide|show <content_id>`：运营屏蔽 / 恢复一条留言或手记
 
 use std::path::PathBuf;
 
@@ -29,6 +30,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         for code in town_server::create_invites(&state.pool, count).await? {
             println!("{base}/join?code={code}");
         }
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("moderate") {
+        let hide = match args.get(1).map(String::as_str) {
+            Some("hide") => true,
+            Some("show") => false,
+            _ => return Err("用法：town-server moderate hide|show <content_id>".into()),
+        };
+        let id: i64 = args
+            .get(2)
+            .ok_or("用法：town-server moderate hide|show <content_id>")?
+            .parse()?;
+        if !town_server::moderate(&state.pool, id, hide).await? {
+            return Err(format!("找不到内容 {id}").into());
+        }
+        println!(
+            "内容 {id} 已{}",
+            if hide {
+                "屏蔽（removed）"
+            } else {
+                "恢复（visible）"
+            }
+        );
         return Ok(());
     }
 

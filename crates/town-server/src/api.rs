@@ -13,11 +13,13 @@ use town_core::{Kind, RULES_VERSION};
 use crate::AppState;
 use crate::auth::{self, Player};
 use crate::commands::{self, load_island};
+use crate::content::{EventRow, content_text, render_events};
 use crate::error::ApiResult;
 
 const PAGE_ISLANDS: i64 = 20;
 const PAGE_EVENTS: i64 = 50;
 const PAGE_INVENTORY: i64 = 50;
+const PAGE_GUESTBOOK: i64 = 50;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -29,6 +31,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/islands", get(list_islands))
         .route("/api/v1/islands/{id}", get(get_island))
         .route("/api/v1/islands/{id}/events", get(island_events))
+        .route("/api/v1/islands/{id}/guestbook", get(guestbook))
         .route("/api/v1/islands/{id}/preview", post(preview))
         .route("/api/v1/commands", post(command))
 }
@@ -219,7 +222,7 @@ async fn island_events(
     auth::current(&state, &jar).await?;
     let mut conn = state.pool.acquire().await?;
     load_island(&mut conn, state.world_id, id, false).await?;
-    let rows: Vec<(i64, String, String, Value)> = sqlx::query_as(
+    let rows: Vec<EventRow> = sqlx::query_as(
         "SELECT e.seq, to_char(e.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), p.nickname, e.payload
          FROM events e JOIN players p ON p.id = e.actor_id
          WHERE e.island_id = $1 AND e.seq > $2 ORDER BY e.seq LIMIT $3",
@@ -229,11 +232,58 @@ async fn island_events(
     .bind(PAGE_EVENTS)
     .fetch_all(&mut *conn)
     .await?;
-    let events: Vec<Value> = rows
-        .into_iter()
-        .map(|(seq, at, actor, payload)| json!({ "seq": seq, "occurredAt": at, "actor": actor, "payload": payload }))
-        .collect();
+    let events = render_events(&mut conn, state.world_id, rows).await?;
     Ok(Json(json!({ "events": events })))
+}
+
+#[derive(Deserialize)]
+struct GuestbookQuery {
+    before: Option<i64>,
+}
+
+/// 留言编号、作者昵称、状态、正文、写下时间。
+type GuestbookRow = (i64, String, String, String, String);
+
+/// 签名簿：本岛留言，新到旧，按留言编号游标分页，每页最多 50 条。被隐藏的只给占位符。
+async fn guestbook(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(id): Path<i64>,
+    Query(q): Query<GuestbookQuery>,
+) -> ApiResult<Json<Value>> {
+    auth::current(&state, &jar).await?;
+    let island: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM islands WHERE id = $1 AND world_id = $2")
+            .bind(id)
+            .bind(state.world_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    island.ok_or_else(crate::error::ApiError::island_not_found)?;
+    let rows: Vec<GuestbookRow> = sqlx::query_as(
+        "SELECT c.id, p.nickname, c.status, c.body,
+                to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
+         FROM content c JOIN players p ON p.id = c.author_id
+         WHERE c.island_id = $1 AND c.kind = 'message' AND ($2::BIGINT IS NULL OR c.id < $2)
+         ORDER BY c.id DESC LIMIT $3",
+    )
+    .bind(id)
+    .bind(q.before)
+    .bind(PAGE_GUESTBOOK)
+    .fetch_all(&state.pool)
+    .await?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, author, status, body, at)| {
+            json!({
+                "id": id,
+                "author": author,
+                "text": content_text(&status, &body),
+                "hidden": status != "visible",
+                "createdAt": at,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items })))
 }
 
 #[derive(Deserialize)]

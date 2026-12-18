@@ -36,6 +36,33 @@ enum Command {
         #[serde(rename = "expectedPrice")]
         expected_price: u32,
     },
+    /// 岛主给本岛一条事件写手记。
+    #[serde(rename = "write_note")]
+    WriteNote {
+        #[serde(rename = "islandId")]
+        island_id: i64,
+        #[serde(rename = "aboutSeq")]
+        about_seq: i64,
+        text: String,
+    },
+    /// 成员在一座有店的岛的签名簿上留言。
+    #[serde(rename = "leave_message")]
+    LeaveMessage {
+        #[serde(rename = "islandId")]
+        island_id: i64,
+        text: String,
+    },
+    /// 签名簿所在岛的岛主隐藏一条留言。
+    #[serde(rename = "hide_message")]
+    HideMessage {
+        #[serde(rename = "contentId")]
+        content_id: i64,
+    },
+    /// 成员举报一条内容；每人每条只记一次。
+    Report {
+        #[serde(rename = "contentId")]
+        content_id: i64,
+    },
 }
 
 /// 执行一条命令。相同主体、相同键、相同内容返回原结果；换内容返回 IDEMPOTENCY_CONFLICT。
@@ -121,6 +148,23 @@ pub async fn execute(
             )
             .await?
         }
+        Command::WriteNote {
+            island_id,
+            about_seq,
+            text,
+        } => {
+            write_note(
+                &mut tx, state, player, command_id, island_id, about_seq, &text,
+            )
+            .await?
+        }
+        Command::LeaveMessage { island_id, text } => {
+            leave_message(&mut tx, state, player, command_id, island_id, &text).await?
+        }
+        Command::HideMessage { content_id } => {
+            hide_message(&mut tx, state, player, content_id).await?
+        }
+        Command::Report { content_id } => report(&mut tx, state, player, content_id).await?,
     };
 
     sqlx::query("UPDATE commands SET result = $1 WHERE id = $2")
@@ -699,6 +743,180 @@ async fn buy(
     .await?;
 
     Ok(json!({ "balance": buyer_after, "purchaseId": purchase_id, "stock": stock }))
+}
+
+/// 规则层错误（文本校验、无店等）一律 422。
+fn rule_error(e: RuleError) -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e.code(), e.to_string())
+}
+
+fn content_not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "CONTENT_NOT_FOUND", "找不到这条内容")
+}
+
+/// 锁岛行（只锁岛，不动钱，因而不锁成员与商品），返回（岛主, 版本）。
+async fn lock_island(
+    tx: &mut PgConnection,
+    world_id: i64,
+    island_id: i64,
+) -> ApiResult<(i64, i64)> {
+    sqlx::query_as(
+        "SELECT owner_id, version FROM islands WHERE id = $1 AND world_id = $2 FOR UPDATE",
+    )
+    .bind(island_id)
+    .bind(world_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ApiError::island_not_found)
+}
+
+async fn insert_content(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    island_id: i64,
+    kind: &str,
+    body: &str,
+    about_seq: Option<i64>,
+) -> ApiResult<i64> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO content (world_id, island_id, author_id, kind, body, about_seq)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+    )
+    .bind(state.world_id)
+    .bind(island_id)
+    .bind(player.id)
+    .bind(kind)
+    .bind(body)
+    .bind(about_seq)
+    .fetch_one(&mut *tx)
+    .await?)
+}
+
+/// 手记：只限岛主，挂在本岛已有的事件上，并在本岛记 note_written。
+async fn write_note(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    command_id: i64,
+    island_id: i64,
+    about_seq: i64,
+    text: &str,
+) -> ApiResult<Value> {
+    let (owner_id, version) = lock_island(tx, state.world_id, island_id).await?;
+    if owner_id != player.id {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "NOT_OWNER",
+            "只有岛主可以写手记",
+        ));
+    }
+    let body = town_core::content::clean_note(text).map_err(rule_error)?;
+    let exists: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM events WHERE island_id = $1 AND seq = $2")
+            .bind(island_id)
+            .bind(about_seq)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if exists.is_none() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "EVENT_NOT_FOUND",
+            "本岛没有这条事件",
+        ));
+    }
+    let content_id =
+        insert_content(tx, state, player, island_id, "note", &body, Some(about_seq)).await?;
+    let event = EventPayload::NoteWritten {
+        content_id,
+        about_seq,
+    };
+    let version = write_events(tx, state, player, command_id, island_id, version, &[event]).await?;
+    Ok(json!({ "contentId": content_id, "islandId": island_id, "version": version }))
+}
+
+/// 留言：成员对任意有店的岛留言（包括自己的岛），并在该岛记 message_left。
+async fn leave_message(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    command_id: i64,
+    island_id: i64,
+    text: &str,
+) -> ApiResult<Value> {
+    let (_, version) = lock_island(tx, state.world_id, island_id).await?;
+    member_balance(tx, state.world_id, player.id, false).await?;
+    let body = town_core::content::clean_message(text).map_err(rule_error)?;
+    let has_shop: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM buildings WHERE island_id = $1 AND kind = 'shop'")
+            .bind(island_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if has_shop.is_none() {
+        return Err(rule_error(RuleError::ShopNotFound));
+    }
+    let content_id = insert_content(tx, state, player, island_id, "message", &body, None).await?;
+    let event = EventPayload::MessageLeft { content_id };
+    let version = write_events(tx, state, player, command_id, island_id, version, &[event]).await?;
+    Ok(json!({ "contentId": content_id, "islandId": island_id, "version": version }))
+}
+
+/// 岛主隐藏自己签名簿上的一条留言。已被运营屏蔽的保持 removed。
+async fn hide_message(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    content_id: i64,
+) -> ApiResult<Value> {
+    let row: Option<(String, i64)> = sqlx::query_as(
+        "SELECT c.kind, i.owner_id FROM content c JOIN islands i ON i.id = c.island_id
+         WHERE c.id = $1 AND c.world_id = $2 FOR UPDATE OF c",
+    )
+    .bind(content_id)
+    .bind(state.world_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (kind, owner_id) = row.ok_or_else(content_not_found)?;
+    if kind != "message" || owner_id != player.id {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "NOT_OWNER",
+            "只有签名簿所在岛的岛主可以隐藏留言",
+        ));
+    }
+    sqlx::query(
+        "UPDATE content SET status = 'hidden_by_owner' WHERE id = $1 AND status = 'visible'",
+    )
+    .bind(content_id)
+    .execute(&mut *tx)
+    .await?;
+    Ok(json!({ "contentId": content_id, "hidden": true }))
+}
+
+/// 举报：成员对本世界一条内容，重复举报不新增记录，返回相同结果。
+async fn report(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    content_id: i64,
+) -> ApiResult<Value> {
+    member_balance(tx, state.world_id, player.id, false).await?;
+    let exists: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM content WHERE id = $1 AND world_id = $2")
+            .bind(content_id)
+            .bind(state.world_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    exists.ok_or_else(content_not_found)?;
+    sqlx::query(
+        "INSERT INTO reports (content_id, reporter_id) VALUES ($1, $2)
+         ON CONFLICT (content_id, reporter_id) DO NOTHING",
+    )
+    .bind(content_id)
+    .bind(player.id)
+    .execute(&mut *tx)
+    .await?;
+    Ok(json!({ "contentId": content_id, "reported": true }))
 }
 
 fn listing_not_found() -> ApiError {
