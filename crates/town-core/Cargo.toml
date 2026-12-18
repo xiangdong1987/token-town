@@ -1,0 +1,10 @@
+[package]
+name = "town-core"
+description = "Token Town 纯规则内核：地图、整数经济、命令校验与事件。不依赖数据库、MCP 或平台 SDK。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/town-core", "crates/town-server"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
