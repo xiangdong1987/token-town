@@ -77,6 +77,13 @@ watch(
   },
   { immediate: true },
 )
+// 窄屏抽屉可能收起：计划从空变非空时展开，确保看得到计划和确认按钮
+watch(
+  () => draft.value.length > 0,
+  (has, had) => {
+    if (has && !had) drawerOpen.value = true
+  },
+)
 watch(panel, (p) => {
   if (p === 'world') void loadDirectory()
 })
@@ -102,6 +109,7 @@ const sceneView = computed(() => ({
   draft: draftBuildings.value,
   tool: isOwner.value ? tool.value : null,
   errorTile: errorTile.value,
+  islandId: island.value?.id ?? null,
 }))
 
 function price(kind: Kind): number {
@@ -231,7 +239,7 @@ function paintIcon(el: Element | ComponentPublicInstance | null, kind: Kind) {
     },
     kind,
     16,
-    20,
+    36,
   )
 }
 
@@ -287,8 +295,8 @@ async function copyLink() {
             :class="{ sel: tool === k }"
             @click="tool = tool === k ? null : k"
           >
-            <img v-if="!failedKinds.has(k)" class="pix" :src="spriteUrl(k)" width="48" height="72" alt="" @error="failedKinds.add(k)" />
-            <canvas v-else :ref="(el) => paintIcon(el, k)" width="32" height="32" />
+            <img v-if="!failedKinds.has(k)" class="pix" :src="spriteUrl(k)" width="64" height="96" alt="" @error="failedKinds.add(k)" />
+            <canvas v-else :ref="(el) => paintIcon(el, k)" width="32" height="48" />
             {{ kindName(k) }} · {{ price(k) }}
           </button>
         </div>
@@ -370,13 +378,13 @@ async function copyLink() {
     <div v-else-if="isOwner && tool" class="pixel-box toast">点草地放置。实线框可建，虚线加叉不可建。</div>
 
     <nav class="pixel-box toolbar">
-      <button v-if="isOwner" class="btn on" @click="goHome"><span>🏝</span>我的岛</button>
-      <button v-else class="btn ghost" @click="goHome"><span>🏠</span>回家</button>
-      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span>🗺</span>世界地图</button>
-      <button v-if="isOwner" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span>🔨</span>建造</button>
-      <button class="btn ghost off" disabled title="即将开放"><span>🎒</span>背包</button>
-      <button class="btn ghost off" disabled title="即将开放"><span>📖</span>签名簿</button>
-      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" @click="openPanel('history')"><span>📜</span>岛史</button>
+      <button v-if="isOwner" class="btn on" @click="goHome"><span aria-hidden="true">🏝</span>我的岛</button>
+      <button v-else class="btn ghost" @click="goHome"><span aria-hidden="true">🏠</span>回家</button>
+      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span>世界地图</button>
+      <button v-if="isOwner" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span aria-hidden="true">🔨</span>建造</button>
+      <button class="btn ghost off" disabled title="即将开放"><span aria-hidden="true">🎒</span>背包</button>
+      <button class="btn ghost off" disabled title="即将开放"><span aria-hidden="true">📖</span>签名簿</button>
+      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" @click="openPanel('history')"><span aria-hidden="true">📜</span>岛史</button>
     </nav>
   </div>
 </template>
@@ -410,8 +418,8 @@ async function copyLink() {
   background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
 }
 .item.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
-.item canvas { width: 48px; height: 48px; display: block; margin: 0 auto 4px; image-rendering: pixelated; }
-.item img { width: 48px; height: 72px; display: block; margin: 0 auto 4px; }
+.item canvas { width: 64px; height: 96px; display: block; margin: 0 auto 4px; image-rendering: pixelated; }
+.item img { width: 64px; height: 96px; display: block; margin: 0 auto 4px; }
 .pix { image-rendering: pixelated; }
 .listing { display: flex; gap: 8px; align-items: center; }
 .listing p { margin: 0; }

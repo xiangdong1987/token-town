@@ -4,6 +4,7 @@ import Phaser from 'phaser'
 import type { Building, Kind } from './api'
 import { paintBuilding, type Painter } from './buildingArt'
 import { ORIGIN_X, TILE_H, WORLD_H, WORLD_W, pickZoom, tileToScreen, viewToTile } from './iso'
+import { shouldRefocus } from './focus'
 import { shortLabel } from './labels'
 import { SPRITE_ANCHOR, SPRITE_KINDS, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
@@ -17,10 +18,12 @@ export interface SceneView {
   tool: Kind | null
   /** 预览出错的地块 */
   errorTile: { x: number; y: number } | null
+  /** 当前显示的岛；换岛时地图重新对焦 */
+  islandId: number | null
 }
 
 export class IslandScene extends Phaser.Scene {
-  private view: SceneView = { terrain: [], buildings: [], draft: [], tool: null, errorTile: null }
+  private view: SceneView = { terrain: [], buildings: [], draft: [], tool: null, errorTile: null, islandId: null }
   private ground!: Phaser.GameObjects.Graphics
   private objects!: Phaser.GameObjects.Graphics
   private hoverLayer!: Phaser.GameObjects.Graphics
@@ -32,6 +35,7 @@ export class IslandScene extends Phaser.Scene {
   private ready = false
   private animKey = ''
   private focused = false
+  private lastIslandId: number | null = null
   private dragging = false
   private press: { x: number; y: number; sx: number; sy: number } | null = null
 
@@ -107,9 +111,12 @@ export class IslandScene extends Phaser.Scene {
     this.cameras.main.setZoom(pickZoom(this.scale.width, this.scale.height))
   }
 
-  /** 第一次拿到地形时对准商店（没有则岛心）；之后不再回中，保留玩家的平移。 */
+  /** 第一次拿到地形、或换岛后对准商店（没有则岛心）；同岛更新不再回中，保留玩家的平移。 */
   private focusOnce() {
-    if (this.focused || !this.view.terrain.length) return
+    if (!this.view.terrain.length) return
+    if (shouldRefocus(this.lastIslandId, this.view.islandId)) this.focused = false
+    this.lastIslandId = this.view.islandId
+    if (this.focused) return
     this.focused = true
     const shop = this.view.buildings.find((b) => b.kind === 'shop')
     if (shop) {
