@@ -1,5 +1,6 @@
 //! Token Town 权威服务端：身份、授权、HTTP 接口、数据库事务。规则全部来自 town-core。
 
+mod agent;
 mod api;
 mod auth;
 mod commands;

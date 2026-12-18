@@ -68,9 +68,45 @@ pub async fn call(
     key: Option<&str>,
     body: Option<Value>,
 ) -> Reply {
+    send(app, method, uri, cookie, None, key, body).await
+}
+
+/// 以 AI 身份调用：`authorization` 原样作为 Authorization 头（便于测试乱写的值），可同时带 cookie。
+pub async fn call_auth(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    authorization: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> Reply {
+    send(
+        app,
+        method,
+        uri,
+        cookie,
+        Some(authorization),
+        Some("agent-key"),
+        body,
+    )
+    .await
+}
+
+async fn send(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    cookie: Option<&str>,
+    authorization: Option<&str>,
+    key: Option<&str>,
+    body: Option<Value>,
+) -> Reply {
     let mut req = Request::builder().method(method).uri(uri);
     if let Some(c) = cookie {
         req = req.header(header::COOKIE, c);
+    }
+    if let Some(a) = authorization {
+        req = req.header(header::AUTHORIZATION, a);
     }
     if let Some(k) = key {
         req = req.header("Idempotency-Key", k);
