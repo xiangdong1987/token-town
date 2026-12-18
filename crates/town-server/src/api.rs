@@ -71,8 +71,16 @@ async fn me_json(state: &AppState, player: &Player) -> ApiResult<Value> {
     .bind(player.id)
     .fetch_optional(&state.pool)
     .await?;
+    let (epoch, now): (i64, i64) = sqlx::query_as(
+        "SELECT extract(epoch from epoch)::BIGINT, extract(epoch from now())::BIGINT
+         FROM worlds WHERE id = $1",
+    )
+    .bind(state.world_id)
+    .fetch_one(&state.pool)
+    .await?;
     Ok(json!({
         "player": { "id": player.id, "nickname": player.nickname },
+        "worldDay": town_core::world_day(epoch, now),
         "member": member.map(|(balance, island_id)| json!({ "balance": balance, "islandId": island_id })),
     }))
 }

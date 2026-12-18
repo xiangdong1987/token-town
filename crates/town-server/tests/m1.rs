@@ -208,6 +208,7 @@ async fn t01_settle_is_idempotent_and_visitors_cannot_build() {
     let alice = join(&env, "Roberto").await;
     let bob = join(&env, "Alice").await;
     assert_eq!(me(&env, &alice).await["member"], Value::Null);
+    assert_eq!(me(&env, &alice).await["worldDay"], 1);
 
     // 同一键重放、换键重复、并发入驻，都只发一次 100 币
     let first = settle(&env, &alice, "s-1").await;
