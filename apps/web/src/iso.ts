@@ -1,10 +1,10 @@
 // 等距坐标换算：地块 (x, y) ↔ 画布像素。纯函数，便于测试。
 
 export const MAP_SIZE = 32
-export const TILE_W = 32
-export const TILE_H = 16
+export const TILE_W = 16
+export const TILE_H = 8
 export const ORIGIN_X = (MAP_SIZE * TILE_W) / 2
-export const ORIGIN_Y = 40
+export const ORIGIN_Y = 8
 
 /** 地块中心点的画布坐标。 */
 export function tileToScreen(x: number, y: number): { sx: number; sy: number } {

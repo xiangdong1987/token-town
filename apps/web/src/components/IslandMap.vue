@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Phaser from 'phaser'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { CANVAS_H, CANVAS_W, IslandScene, type SceneView } from '../IslandScene'
+import { IslandScene, type SceneView } from '../IslandScene'
 
 const props = defineProps<{ view: SceneView }>()
 const emit = defineEmits<{ tile: [x: number, y: number] }>()
@@ -15,11 +15,10 @@ onMounted(() => {
   game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: host.value,
-    width: CANVAS_W,
-    height: CANVAS_H,
-    backgroundColor: '#2f5a75',
+    backgroundColor: '#2f6f98',
     pixelArt: true,
-    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_HORIZONTALLY },
+    roundPixels: true,
+    scale: { mode: Phaser.Scale.RESIZE, width: '100%', height: '100%' },
     scene,
     banner: false,
   })
@@ -46,6 +45,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .map {
   width: 100%;
+  height: 100%;
+  min-height: 70vh;
   line-height: 0;
 }
 </style>
