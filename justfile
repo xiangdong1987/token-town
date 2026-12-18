@@ -59,3 +59,7 @@ web-dev:
 # 生成一次性邀请链接
 invite n="2":
     cargo run -p town-server -- invite {{n}}
+
+# 运营屏蔽或恢复一条留言 / 手记：just moderate hide 12
+moderate action id:
+    cargo run -p town-server -- moderate {{action}} {{id}}

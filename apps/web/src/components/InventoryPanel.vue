@@ -1,12 +1,12 @@
 <script setup lang="ts">
-// 背包：本人买到的纪念品（成交当时的快照），点击回访卖家的岛。
+// 背包：本人买到的纪念品（成交当时的快照），点击回访卖家的岛并定位到那笔成交。
 import { ref, watch } from 'vue'
 import { ApiError, type InventoryItem, api } from '../api'
 import { ICON_URL } from '../sprites'
 
 /** refresh 变化时重新读取（例如刚买到东西）。 */
 const props = defineProps<{ refresh: number }>()
-const emit = defineEmits<{ navigate: [islandId: number] }>()
+const emit = defineEmits<{ visit: [item: InventoryItem] }>()
 
 const items = ref<InventoryItem[] | null>(null)
 const error = ref('')
@@ -35,7 +35,7 @@ function when(at: string): string {
     <p v-else-if="!items.length" class="muted">还没有纪念品。去世界地图逛逛别人的店吧。</p>
     <ul v-else class="list">
       <li v-for="it in items" :key="it.purchaseId">
-        <button class="souvenir" :title="`回访 ${it.sellerNickname} 的岛`" @click="emit('navigate', it.sellerIslandId)">
+        <button class="souvenir" :title="`回访 ${it.sellerNickname} 的岛，查看这笔成交`" @click="emit('visit', it)">
           <img class="pix" :src="ICON_URL(it.icon)" width="32" height="32" alt="" />
           <span class="text">
             {{ it.productName }} · {{ it.price }} 币<br />

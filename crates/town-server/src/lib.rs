@@ -3,6 +3,7 @@
 mod api;
 mod auth;
 mod commands;
+mod content;
 mod error;
 
 use std::path::PathBuf;
@@ -10,19 +11,34 @@ use std::path::PathBuf;
 use axum::Router;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use tokio::sync::broadcast;
 
 pub use auth::create_invites;
+pub use content::moderate;
 
 /// 本地开发默认数据库（compose.yaml 中的 PostgreSQL）。
 pub const DEFAULT_DATABASE_URL: &str = "postgres://town:town@127.0.0.1:55432/town";
 /// 首版只有一个世界。
 const WORLD_NAME: &str = "default";
 
+/// 广播缓冲：订阅者落后超过这么多条通知时收到 resync。
+const EVENTS_CAPACITY: usize = 256;
+
+/// 一座岛的版本在提交后变化。只带编号与版本，客户端据此重新拉取，不含余额等私人数据。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IslandChanged {
+    pub world_id: i64,
+    pub island_id: i64,
+    pub version: i64,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
     pub world_id: i64,
     pub map_seed: i64,
+    /// 岛版本变化通知；只在事务提交成功后发送。
+    pub events: broadcast::Sender<IslandChanged>,
 }
 
 pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
@@ -48,6 +64,7 @@ pub async fn prepare(pool: PgPool, map_seed: i64) -> Result<AppState, sqlx::Erro
         pool,
         world_id,
         map_seed,
+        events: broadcast::channel(EVENTS_CAPACITY).0,
     })
 }
 
@@ -83,6 +100,7 @@ mod tests {
             pool,
             world_id: 1,
             map_seed: 1,
+            events: broadcast::channel(1).0,
         };
         let response = app(state, None)
             .oneshot(Request::get("/api/v1/health").body(Body::empty()).unwrap())
