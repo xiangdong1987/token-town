@@ -167,6 +167,18 @@ pub enum EventPayload {
         name: String,
         price: u32,
     },
+    /// 写了一段手记（正文在 contents 表）。
+    NoteWritten {
+        #[ts(type = "number")]
+        content_id: i64,
+        #[ts(type = "number")]
+        about_seq: i64,
+    },
+    /// 访客在签名簿留言（正文在 contents 表）。
+    MessageLeft {
+        #[ts(type = "number")]
+        content_id: i64,
+    },
 }
 
 impl EventPayload {
@@ -180,6 +192,8 @@ impl EventPayload {
             EventPayload::PriceChanged { .. } => "price_changed",
             EventPayload::Sold { .. } => "sold",
             EventPayload::Bought { .. } => "bought",
+            EventPayload::NoteWritten { .. } => "note_written",
+            EventPayload::MessageLeft { .. } => "message_left",
         }
     }
 }
@@ -200,7 +214,7 @@ pub struct Outcome {
     pub state: IslandState,
 }
 
-fn clean_text(
+pub(crate) fn clean_text(
     text: &str,
     max_chars: usize,
     allow_empty: bool,

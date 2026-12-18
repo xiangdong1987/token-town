@@ -25,5 +25,9 @@ export function describeEvent(e: EventPayload): string {
       return `${e.buyer} 买走了「${e.name}」，收入 ${e.price} 币`
     case 'bought':
       return `在「${e.shop}」买了「${e.name}」，花费 ${e.price} 币`
+    case 'note_written':
+      return '写了一段手记'
+    case 'message_left':
+      return '签名簿收到一条留言'
   }
 }
