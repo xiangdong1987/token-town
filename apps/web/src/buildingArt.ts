@@ -10,6 +10,9 @@ export interface Painter {
 /** 在地块菱形顶点 (cx, top) 处绘制建筑；alpha 恒为 1，半透明由适配器决定。 */
 export function paintBuilding(p: Painter, kind: Kind, cx: number, top: number): void {
   const f = (c: number) => p.fill(c, 1)
+  // 每个画稿像素放大成 2×2，让建筑约占一格 32 像素
+  const raw = p
+  p = { fill: raw.fill.bind(raw), rect: (x, y, w, h) => raw.rect(cx + (x - cx) * 2, top + (y - top) * 2, w * 2, h * 2) }
   if (kind === 'home') {
     const b = top - 6
     f(0xc98552); p.rect(cx - 6, b + 2, 6, 8)

@@ -1,15 +1,6 @@
 // 像素地形绘制：移植自界面草图（菱形逐行、沙滩、土坡、草丛、小花、河面亮纹、海面闪光）。
 import type Phaser from 'phaser'
-import { MAP_SIZE, ORIGIN_X, ORIGIN_Y, TILE_H, TILE_W } from './iso'
-
-const WORLD_W = MAP_SIZE * TILE_W
-const WORLD_H = MAP_SIZE * TILE_H + 24
-
-/** 能放下整座岛的最大整数倍缩放，范围 1~4。 */
-export function fitZoom(viewW: number, viewH: number): number {
-  const z = Math.floor(Math.min(viewW / WORLD_W, viewH / WORLD_H))
-  return Math.max(1, Math.min(4, z))
-}
+import { MAP_SIZE, ORIGIN_X, ORIGIN_Y, TILE_H, TILE_W, WORLD_H, WORLD_W } from './iso'
 
 function at(terrain: string[], x: number, y: number): string {
   return terrain[y]?.[x] ?? '~'
@@ -61,7 +52,7 @@ export function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: string[], t
     const x = Math.floor(rs() * (WORLD_W + 128)) - 64
     const y = Math.floor(rs() * (WORLD_H + 96)) - 40
     const p = Math.floor(rs() * 40)
-    if ((Math.floor(t / 300) + p) % 40 < 6) g.fillRect(x, y, 3, 1)
+    if ((Math.floor(t / 300) + p) % 40 < 6) g.fillRect(x, y, 6, 2)
   }
   for (let y = 0; y < MAP_SIZE; y++) {
     for (let x = 0; x < MAP_SIZE; x++) {
@@ -70,18 +61,18 @@ export function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: string[], t
       const { cx, top } = tileTop(x, y)
       // 岛边缘的土坡厚度
       if (at(terrain, x, y + 1) === '~' || at(terrain, x + 1, y) === '~') {
-        g.fillStyle(C.dirt, 1); g.fillRect(cx - 8, top + 4, 16, 4)
-        g.fillStyle(C.dirtDark, 1); g.fillRect(cx, top + 4, 8, 4)
+        g.fillStyle(C.dirt, 1); g.fillRect(cx - 16, top + 8, 32, 8)
+        g.fillStyle(C.dirtDark, 1); g.fillRect(cx, top + 8, 16, 8)
       }
       if (k === '=') {
         diamond(g, cx, top, C.river)
-        if ((y + Math.floor(t / 400)) % 3 === 0) { g.fillStyle(C.riverLight, 1); g.fillRect(cx - 3, top + 3, 4, 1) }
+        if ((y + Math.floor(t / 400)) % 3 === 0) { g.fillStyle(C.riverLight, 1); g.fillRect(cx - 6, top + 6, 8, 2) }
       } else if (isBeach(terrain, x, y)) {
         diamond(g, cx, top, (x + y) % 2 ? C.beachA : C.beachB)
       } else {
         diamond(g, cx, top, (x + y) % 2 ? C.grassA : C.grassB)
-        if ((x * 7 + y * 13) % 5 === 0) { g.fillStyle(C.tuft, 1); g.fillRect(cx - 2, top + 3, 1, 2); g.fillRect(cx + 1, top + 4, 1, 1) }
-        if ((x * 3 + y * 5) % 11 === 0) { g.fillStyle(C.flower, 1); g.fillRect(cx + 3, top + 3, 1, 1) }
+        if ((x * 7 + y * 13) % 5 === 0) { g.fillStyle(C.tuft, 1); g.fillRect(cx - 4, top + 6, 2, 4); g.fillRect(cx + 2, top + 8, 2, 2) }
+        if ((x * 3 + y * 5) % 11 === 0) { g.fillStyle(C.flower, 1); g.fillRect(cx + 6, top + 6, 2, 2) }
       }
     }
   }

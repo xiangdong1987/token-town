@@ -3,8 +3,8 @@
 import Phaser from 'phaser'
 import type { Building, Kind } from './api'
 import { paintBuilding, type Painter } from './buildingArt'
-import { MAP_SIZE, ORIGIN_X, ORIGIN_Y, TILE_H, screenToTile } from './iso'
-import { drawTerrain, fitZoom, rowWidth, tileTop } from './terrainArt'
+import { ORIGIN_X, TILE_H, WORLD_H, WORLD_W, pickZoom, tileToScreen, viewToTile } from './iso'
+import { drawTerrain, rowWidth, tileTop } from './terrainArt'
 
 export interface SceneView {
   terrain: string[]
@@ -26,6 +26,9 @@ export class IslandScene extends Phaser.Scene {
   private hover: { x: number; y: number } | null = null
   private ready = false
   private animKey = ''
+  private focused = false
+  private dragging = false
+  private press: { x: number; y: number; sx: number; sy: number } | null = null
 
   constructor(private readonly onTile: (x: number, y: number) => void) {
     super('island')
@@ -38,10 +41,21 @@ export class IslandScene extends Phaser.Scene {
     const cam = this.cameras.main
     cam.setBackgroundColor(0x2f6f98)
     cam.roundPixels = true
-    this.fit()
-    this.scale.on('resize', () => this.fit())
+    cam.setBounds(0, 0, WORLD_W, WORLD_H)
+    cam.setZoom(pickZoom(this.scale.width, this.scale.height))
+    cam.centerOn(ORIGIN_X, WORLD_H / 2)
+    this.scale.on('resize', this.onResize, this)
+    this.events.once('shutdown', () => this.scale.off('resize', this.onResize, this))
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      this.hover = screenToTile(p.worldX, p.worldY)
+      if (this.press && p.isDown) {
+        const dx = p.x - this.press.x
+        const dy = p.y - this.press.y
+        if (!this.dragging && Math.hypot(dx, dy) > 4) this.dragging = true
+        if (this.dragging) {
+          cam.setScroll(Math.round(this.press.sx - dx / cam.zoom), Math.round(this.press.sy - dy / cam.zoom))
+        }
+      }
+      this.hover = this.dragging ? null : viewToTile(p.x, p.y, cam)
       this.drawHover()
     })
     this.input.on('pointerout', () => {
@@ -49,17 +63,42 @@ export class IslandScene extends Phaser.Scene {
       this.drawHover()
     })
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      const t = screenToTile(p.worldX, p.worldY)
+      this.press = { x: p.x, y: p.y, sx: cam.scrollX, sy: cam.scrollY }
+      this.dragging = false
+    })
+    const release = (p: Phaser.Input.Pointer) => {
+      const wasClick = this.press && !this.dragging
+      this.press = null
+      this.dragging = false
+      if (!wasClick) return
+      const t = viewToTile(p.x, p.y, cam)
       if (t) this.onTile(t.x, t.y)
+    }
+    this.input.on('pointerup', release)
+    this.input.on('pointerupoutside', () => {
+      this.press = null
+      this.dragging = false
     })
     this.ready = true
     this.redraw()
   }
 
-  /** 整数倍缩放，岛居中。 */
-  private fit() {
-    const { width, height } = this.scale
-    this.cameras.main.setZoom(fitZoom(width, height)).centerOn(ORIGIN_X, ORIGIN_Y + (MAP_SIZE * TILE_H + 24) / 2)
+  /** 视口变化只重选缩放档位，不动用户的平移位置。 */
+  private onResize() {
+    this.cameras.main.setZoom(pickZoom(this.scale.width, this.scale.height))
+  }
+
+  /** 第一次拿到地形时对准商店（没有则岛心）；之后不再回中，保留玩家的平移。 */
+  private focusOnce() {
+    if (this.focused || !this.view.terrain.length) return
+    this.focused = true
+    const shop = this.view.buildings.find((b) => b.kind === 'shop')
+    if (shop) {
+      const { sx, sy } = tileToScreen(shop.x, shop.y)
+      this.cameras.main.centerOn(sx, sy)
+    } else {
+      this.cameras.main.centerOn(ORIGIN_X, WORLD_H / 2)
+    }
   }
 
   setView(view: SceneView) {
@@ -86,6 +125,7 @@ export class IslandScene extends Phaser.Scene {
   }
 
   private redraw() {
+    this.focusOnce()
     this.animKey = ''
     drawTerrain(this.ground, this.view.terrain, this.time.now)
     this.drawObjects()
