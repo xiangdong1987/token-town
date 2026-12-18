@@ -212,6 +212,22 @@ async fn t08_messages_and_moderation() {
             .unwrap()
     );
 
+    // 运营 show 只恢复 removed：岛主自己隐藏的留言不会被恢复
+    assert!(
+        !town_server::moderate(&env.pool, first, false)
+            .await
+            .unwrap()
+    );
+    assert_eq!(guestbook(&env, &carol, &a_id).await[2]["text"], HIDDEN);
+    assert_eq!(
+        count(
+            &env,
+            "SELECT count(*) FROM content WHERE status = 'hidden_by_owner'"
+        )
+        .await,
+        1
+    );
+
     // C 对同一条举报两次 → 只有 1 行
     let report = json!({"type": "report", "contentId": second});
     let r1 = cmd(&env, &carol, "r1", report.clone()).await;

@@ -246,7 +246,12 @@ async fn get_island(
         l.description = now.description.clone();
     }
     // 快照里的商品只供查看：给出编号以便对照，版本不给（不能据此下单）。
-    let shop = shop_json(&past, island.listing_row.map(|(lid, _)| (lid, None::<i64>)));
+    let listing_row = if past.listing.is_some() {
+        island.listing_row.map(|(lid, _)| (lid, None::<i64>))
+    } else {
+        None
+    };
+    let shop = shop_json(&past, listing_row);
     let mut body = island_json(&island, &owner, player.id, n, &past, shop);
     body["replayAtSeq"] = json!(n);
     body["readOnly"] = json!(true);

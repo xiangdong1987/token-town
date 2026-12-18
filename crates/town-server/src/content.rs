@@ -96,13 +96,14 @@ pub async fn render_events(
         .collect())
 }
 
-/// 运营屏蔽：hide 为真设为 removed，否则恢复为 visible。返回该内容是否存在。
+/// 运营屏蔽：hide 把内容设为 removed；show 只恢复 removed 的内容（不碰岛主自己隐藏的）。
+/// 返回是否有一行被改动：hide 为内容是否存在，show 为内容是否存在且处于 removed。
 pub async fn moderate(pool: &PgPool, content_id: i64, hide: bool) -> Result<bool, sqlx::Error> {
-    let status = if hide { "removed" } else { "visible" };
-    let done = sqlx::query("UPDATE content SET status = $1 WHERE id = $2")
-        .bind(status)
-        .bind(content_id)
-        .execute(pool)
-        .await?;
+    let sql = if hide {
+        "UPDATE content SET status = 'removed' WHERE id = $1"
+    } else {
+        "UPDATE content SET status = 'visible' WHERE id = $1 AND status = 'removed'"
+    };
+    let done = sqlx::query(sql).bind(content_id).execute(pool).await?;
     Ok(done.rows_affected() == 1)
 }

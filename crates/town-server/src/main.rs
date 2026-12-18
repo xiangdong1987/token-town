@@ -43,7 +43,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("用法：town-server moderate hide|show <content_id>")?
             .parse()?;
         if !town_server::moderate(&state.pool, id, hide).await? {
-            return Err(format!("找不到内容 {id}").into());
+            return Err(if hide {
+                format!("找不到内容 {id}")
+            } else {
+                format!("找不到内容 {id}，或它不是被运营屏蔽（removed）的状态，未做任何改动")
+            }
+            .into());
         }
         println!(
             "内容 {id} 已{}",
