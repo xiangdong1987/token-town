@@ -174,12 +174,15 @@ export class IslandScene extends Phaser.Scene {
       const key = spriteKeyFor(b.kind, this.loadedSprites)
       let labelY = top - 14
       if (key) {
-        // 贴图底边中心落在菱形下顶点，坐标取整以配合 roundPixels
+        // 贴图底座中心（锚点）落在地块中心，坐标取整以配合 roundPixels
         const a = SPRITE_ANCHOR[b.kind]
-        const img = this.add.image(Math.round(cx), Math.round(top + TILE_H), key).setOrigin(a.x, a.y).setAlpha(alpha)
+        const px = Math.round(cx)
+        const py = Math.round(top + TILE_H / 2)
+        const img = this.add.image(px, py, key)
+        img.setOrigin(a.x / img.width, a.y / img.height).setAlpha(alpha)
         img.setDepth(10 + b.x + b.y)
         this.sprites.push(img)
-        labelY = top + TILE_H - img.height - 2
+        labelY = py - a.y + 8 - 2
       } else {
         paintBuilding(graphicsPainter(g, alpha), b.kind, cx, top)
       }

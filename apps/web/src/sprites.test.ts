@@ -12,7 +12,13 @@ describe('spriteKeyFor', () => {
 })
 
 describe('SPRITE_ANCHOR', () => {
-  it('每种建筑都有底部居中的锚点', () => {
-    for (const k of SPRITE_KINDS) expect(SPRITE_ANCHOR[k]).toEqual({ x: 0.5, y: 1 })
+  it('锚点为底座最宽行中心（贴图像素）', () => {
+    expect(SPRITE_ANCHOR.home).toEqual({ x: 16, y: 33 })
+    expect(SPRITE_ANCHOR.shop).toEqual({ x: 16, y: 33 })
+    expect(SPRITE_ANCHOR.tree).toEqual({ x: 16, y: 38 })
+  })
+  it('锚点放在地块中心时，贴图底边不低于中心 16px 以上', () => {
+    const H = 48
+    for (const k of SPRITE_KINDS) expect(H - SPRITE_ANCHOR[k].y).toBeLessThanOrEqual(16)
   })
 })
