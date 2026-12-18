@@ -2,6 +2,9 @@
 //!
 //! 金额一律为整数游戏币；相同输入和规则版本必须得到相同结果。
 
+pub mod island;
+pub mod terrain;
+
 /// 规则版本，写入事件，回放时据此选择规则。
 pub const RULES_VERSION: u32 = 1;
 
@@ -15,7 +18,9 @@ pub const RESTOCK_UNIT_COST: u32 = 1;
 pub const RESTOCK_RANGE: std::ops::RangeInclusive<u32> = 1..=10;
 
 /// 可建造的物件。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum Kind {
     Home,
     Tree,
@@ -31,6 +36,14 @@ impl Kind {
             Kind::Shop => 30,
         }
     }
+
+    /// 每岛数量上限：住宅、店铺各一座，树最多五棵。
+    pub const fn limit(self) -> usize {
+        match self {
+            Kind::Home | Kind::Shop => 1,
+            Kind::Tree => 5,
+        }
+    }
 }
 
 /// 一次花费。
@@ -44,8 +57,72 @@ pub enum Spend {
 /// 规则拒绝的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleError {
-    InsufficientFunds { needed: u32, available: u32 },
+    InsufficientFunds {
+        needed: u32,
+        available: u32,
+    },
     InvalidRestock(u32),
+    OutOfBounds {
+        x: u8,
+        y: u8,
+    },
+    NotBuildable {
+        x: u8,
+        y: u8,
+    },
+    Occupied {
+        x: u8,
+        y: u8,
+    },
+    LimitReached(Kind),
+    InvalidPrice(u32),
+    ShopNotFound,
+    AlreadyListed,
+    EmptyBatch,
+    TooManyActions,
+    /// 文本字段为空、过长或含控制字符。
+    InvalidText(&'static str),
+}
+
+impl RuleError {
+    /// 稳定的错误码，供接口和界面使用。
+    pub const fn code(&self) -> &'static str {
+        match self {
+            RuleError::InsufficientFunds { .. } => "INSUFFICIENT_FUNDS",
+            RuleError::InvalidRestock(_) => "INVALID_RESTOCK",
+            RuleError::OutOfBounds { .. } => "OUT_OF_BOUNDS",
+            RuleError::NotBuildable { .. } => "NOT_BUILDABLE",
+            RuleError::Occupied { .. } => "OCCUPIED",
+            RuleError::LimitReached(_) => "LIMIT_REACHED",
+            RuleError::InvalidPrice(_) => "INVALID_PRICE",
+            RuleError::ShopNotFound => "SHOP_NOT_FOUND",
+            RuleError::AlreadyListed => "ALREADY_LISTED",
+            RuleError::EmptyBatch => "EMPTY_BATCH",
+            RuleError::TooManyActions => "TOO_MANY_ACTIONS",
+            RuleError::InvalidText(_) => "INVALID_TEXT",
+        }
+    }
+}
+
+impl std::fmt::Display for RuleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RuleError::InsufficientFunds { needed, available } => {
+                write!(f, "余额不足：需要 {needed}，现有 {available}")
+            }
+            RuleError::InvalidRestock(q) => write!(f, "备货数量 {q} 不在 1–10 之间"),
+            RuleError::OutOfBounds { x, y } => write!(f, "({x},{y}) 超出岛屿范围"),
+            RuleError::NotBuildable { x, y } => write!(f, "({x},{y}) 不是草地，不能建造"),
+            RuleError::Occupied { x, y } => write!(f, "({x},{y}) 已有建筑"),
+            RuleError::LimitReached(kind) => write!(f, "{kind:?} 已达每岛上限 {}", kind.limit()),
+            RuleError::InvalidPrice(p) => write!(f, "单价 {p} 不在 1–20 之间"),
+            RuleError::ShopNotFound => write!(f, "还没有店铺"),
+            RuleError::AlreadyListed => write!(f, "每家店只能上架 1 款商品"),
+            RuleError::EmptyBatch => write!(f, "没有要执行的动作"),
+            RuleError::TooManyActions => write!(f, "每批最多 8 项"),
+            RuleError::InvalidText(field) => write!(f, "{field} 为空、过长或含非法字符"),
+        }
+    }
 }
 
 impl Spend {
@@ -70,6 +147,11 @@ pub fn apply_spends(balance: u32, spends: &[Spend]) -> Result<u32, RuleError> {
             needed,
             available: balance,
         })
+}
+
+/// 世界日：自纪元起每 86400 秒一天，从第 1 天算起；纪元之前按第 1 天。
+pub fn world_day(epoch_secs: i64, now_secs: i64) -> i64 {
+    (now_secs - epoch_secs).max(0) / 86_400 + 1
 }
 
 #[cfg(test)]
@@ -99,6 +181,15 @@ mod tests {
                 available: 50
             })
         );
+    }
+
+    /// 世界日：从 1 起算，每 86400 秒一天；纪元之前按第 1 天。
+    #[test]
+    fn world_day_counts_from_one() {
+        assert_eq!(world_day(0, 0), 1);
+        assert_eq!(world_day(0, 86_399), 1);
+        assert_eq!(world_day(0, 86_400), 2);
+        assert_eq!(world_day(100, 50), 1);
     }
 
     /// 每次备货 1–10 件。

@@ -1,0 +1,3 @@
+[env]
+# cargo test 时 ts-rs 把契约类型导出到前端
+TS_RS_EXPORT_DIR = { value = "apps/web/src/generated", relative = true }

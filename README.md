@@ -13,32 +13,63 @@
 
 ## 本地构建
 
-当前处于 **M0**：只有规则内核 `town-core` 和带健康检查的 `town-server`。构建不需要 Steam 账号、SDK 或任何模型密钥。
+当前处于 **M1**：一座岛。可以用邀请链接入驻、在地图上建住宅、种树、开店并上架第一款商品，岛史记录每一步，重启后数据保留。构建不需要 Steam 账号、SDK 或任何模型密钥。
 
-1. 安装 [rustup](https://rustup.rs/)。仓库里的 `rust-toolchain.toml` 锁定了 Rust 1.100.1，进入目录后 rustup 会自动安装对应版本和 rustfmt、clippy。
-2. 运行检查（与 CI 相同）：
+**需要**　[rustup](https://rustup.rs/)（`rust-toolchain.toml` 锁定 Rust 1.100.1，会自动安装）、Node.js 20、Docker（只用来跑本地 PostgreSQL）。
+
+1. 启动数据库（只监听本机 55432 端口）：
 
    ```bash
-   cargo fmt --all -- --check
-   cargo clippy --workspace --all-targets --locked -- -D warnings
-   cargo test --workspace --locked
+   docker compose up -d
    ```
 
-3. 启动服务端（默认只监听本机，可用 `TOWN_ADDR` 改地址）：
+2. 构建网页：
 
    ```bash
+   cd apps/web && npm ci && npm run build && cd ../..
+   ```
+
+3. 生成两个本地测试身份的邀请链接，然后启动服务端（同时托管网页）：
+
+   ```bash
+   cargo run -p town-server -- invite 2
    cargo run -p town-server
-   curl http://127.0.0.1:8080/api/v1/health
    ```
+
+   用第一个链接取昵称入驻，就能在 http://127.0.0.1:8080 建造开店。第二个身份请换一个浏览器、无痕窗口，或把链接里的 `127.0.0.1` 换成 `localhost`（两者的 cookie 互不相通），从「世界地图」去对方岛上参观。地图可按住拖动平移。
+
+**检查**（与 CI 相同）：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+# 连真实 PostgreSQL 的 T01、T02（每个测试新建并在通过后删除一个 town_test_* 库）
+TOWN_TEST_DATABASE_URL=postgres://town:town@127.0.0.1:55432/postgres cargo test --workspace --locked -- --include-ignored
+cd apps/web && npm test && npm run build
+```
+
+`cargo test` 会把 Rust 里的动作、建筑、事件类型导出到 `apps/web/src/generated`，CI 会检查它与 Rust 一致。前端开发可用 `npm run dev`（http://127.0.0.1:5180，`/api` 转给 8080）。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `TOWN_DATABASE_URL` | `postgres://town:town@127.0.0.1:55432/town` | 数据库 |
+| `TOWN_ADDR` | `127.0.0.1:8080` | 监听地址 |
+| `TOWN_WEB_DIR` | `apps/web/dist` | 网页构建产物 |
+| `TOWN_MAP_SEED` | `20261218` | 世界地图种子，只在首次建世界时写入 |
+| `TOWN_PUBLIC_URL` | `http://{TOWN_ADDR}` | 生成邀请链接用的地址 |
 
 | 路径 | 说明 |
 |---|---|
-| `crates/town-core` | 纯规则：整数经济、命令校验、事件（M0 只有建造与备货花费） |
-| `crates/town-server` | 权威服务端（M0 只有 `GET /api/v1/health`） |
-| `assets/ASSETS.md` | 素材清单 |
+| `crates/town-core` | 纯规则：地形生成、建造与上架校验、整数经济、事件 |
+| `crates/town-server` | 权威服务端：邀请、会话、命令幂等、事务、岛史；迁移在 `migrations/` |
+| `apps/web` | Vue 3 + Phaser 3 网页，只发命令和渲染 |
+| `assets/ASSETS.md` | 素材清单：建筑贴图与商品图标由 PixelLab（AI）生成，地形由代码绘制，UI 字体为 Fusion Pixel（OFL） |
 | `CONTRIBUTING.md` | 贡献指南 |
 
-**许可**　尚未确定。[开源与 Steam](docs/release.md) §1 中建议代码用 MIT，素材单独授权。确定版权主体之前，本仓不附 LICENSE 文件。
+UI 字体为 Fusion Pixel（SIL OFL 1.1），位于 `apps/web/public/fonts/fusion-pixel/`，详见 `assets/ASSETS.md`。
+
+**许可**　代码采用 [MIT 许可证](LICENSE)，版权归 Token Town contributors。美术、字体等素材不适用 MIT，各自的来源与许可见 [assets/ASSETS.md](assets/ASSETS.md)。
 
 ## 决策记录
 

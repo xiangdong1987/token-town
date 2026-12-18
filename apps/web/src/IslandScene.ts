@@ -1,0 +1,238 @@
+// 岛屿地图。只负责绘制与把点击交给界面，不做任何规则判断。
+// 所有图形都用代码绘制，是原创占位图。
+import Phaser from 'phaser'
+import type { Building, Kind } from './api'
+import { paintBuilding, type Painter } from './buildingArt'
+import { ORIGIN_X, TILE_H, WORLD_H, WORLD_W, pickZoom, tileToScreen, viewToTile } from './iso'
+import { shouldRefocus } from './focus'
+import { shortLabel } from './labels'
+import { SPRITE_ANCHOR, SPRITE_KINDS, spriteKeyFor, spriteUrl } from './sprites'
+import { drawTerrain, rowWidth, tileTop } from './terrainArt'
+
+export interface SceneView {
+  terrain: string[]
+  buildings: Building[]
+  /** 计划中、尚未确认的建筑，半透明显示 */
+  draft: Building[]
+  /** 当前选中的建造工具；访客或未选工具时为 null */
+  tool: Kind | null
+  /** 预览出错的地块 */
+  errorTile: { x: number; y: number } | null
+  /** 当前显示的岛；换岛时地图重新对焦 */
+  islandId: number | null
+}
+
+export class IslandScene extends Phaser.Scene {
+  private view: SceneView = { terrain: [], buildings: [], draft: [], tool: null, errorTile: null, islandId: null }
+  private ground!: Phaser.GameObjects.Graphics
+  private objects!: Phaser.GameObjects.Graphics
+  private hoverLayer!: Phaser.GameObjects.Graphics
+  private labels: Phaser.GameObjects.Text[] = []
+  private sprites: Phaser.GameObjects.Image[] = []
+  /** 成功加载的建筑贴图键；加载失败的种类回退到代码绘制 */
+  private loadedSprites = new Set<string>()
+  private hover: { x: number; y: number } | null = null
+  private ready = false
+  private animKey = ''
+  private focused = false
+  private lastIslandId: number | null = null
+  private dragging = false
+  private press: { x: number; y: number; sx: number; sy: number } | null = null
+
+  constructor(private readonly onTile: (x: number, y: number) => void) {
+    super('island')
+  }
+
+  preload() {
+    for (const k of SPRITE_KINDS) this.load.image(`sprite-${k}`, spriteUrl(k))
+    // 失败的文件不会进入纹理表，下面 create 里据此得到已加载集合
+    this.load.on('loaderror', (file: Phaser.Loader.File) => console.warn('素材加载失败，回退代码绘制：', file.key))
+  }
+
+  create() {
+    for (const k of SPRITE_KINDS) if (this.textures.exists(`sprite-${k}`)) this.loadedSprites.add(`sprite-${k}`)
+    this.ground = this.add.graphics()
+    this.objects = this.add.graphics()
+    this.hoverLayer = this.add.graphics()
+    this.ground.setDepth(0)
+    this.objects.setDepth(1)
+    this.hoverLayer.setDepth(5000)
+    const cam = this.cameras.main
+    cam.setBackgroundColor(0x2f6f98)
+    cam.roundPixels = true
+    cam.setBounds(0, 0, WORLD_W, WORLD_H)
+    cam.setZoom(pickZoom(this.scale.width, this.scale.height))
+    cam.centerOn(ORIGIN_X, WORLD_H / 2)
+    this.scale.on('resize', this.onResize, this)
+    this.events.once('shutdown', () => this.scale.off('resize', this.onResize, this))
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      if (this.press && p.isDown) {
+        const dx = p.x - this.press.x
+        const dy = p.y - this.press.y
+        if (!this.dragging && Math.hypot(dx, dy) > 4) this.dragging = true
+        if (this.dragging) {
+          cam.setScroll(Math.round(this.press.sx - dx / cam.zoom), Math.round(this.press.sy - dy / cam.zoom))
+        }
+      }
+      this.hover = this.dragging ? null : viewToTile(p.x, p.y, cam)
+      this.drawHover()
+    })
+    this.input.on('pointerout', () => {
+      this.hover = null
+      this.drawHover()
+    })
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      this.press = { x: p.x, y: p.y, sx: cam.scrollX, sy: cam.scrollY }
+      this.dragging = false
+    })
+    const release = (p: Phaser.Input.Pointer) => {
+      const wasClick = this.press && !this.dragging
+      this.press = null
+      this.dragging = false
+      if (!wasClick) return
+      const t = viewToTile(p.x, p.y, cam)
+      if (t) this.onTile(t.x, t.y)
+    }
+    this.input.on('pointerup', release)
+    this.input.on('pointerupoutside', () => {
+      this.press = null
+      this.dragging = false
+    })
+    this.ready = true
+    this.redraw()
+    // 字体按需加载：加载完再重绘，地图标签才不会停在回退字体
+    void document.fonts?.load('12px "Fusion Pixel"').then(() => {
+      if (this.sys.isActive()) this.redraw()
+    }).catch(() => {})
+  }
+
+  /** 视口变化只重选缩放档位，不动用户的平移位置。 */
+  private onResize() {
+    this.cameras.main.setZoom(pickZoom(this.scale.width, this.scale.height))
+  }
+
+  /** 第一次拿到地形、或换岛后对准商店（没有则岛心）；同岛更新不再回中，保留玩家的平移。 */
+  private focusOnce() {
+    if (!this.view.terrain.length) return
+    if (shouldRefocus(this.lastIslandId, this.view.islandId)) this.focused = false
+    this.lastIslandId = this.view.islandId
+    if (this.focused) return
+    this.focused = true
+    const shop = this.view.buildings.find((b) => b.kind === 'shop')
+    if (shop) {
+      const { sx, sy } = tileToScreen(shop.x, shop.y)
+      this.cameras.main.centerOn(sx, sy)
+    } else {
+      this.cameras.main.centerOn(ORIGIN_X, WORLD_H / 2)
+    }
+  }
+
+  setView(view: SceneView) {
+    this.view = view
+    if (this.ready) this.redraw()
+  }
+
+  update(time: number) {
+    if (!this.ready) return
+    // 水面动画：亮纹与闪光换相位时才重画地形
+    const key = `${Math.floor(time / 300)}:${Math.floor(time / 400)}`
+    if (key !== this.animKey) {
+      this.animKey = key
+      drawTerrain(this.ground, this.view.terrain, time)
+    }
+  }
+
+  private tile(x: number, y: number): string {
+    return this.view.terrain[y]?.[x] ?? '~'
+  }
+
+  private occupied(x: number, y: number): boolean {
+    return [...this.view.buildings, ...this.view.draft].some((b) => b.x === x && b.y === y)
+  }
+
+  private redraw() {
+    this.focusOnce()
+    this.animKey = ''
+    drawTerrain(this.ground, this.view.terrain, this.time.now)
+    this.drawObjects()
+    this.drawHover()
+  }
+
+  private drawObjects() {
+    const g = this.objects
+    g.clear()
+    this.labels.forEach((l) => l.destroy())
+    this.labels = []
+    this.sprites.forEach((i) => i.destroy())
+    this.sprites = []
+    const all = [
+      ...this.view.buildings.map((b) => ({ b, alpha: 1 })),
+      ...this.view.draft.map((b) => ({ b, alpha: 0.5 })),
+    ].sort((p, q) => p.b.x + p.b.y - (q.b.x + q.b.y))
+    for (const { b, alpha } of all) {
+      const { cx, top } = tileTop(b.x, b.y)
+      const key = spriteKeyFor(b.kind, this.loadedSprites)
+      let labelY = top - 14
+      if (key) {
+        // 贴图底边中心落在菱形下顶点，坐标取整以配合 roundPixels
+        const a = SPRITE_ANCHOR[b.kind]
+        const img = this.add.image(Math.round(cx), Math.round(top + TILE_H), key).setOrigin(a.x, a.y).setAlpha(alpha)
+        img.setDepth(10 + b.x + b.y)
+        this.sprites.push(img)
+        labelY = top + TILE_H - img.height - 2
+      } else {
+        paintBuilding(graphicsPainter(g, alpha), b.kind, cx, top)
+      }
+      if (b.name) {
+        const label = this.add
+          .text(cx, labelY, shortLabel(b.name), { fontFamily: '"Fusion Pixel", monospace', fontSize: '12px', color: '#fff8e8', backgroundColor: '#3b2414cc', padding: { x: 2, y: 1 } })
+          .setOrigin(0.5, 1)
+          .setAlpha(alpha)
+          .setDepth(6000)
+        this.labels.push(label)
+      }
+    }
+    if (this.view.errorTile) {
+      const { x, y } = this.view.errorTile
+      pixelCross(g, x, y, 0xd0342c)
+    }
+  }
+
+  /** 可建：1 像素白色实线框；不可建：虚线框加叉。形状不同，不只靠颜色区分。 */
+  private drawHover() {
+    const g = this.hoverLayer
+    if (!g) return
+    g.clear()
+    const h = this.hover
+    if (!h || !this.view.tool) return
+    const ok = this.tile(h.x, h.y) === '.' && !this.occupied(h.x, h.y)
+    const { cx, top } = tileTop(h.x, h.y)
+    g.fillStyle(ok ? 0xffffff : 0x2b2b2b, 1)
+    for (let row = 0; row < TILE_H; row++) {
+      if (!ok && row % 2) continue
+      const w = rowWidth(row)
+      g.fillRect(cx - w / 2, top + row, 1, 1)
+      g.fillRect(cx + w / 2 - 1, top + row, 1, 1)
+    }
+    if (!ok) pixelCross(g, h.x, h.y, 0x2b2b2b)
+  }
+}
+
+function graphicsPainter(g: Phaser.GameObjects.Graphics, alpha: number): Painter {
+  return {
+    fill: (color, a) => void g.fillStyle(color, a * alpha),
+    rect: (x, y, w, h) => void g.fillRect(x, y, w, h),
+  }
+}
+
+/** 地块中央的 1 像素斜叉。 */
+function pixelCross(g: Phaser.GameObjects.Graphics, x: number, y: number, color: number) {
+  const { cx, top } = tileTop(x, y)
+  g.fillStyle(color, 1)
+  for (let i = 0; i < 6; i++) {
+    const dy = top + 2 + Math.floor(i / 2)
+    g.fillRect(cx - 3 + i, dy, 1, 1)
+    g.fillRect(cx + 2 - i, dy, 1, 1)
+  }
+}
+

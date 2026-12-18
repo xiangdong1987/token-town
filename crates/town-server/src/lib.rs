@@ -1,0 +1,99 @@
+//! Token Town 权威服务端：身份、授权、HTTP 接口、数据库事务。规则全部来自 town-core。
+
+mod api;
+mod auth;
+mod commands;
+mod error;
+
+use std::path::PathBuf;
+
+use axum::Router;
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+
+pub use auth::create_invites;
+
+/// 本地开发默认数据库（compose.yaml 中的 PostgreSQL）。
+pub const DEFAULT_DATABASE_URL: &str = "postgres://town:town@127.0.0.1:55432/town";
+/// 首版只有一个世界。
+const WORLD_NAME: &str = "default";
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub world_id: i64,
+    pub map_seed: i64,
+}
+
+pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
+    PgPoolOptions::new().max_connections(10).connect(url).await
+}
+
+/// 执行迁移并确保默认世界存在。已存在的世界保留原来的地图种子。
+pub async fn prepare(pool: PgPool, map_seed: i64) -> Result<AppState, sqlx::Error> {
+    sqlx::migrate!().run(&pool).await?;
+    sqlx::query(
+        "INSERT INTO worlds (name, map_seed) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
+    )
+    .bind(WORLD_NAME)
+    .bind(map_seed)
+    .execute(&pool)
+    .await?;
+    let (world_id, map_seed): (i64, i64) =
+        sqlx::query_as("SELECT id, map_seed FROM worlds WHERE name = $1")
+            .bind(WORLD_NAME)
+            .fetch_one(&pool)
+            .await?;
+    Ok(AppState {
+        pool,
+        world_id,
+        map_seed,
+    })
+}
+
+/// 组装路由。web_dir 为前端构建产物目录，存在时一并托管。
+pub fn app(state: AppState, web_dir: Option<PathBuf>) -> Router {
+    let router = api::routes().with_state(state);
+    match web_dir {
+        Some(dir) => {
+            let index = dir.join("index.html");
+            router.fallback_service(
+                tower_http::services::ServeDir::new(dir)
+                    .fallback(tower_http::services::ServeFile::new(index)),
+            )
+        }
+        None => router,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn health_reports_ok_and_rules_version() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy(DEFAULT_DATABASE_URL)
+            .unwrap();
+        let state = AppState {
+            pool,
+            world_id: 1,
+            map_seed: 1,
+        };
+        let response = app(state, None)
+            .oneshot(Request::get("/api/v1/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "status": "ok", "rulesVersion": town_core::RULES_VERSION })
+        );
+    }
+}

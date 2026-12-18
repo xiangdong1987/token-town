@@ -1,0 +1,147 @@
+//! 邀请码与会话。只保存随机密钥的摘要。
+
+use axum::http::StatusCode;
+use axum_extra::extract::CookieJar;
+use axum_extra::extract::cookie::{Cookie, SameSite};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+
+use crate::AppState;
+use crate::error::{ApiError, ApiResult};
+
+pub const SESSION_COOKIE: &str = "town_session";
+const SESSION_DAYS: i32 = 30;
+const INVITE_DAYS: i32 = 7;
+const NICKNAME_MAX_CHARS: usize = 16;
+
+/// 已登录的玩家。
+pub struct Player {
+    pub id: i64,
+    pub nickname: String,
+}
+
+pub fn random_token() -> String {
+    let mut buf = [0u8; 32];
+    getrandom::fill(&mut buf).expect("系统随机数不可用");
+    hex::encode(buf)
+}
+
+pub fn digest(secret: &str) -> Vec<u8> {
+    Sha256::digest(secret.as_bytes()).to_vec()
+}
+
+/// 在默认世界生成一次性邀请码（7 天有效），返回明文，只出现这一次。
+pub async fn create_invites(pool: &PgPool, count: usize) -> Result<Vec<String>, sqlx::Error> {
+    let mut codes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let code = random_token();
+        sqlx::query(
+            "INSERT INTO invites (world_id, code_hash, expires_at)
+             SELECT id, $1, now() + make_interval(days => $2) FROM worlds WHERE name = 'default'",
+        )
+        .bind(digest(&code))
+        .bind(INVITE_DAYS)
+        .execute(pool)
+        .await?;
+        codes.push(code);
+    }
+    Ok(codes)
+}
+
+pub fn clean_nickname(raw: &str) -> ApiResult<String> {
+    let n = raw.trim();
+    if n.is_empty() || n.chars().count() > NICKNAME_MAX_CHARS || n.chars().any(char::is_control) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_TEXT",
+            "昵称需为 1–16 个字符",
+        ));
+    }
+    Ok(n.to_owned())
+}
+
+/// 兑换邀请码：建玩家、建会话。返回玩家与会话 cookie。
+pub async fn redeem(
+    state: &AppState,
+    code: &str,
+    nickname: &str,
+) -> ApiResult<(Player, Cookie<'static>)> {
+    let nickname = clean_nickname(nickname)?;
+    let mut tx = state.pool.begin().await?;
+    let invite: Option<i64> = sqlx::query_scalar(
+        "UPDATE invites SET redeemed_at = now()
+         WHERE code_hash = $1 AND redeemed_at IS NULL AND expires_at > now() AND world_id = $2
+         RETURNING id",
+    )
+    .bind(digest(code))
+    .bind(state.world_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(invite_id) = invite else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "INVITE_INVALID",
+            "邀请码无效、已使用或已过期",
+        ));
+    };
+    let player_id: i64 =
+        sqlx::query_scalar("INSERT INTO players (nickname) VALUES ($1) RETURNING id")
+            .bind(&nickname)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query("UPDATE invites SET redeemed_by = $1 WHERE id = $2")
+        .bind(player_id)
+        .bind(invite_id)
+        .execute(&mut *tx)
+        .await?;
+    let token = random_token();
+    sqlx::query(
+        "INSERT INTO sessions (player_id, token_hash, expires_at)
+         VALUES ($1, $2, now() + make_interval(days => $3))",
+    )
+    .bind(player_id)
+    .bind(digest(&token))
+    .bind(SESSION_DAYS)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((
+        Player {
+            id: player_id,
+            nickname,
+        },
+        session_cookie(token),
+    ))
+}
+
+fn session_cookie(token: String) -> Cookie<'static> {
+    Cookie::build((SESSION_COOKIE, token))
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .path("/")
+        .build()
+}
+
+/// 从会话 cookie 解析当前玩家。
+pub async fn current(state: &AppState, jar: &CookieJar) -> ApiResult<Player> {
+    let token = jar.get(SESSION_COOKIE).ok_or_else(ApiError::unauthorized)?;
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT p.id, p.nickname FROM sessions s JOIN players p ON p.id = s.player_id
+         WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()",
+    )
+    .bind(digest(token.value()))
+    .fetch_optional(&state.pool)
+    .await?;
+    let (id, nickname) = row.ok_or_else(ApiError::unauthorized)?;
+    Ok(Player { id, nickname })
+}
+
+pub async fn logout(state: &AppState, jar: CookieJar) -> ApiResult<CookieJar> {
+    if let Some(token) = jar.get(SESSION_COOKIE) {
+        sqlx::query("UPDATE sessions SET revoked_at = now() WHERE token_hash = $1")
+            .bind(digest(token.value()))
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(jar.remove(Cookie::build(SESSION_COOKIE).path("/")))
+}
