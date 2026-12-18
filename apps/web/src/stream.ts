@@ -1,4 +1,5 @@
-// 实时通知（SSE）：服务端只推「某岛版本变了」与「请全量刷新」，客户端据此重读，不累加任何数值。
+// 实时通知（SSE）：服务端只推「某岛版本变了」「我的某个 AI 提案变了」与「请全量刷新」，
+// 客户端据此重读，不累加任何数值。
 //
 // 纯逻辑（StreamMachine、VersionTracker）与 EventSource 包装（connectStream）分开，前者可单测。
 
@@ -8,11 +9,13 @@ export type StreamInput =
   /** closed：浏览器已放弃自动重连（例如服务端返回了非 SSE 响应），需要我们自己重连。 */
   | { type: 'error'; closed: boolean }
   | { type: 'island'; data: string }
+  | { type: 'proposal'; data: string }
   | { type: 'resync' }
 
 /** 要做的事。 */
 export type StreamOutput =
   | { type: 'island'; islandId: number; version: number }
+  | { type: 'proposal'; proposalId: number; status: string }
   | { type: 'resync' }
   | { type: 'reconnect'; delayMs: number }
 
@@ -43,6 +46,10 @@ export class StreamMachine {
         const n = parseIslandData(input.data)
         return n ? [{ type: 'island', ...n }] : []
       }
+      case 'proposal': {
+        const p = parseProposalData(input.data)
+        return p ? [{ type: 'proposal', ...p }] : []
+      }
     }
   }
 }
@@ -54,6 +61,18 @@ function parseIslandData(data: string): { islandId: number; version: number } | 
     const { islandId, version } = v as Record<string, unknown>
     if (!Number.isInteger(islandId) || !Number.isInteger(version)) return null
     return { islandId: islandId as number, version: version as number }
+  } catch {
+    return null
+  }
+}
+
+function parseProposalData(data: string): { proposalId: number; status: string } | null {
+  try {
+    const v = JSON.parse(data) as unknown
+    if (typeof v !== 'object' || v === null) return null
+    const { proposalId, status } = v as Record<string, unknown>
+    if (!Number.isInteger(proposalId) || typeof status !== 'string') return null
+    return { proposalId: proposalId as number, status }
   } catch {
     return null
   }
@@ -100,15 +119,18 @@ const browserDeps = (): StreamDeps => ({
   clearTimeout: (h) => window.clearTimeout(h as number),
 })
 
-/**
- * 连接 /api/v1/stream。onIsland 收到某岛新版本；onResync 在断线重连后或服务端要求时调用。
- * 返回关闭函数。
- */
-export function connectStream(
-  onIsland: (islandId: number, version: number) => void,
-  onResync: () => void,
-  deps: StreamDeps = browserDeps(),
-): () => void {
+export interface StreamHandlers {
+  /** 某岛有新版本。 */
+  onIsland: (islandId: number, version: number) => void
+  /** 断线重连后或服务端要求时：全量刷新。 */
+  onResync: () => void
+  /** 本人的某个 AI 提案新建或状态变了。 */
+  onProposal?: (proposalId: number, status: string) => void
+}
+
+/** 连接 /api/v1/stream，返回关闭函数。 */
+export function connectStream(handlers: StreamHandlers, deps: StreamDeps = browserDeps()): () => void {
+  const { onIsland, onResync, onProposal } = handlers
   const machine = new StreamMachine()
   let source: EventSourceLike | null = null
   let timer: unknown = null
@@ -118,6 +140,7 @@ export function connectStream(
     for (const o of outputs) {
       if (o.type === 'island') onIsland(o.islandId, o.version)
       else if (o.type === 'resync') onResync()
+      else if (o.type === 'proposal') onProposal?.(o.proposalId, o.status)
       else {
         source?.close()
         source = null
@@ -139,6 +162,7 @@ export function connectStream(
     s.addEventListener('open', () => live({ type: 'open' }))
     s.addEventListener('error', () => live({ type: 'error', closed: s.readyState === EVENT_SOURCE_CLOSED }))
     s.addEventListener('island', (e) => live({ type: 'island', data: String(e.data) }))
+    s.addEventListener('proposal', (e) => live({ type: 'proposal', data: String(e.data) }))
     s.addEventListener('resync', () => live({ type: 'resync' }))
   }
 

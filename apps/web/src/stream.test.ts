@@ -44,6 +44,16 @@ describe('StreamMachine', () => {
     }
   })
 
+  it('提案通知只带编号与状态，坏数据忽略', () => {
+    const m = new StreamMachine()
+    expect(m.feed({ type: 'proposal', data: '{"proposalId":9,"status":"pending"}' })).toEqual([
+      { type: 'proposal', proposalId: 9, status: 'pending' },
+    ])
+    for (const data of ['', '{}', '{"proposalId":"9","status":"pending"}', '{"proposalId":9}', 'null']) {
+      expect(m.feed({ type: 'proposal', data })).toEqual([])
+    }
+  })
+
   it('重连等待最多 30 秒', () => {
     expect(retryDelay(1)).toBe(1000)
     expect(retryDelay(20)).toBe(30_000)
@@ -89,10 +99,14 @@ function harness() {
   const sources: FakeSource[] = []
   const timers: { fn: () => void; ms: number; cleared: boolean }[] = []
   const islands: [number, number][] = []
+  const proposals: [number, string][] = []
   let resyncs = 0
   const close = connectStream(
-    (id, v) => islands.push([id, v]),
-    () => resyncs++,
+    {
+      onIsland: (id, v) => islands.push([id, v]),
+      onResync: () => resyncs++,
+      onProposal: (id, status) => proposals.push([id, status]),
+    },
     {
       open: () => {
         const s = new FakeSource()
@@ -109,7 +123,7 @@ function harness() {
       },
     },
   )
-  return { sources, timers, islands, resyncs: () => resyncs, close }
+  return { sources, timers, islands, proposals, resyncs: () => resyncs, close }
 }
 
 describe('connectStream', () => {
@@ -128,6 +142,15 @@ describe('connectStream', () => {
     s.emit('open')
     expect(h.resyncs()).toBe(2)
     expect(h.sources).toHaveLength(1)
+  })
+
+  it('转发提案通知', () => {
+    const h = harness()
+    const s = h.sources[0]
+    s.emit('open')
+    s.emit('proposal', '{"proposalId":3,"status":"confirmed"}')
+    expect(h.proposals).toEqual([[3, 'confirmed']])
+    expect(h.islands).toEqual([])
   })
 
   it('浏览器放弃重连时自己新建连接，旧连接的迟到事件不处理', () => {

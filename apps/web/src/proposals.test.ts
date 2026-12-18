@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest'
+import type { AgentGrant, Proposal } from './api'
+import {
+  countdown,
+  describeAction,
+  formatTime,
+  grantState,
+  proposalBalanceAfter,
+  proposalBuildings,
+  proposalErrorText,
+  proposalLines,
+  proposalTitle,
+  proposalTotal,
+  scopeName,
+  unexpired,
+} from './proposals'
+
+const base = {
+  id: 1,
+  status: 'pending' as const,
+  islandId: 7,
+  digest: 'ab',
+  result: null,
+  grant: { id: 2, label: 'Claude' },
+  createdAt: '2026-12-19T10:00:00Z',
+  expiresAt: '2026-12-19T10:05:00Z',
+  decidedAt: null,
+}
+
+const apply: Proposal = {
+  ...base,
+  kind: 'apply',
+  payload: {
+    kind: 'apply',
+    islandId: 7,
+    expectedVersion: 3,
+    maxSpend: 30,
+    actions: [
+      { type: 'build', kind: 'shop', x: 4, y: 5, name: '<b>猫咖</b>', ref: 's' },
+      { type: 'list', shopRef: 's', name: '拿铁', description: '', icon: 'coffee', price: 6, stock: 3 },
+      { type: 'build', kind: 'tree', x: 1, y: 2 },
+    ],
+  },
+  preview: { expectedVersion: 3, costs: [20, 0, 2], spent: 22, balanceAfter: 8, events: [] },
+}
+
+const buy: Proposal = {
+  ...base,
+  id: 2,
+  kind: 'buy',
+  payload: { kind: 'buy', listingId: 5, expectedPrice: 6 },
+  preview: {
+    listingId: 5,
+    listingVersion: 1,
+    productName: '拿铁',
+    icon: 'coffee',
+    shopName: '猫咖',
+    sellerNickname: '阿福',
+    sellerIslandId: 9,
+    price: 6,
+    balanceAfter: 24,
+  },
+}
+
+const note: Proposal = {
+  ...base,
+  id: 3,
+  kind: 'note',
+  payload: { kind: 'note', islandId: 7, aboutSeq: 4, text: '开张那天下着雨' },
+  preview: { spent: 0, aboutSeq: 4, text: '开张那天下着雨' },
+}
+
+describe('proposal 展示', () => {
+  it('建造提案逐项列出地块、商品与花费，文字原样保留', () => {
+    expect(proposalTitle(apply)).toBe('建造 / 上架')
+    expect(proposalLines(apply)).toEqual([
+      { text: '店铺「<b>猫咖</b>」 @ (4, 5)', cost: 20 },
+      { text: '上架「拿铁」6 币 × 备货 3', cost: 0 },
+      { text: '树 @ (1, 2)', cost: 2 },
+    ])
+    expect(proposalTotal(apply)).toBe(22)
+    expect(proposalBalanceAfter(apply, 30)).toBe(8)
+  })
+
+  it('只有补货 / 调价时标题是经营调整', () => {
+    const p = { ...apply, payload: { ...apply.payload, actions: [{ type: 'restock', stock: 2 } as const, { type: 'set_price', price: 9 } as const] } }
+    expect(proposalTitle(p as Proposal)).toBe('经营调整')
+    expect(proposalLines(p as Proposal).map((l) => l.text)).toEqual(['补货 2 件', '调价为 9 币'])
+  })
+
+  it('购买提案写明卖家、店、商品与价格', () => {
+    expect(proposalTitle(buy)).toBe('购买')
+    expect(proposalLines(buy)).toEqual([{ text: '在 阿福 的「猫咖」买「拿铁」× 1', cost: 6 }])
+    expect(proposalTotal(buy)).toBe(6)
+    expect(proposalBalanceAfter(buy, 30)).toBe(24)
+  })
+
+  it('手记提案显示写给哪条岛史与正文，不花钱', () => {
+    expect(proposalLines(note)).toEqual([
+      { text: '写给第 4 条岛史', cost: null },
+      { text: '开张那天下着雨', cost: null },
+    ])
+    expect(proposalLines(note, (seq) => (seq === 4 ? '「猫咖」开张' : null))[0].text).toBe('写给第 4 条岛史：「猫咖」开张')
+    expect(proposalTotal(note)).toBe(0)
+    expect(proposalBalanceAfter(note, 30)).toBe(30)
+  })
+
+  it('地图预览只取本岛建造提案里的建筑', () => {
+    expect(proposalBuildings([apply, buy, note], 7)).toEqual([
+      { kind: 'shop', x: 4, y: 5, name: '<b>猫咖</b>' },
+      { kind: 'tree', x: 1, y: 2, name: null },
+    ])
+    expect(proposalBuildings([apply], 8)).toEqual([])
+    expect(proposalBuildings([apply], null)).toEqual([])
+  })
+
+  it('describeAction 与建造计划一致', () => {
+    expect(describeAction({ type: 'build', kind: 'home', x: 3, y: 4 })).toBe('住宅 @ (3, 4)')
+  })
+})
+
+describe('countdown', () => {
+  const at = Date.parse('2026-12-19T10:00:00Z')
+  it('显示 m:ss，向上取整', () => {
+    expect(countdown('2026-12-19T10:05:00Z', at)).toBe('5:00')
+    expect(countdown('2026-12-19T10:05:00Z', at + 500)).toBe('5:00')
+    expect(countdown('2026-12-19T10:05:00Z', at + 1000)).toBe('4:59')
+    expect(countdown('2026-12-19T10:00:09Z', at)).toBe('0:09')
+  })
+  it('到期或时间无效返回 null', () => {
+    expect(countdown('2026-12-19T10:00:00Z', at)).toBeNull()
+    expect(countdown('2026-12-19T09:59:00Z', at)).toBeNull()
+    expect(countdown('坏', at)).toBeNull()
+  })
+  it('unexpired 去掉已到期的', () => {
+    expect(unexpired([apply, { ...buy, expiresAt: '2026-12-19T09:00:00Z' }], at).map((p) => p.id)).toEqual([1])
+  })
+})
+
+describe('错误与凭据', () => {
+  it('按错误码给出原因，未知码用服务端文字', () => {
+    expect(proposalErrorText('STATE_CHANGED', 'x')).toContain('重新提案')
+    expect(proposalErrorText('PRICE_CHANGED', 'x')).toContain('价格变了')
+    expect(proposalErrorText('PROPOSAL_EXPIRED', 'x')).toContain('已过期')
+    expect(proposalErrorText('AGENT_TOKEN_INVALID', 'x')).toContain('凭据')
+    expect(proposalErrorText('OVER_MAX_SPEND', '需要花费 40，超过上限 30')).toContain('超过上限 30')
+    expect(proposalErrorText('WHATEVER', '服务端说明')).toBe('服务端说明')
+  })
+
+  it('凭据范围与状态', () => {
+    const g: AgentGrant = {
+      id: 1,
+      scope: 'propose',
+      label: 'x',
+      createdAt: '2026-12-19T10:00:00Z',
+      expiresAt: '2026-12-20T10:00:00Z',
+      revokedAt: null,
+      lastUsedAt: null,
+    }
+    const now = Date.parse('2026-12-19T12:00:00Z')
+    expect(scopeName('read')).toBe('只读')
+    expect(scopeName('propose')).toBe('读取＋提案')
+    expect(grantState(g, now)).toBe('active')
+    expect(grantState(g, Date.parse('2026-12-20T10:00:00Z'))).toBe('expired')
+    expect(grantState({ ...g, revokedAt: '2026-12-19T11:00:00Z' }, now)).toBe('revoked')
+  })
+
+  it('formatTime 转成本地时间', () => {
+    const d = new Date(2026, 11, 19, 8, 5)
+    expect(formatTime(d.toISOString())).toBe('12-19 08:05')
+    expect(formatTime('坏')).toBe('坏')
+  })
+})
