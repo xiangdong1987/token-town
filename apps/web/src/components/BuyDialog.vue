@@ -12,7 +12,7 @@ const props = defineProps<{
   /** 重新读取岛屿；返回最新数据。 */
   reload: () => Promise<Island | null>
 }>()
-const emit = defineEmits<{ close: []; bought: [result: BuyResult, productName: string] }>()
+const emit = defineEmits<{ close: []; uncertain: []; bought: [result: BuyResult, productName: string] }>()
 
 interface Offer {
   listingId: number
@@ -31,6 +31,8 @@ function offerOf(i: Island): Offer | null {
 const offer = ref<Offer | null>(offerOf(props.island))
 const key = ref(newKey())
 const busy = ref(false)
+/** 最近一次确认以网络错误结束：购买可能已成交。 */
+const uncertain = ref(false)
 const reason = ref('')
 /** 商品没了或卖完了：不能再确认。 */
 const blocked = ref(offer.value == null || (props.island.shop?.listing?.stock ?? 0) < 1)
@@ -44,6 +46,7 @@ async function confirm() {
   if (!o || busy.value || blocked.value) return
   busy.value = true
   reason.value = ''
+  uncertain.value = false
   try {
     const r = await api.buy(key.value, o.listingId, o.listingVersion, o.price)
     emit('bought', r, o.name)
@@ -54,8 +57,14 @@ async function confirm() {
   }
 }
 
+function close() {
+  if (uncertain.value) emit('uncertain')
+  emit('close')
+}
+
 async function onError(e: unknown, old: Offer) {
   if (!(e instanceof ApiError) || e.code === 'NETWORK') {
+    uncertain.value = true
     // 键和参数都不变：服务端若已成交，会原样返回上次的结果，不会重复扣款
     reason.value = '网络中断，可再次点击确认（同一笔购买，不会重复扣款）'
     return
@@ -99,7 +108,7 @@ async function onError(e: unknown, old: Offer) {
 </script>
 
 <template>
-  <div class="scrim" @click.self="emit('close')">
+  <div class="scrim" @click.self="close">
     <div class="pixel-box dialog" role="dialog" aria-modal="true" aria-labelledby="buy-title" data-testid="buy-dialog">
       <h3 id="buy-title">购买确认</h3>
       <p class="muted">卖家 {{ island.owner.nickname }} · {{ shopName }}</p>
@@ -122,7 +131,7 @@ async function onError(e: unknown, old: Offer) {
         <button class="btn" :disabled="busy || blocked || !offer" data-testid="buy-confirm" @click="confirm">
           {{ busy ? '购买中…' : offer ? `确认购买 ${offer.price} 币` : '确认购买' }}
         </button>
-        <button class="btn ghost" @click="emit('close')">关闭</button>
+        <button class="btn ghost" @click="close">关闭</button>
       </div>
     </div>
   </div>

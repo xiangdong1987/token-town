@@ -74,7 +74,7 @@ async fn me_json(state: &AppState, player: &Player) -> ApiResult<Value> {
     .fetch_optional(&state.pool)
     .await?;
     let (epoch, now): (i64, i64) = sqlx::query_as(
-        "SELECT extract(epoch from epoch)::BIGINT, extract(epoch from now())::BIGINT
+        "SELECT floor(extract(epoch from epoch))::BIGINT, floor(extract(epoch from now()))::BIGINT
          FROM worlds WHERE id = $1",
     )
     .bind(state.world_id)

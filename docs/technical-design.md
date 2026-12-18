@@ -35,7 +35,7 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
 | islands | id、world_id、owner_id、terrain_v1、version。世界内主人唯一，归属必须对应成员。首次生成后保存完整地形，确保河岸附近至少有三个可用相邻草格 |
 | buildings | id、island_id、x、y、kind、creator_id、created_at、content_id。坐标 0–31，岛内格子唯一。住宅和商店按类型部分唯一，树数量在锁岛后校验 |
 | listings | id、shop_id 唯一、content_id、icon、price、stock、version。价格 1–20，库存 0–20，修改时版本递增 |
-| purchases | id、world_id、buyer_id、seller_id、listing_id、unit_price、商品与店铺内容版本引用、created_at。首版每次一件，直接作为背包凭证 |
+| purchases | id、world_id、buyer_id、seller_id、listing_id、unit_price、成交时的快照（店名、商品名、图标、单价、卖家岛）、created_at。内容版本引用待内容表落地后再补。首版每次一件，直接作为背包凭证 |
 | ledger | id、command_id、member、delta、reason、balance_after。入驻、花费、领取和交易均记账，交易两行差额合计为零 |
 | content | id、作者、岛、类型、正文、审核状态。名称、介绍、手记、留言分开，历史引用不可变版本，撤下文本统一隐藏 |
 | commands、proposals | 主体、请求键、载荷摘要、结果。提案另存计划、版本、花费上限、到期时间、状态、发起凭据。主体与请求键唯一 |
@@ -76,7 +76,7 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
 }
 ~~~
 
-服务端顺序模拟动作，返回提案编号、到期时间、逐项花费、预计剩余 40 和地图预览。ref 仅限引用同批次先前创建的建筑。每批最多 8 项，限本岛操作。跨岛购买独立下单，需 listingId、expectedListingVersion 和 expectedPrice。**提案不预扣钱、不占库存**。
+服务端顺序模拟动作，返回提案编号、到期时间、逐项花费、预计剩余 40 和地图预览。ref 仅限引用同批次先前创建的建筑。每批最多 8 项，限本岛操作。跨岛购买独立下单，需 listingId、expectedListingVersion 和 expectedPrice（成交只校验单价，版本仅作提示）。**提案不预扣钱、不占库存**。
 
 首版还支持 restock、set_price、write_note。buy 单独提案。claim_daily、leave_message、hide_message、report 和授权管理仅允许用户在浏览器操作。教学演练在前端隔离模拟，不产生游戏写入。手记只引用真实事件 ID，正文单独标注为创作。
 
@@ -93,7 +93,7 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
 ## 5. 最后一杯如何成交
 
 1. 认证并按请求键建立命令记录。在同一事务内按统一顺序锁定涉及的岛、成员和商品，同类按 ID 排序，所有命令遵循相同顺序。确认 AI 提案时还需校验授权及提案未消费。
-2. 从数据库确定卖家。要求同世界、不同买卖双方、商品可售、版本和单价一致、库存至少 1 且买家余额足够。失败整批无业务写入。预览有效不代表一定成交。
+2. 从数据库确定卖家。要求同世界、不同买卖双方、商品可售、单价等于 expectedPrice（不一致返回 PRICE_CHANGED）、库存至少 1 且买家余额足够。expectedListingVersion 只用于提示：价格没变时商品版本不同（例如店主补了货）不阻止成交。失败整批无业务写入。预览有效不代表一定成交。
 3. 扣一件库存，给买家扣价款、卖家加价款，写两行账本和一条购买记录。卖家岛写售出事件，买家岛写购入事件，首次里程碑按卖家岛去重，公共镇志只显示一次。
 4. 更新各岛序号与商品版本，保存幂等结果并提交。提交后再推送 SSE 通知。连接丢失后按版本重读快照，客户端不靠通知累加余额。禁止在锁内等待 AI 或用户输入。
 5. 售罄返回 SOLD_OUT，调价返回 PRICE_CHANGED，余额不足返回 INSUFFICIENT_FUNDS。未知结果先用相同键重查或重试，绝不重新创建第二笔购买。

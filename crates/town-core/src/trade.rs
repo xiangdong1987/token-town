@@ -110,7 +110,7 @@ mod tests {
             code(check_purchase(Some(&listing(5, 0)), 100, 5, true)),
             "CANNOT_BUY_OWN"
         );
-        // 缺商品优先于自买? 自买先判
+        // 自买优先于缺商品
         assert_eq!(code(check_purchase(None, 100, 5, true)), "CANNOT_BUY_OWN");
         // 价格变动优先于售罄
         assert_eq!(

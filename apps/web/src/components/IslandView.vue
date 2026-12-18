@@ -260,6 +260,11 @@ function onBought(_result: BuyResult, name: string) {
   buyOpen.value = false
   notice.value = `买到了「${name}」，已放进背包`
   // 余额、库存都以服务端为准：重读 /me、岛屿和背包，不用返回值改本地数字
+  refreshAfterBuy()
+}
+
+/** 成交后，或网络中断后关框（购买可能已成交）：重读 /me、岛屿和背包。 */
+function refreshAfterBuy() {
   emit('refreshMe')
   bagRefresh.value++
   void load()
@@ -520,6 +525,7 @@ async function copyLink() {
       :reload="reloadIsland"
       @close="buyOpen = false"
       @bought="onBought"
+      @uncertain="refreshAfterBuy"
     />
 
     <nav class="pixel-box toolbar">

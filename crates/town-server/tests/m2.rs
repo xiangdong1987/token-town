@@ -113,10 +113,6 @@ async fn t05_daily_claim() {
         .await
         .unwrap();
     set_balance(&env, &alice, 9).await;
-    sqlx::query("UPDATE worlds SET epoch = epoch - interval '1 day'")
-        .execute(&env.pool)
-        .await
-        .unwrap();
     assert_eq!(me(&env, &alice).await["member"]["dailyClaimable"], true);
     let r = claim(&env, &alice, "c3").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
@@ -157,7 +153,11 @@ async fn restock_and_set_price() {
     assert_eq!(view["shop"]["listingVersion"], 1);
     let v = view["version"].as_i64().unwrap();
 
-    // 调价 8：价格变、余额不变
+    // 调价 8：价格变、余额不变，且不写 delta 为 0 的账本行
+    let ledger_before: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
     let r = apply(
         &env,
         &alice,
@@ -169,6 +169,11 @@ async fn restock_and_set_price() {
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.body["balance"], 35);
+    let ledger_after: i64 = sqlx::query_scalar("SELECT count(*) FROM ledger")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(ledger_after, ledger_before, "set_price 不应写账本行");
     let view = island(&env, &alice, &id).await;
     assert_eq!(view["shop"]["listing"]["price"], 8);
     assert_eq!(view["shop"]["listingVersion"], 2);

@@ -207,7 +207,7 @@ async fn claim_daily_command(
     .await?;
     let (balance, last_claim_day) = row.ok_or_else(ApiError::not_member)?;
     let (epoch, now): (i64, i64) = sqlx::query_as(
-        "SELECT extract(epoch from epoch)::BIGINT, extract(epoch from now())::BIGINT
+        "SELECT floor(extract(epoch from epoch))::BIGINT, floor(extract(epoch from now()))::BIGINT
          FROM worlds WHERE id = $1",
     )
     .bind(state.world_id)
@@ -399,7 +399,7 @@ async fn apply(
         ));
     }
     let balance = member_balance(tx, state.world_id, player.id, true).await?;
-    // 商品行最后锁（岛 → 成员 → 商品）。买家可能在此前改了库存，所以锁住后重读一遍。
+    // 商品行最后锁（岛 → 成员 → 商品）。这是锁住商品后的防御性重读（买家必须先持有卖家岛锁，已提交的购买会推进岛版本并触发 STATE_CHANGED）。
     let island = if island.listing_row.is_some() {
         sqlx::query(
             "SELECT l.id FROM listings l JOIN buildings b ON b.id = l.shop_id WHERE b.island_id = $1 FOR UPDATE OF l",
@@ -470,16 +470,18 @@ async fn apply(
         .bind(player.id)
         .execute(&mut *tx)
         .await?;
-    write_ledger(
-        tx,
-        state,
-        player.id,
-        command_id,
-        -(outcome.spent as i32),
-        "build",
-        outcome.balance_after,
-    )
-    .await?;
+    if outcome.spent > 0 {
+        write_ledger(
+            tx,
+            state,
+            player.id,
+            command_id,
+            -(outcome.spent as i32),
+            "build",
+            outcome.balance_after,
+        )
+        .await?;
+    }
     let version = write_events(
         tx,
         state,
