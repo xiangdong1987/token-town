@@ -53,16 +53,18 @@ onMounted(refreshMe)
   <JoinView v-if="path === '/join'" :code="inviteCode" @joined="joined" />
   <main v-else-if="status === 'loading'" class="center"><p>加载中…</p></main>
   <main v-else-if="status === 'guest'" class="center">
-    <div class="card">
+    <div class="pixel-box card">
       <h1>Token Town</h1>
       <p>目前是邀请制试玩。请使用好友发给你的邀请链接进入。</p>
     </div>
   </main>
-  <main v-else-if="status === 'error'" class="center"><p class="error">{{ error }}</p></main>
+  <main v-else-if="status === 'error'" class="center">
+    <div class="pixel-box card"><p class="error">{{ error }}</p></div>
+  </main>
   <main v-else-if="me && !me.member" class="center">
-    <div class="card">
+    <div class="pixel-box card">
       <h1>欢迎，{{ me.player.nickname }}</h1>
-      <button @click="settle">入驻我的小岛</button>
+      <button class="btn" @click="settle">入驻我的小岛</button>
     </div>
   </main>
   <IslandView

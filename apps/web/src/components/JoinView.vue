@@ -26,14 +26,14 @@ async function join() {
 
 <template>
   <main class="center">
-    <form class="card" @submit.prevent="join">
+    <form class="pixel-box card" @submit.prevent="join">
       <h1>Token Town</h1>
       <p>每个人有一座自己的岛。取个昵称，入驻你的小岛。</p>
       <label>
         昵称（公开显示）
         <input v-model="nickname" maxlength="16" required autofocus />
       </label>
-      <button :disabled="busy || !nickname.trim() || !code">入驻</button>
+      <button class="btn" :disabled="busy || !nickname.trim() || !code">入驻</button>
       <p v-if="!code" class="error">缺少邀请码，请使用完整的邀请链接。</p>
       <p v-if="error" class="error">{{ error }}</p>
     </form>

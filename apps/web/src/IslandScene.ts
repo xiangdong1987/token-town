@@ -146,7 +146,7 @@ export class IslandScene extends Phaser.Scene {
       paintBuilding(graphicsPainter(g, alpha), b.kind, cx, top)
       if (b.name) {
         const label = this.add
-          .text(cx, top - 14, b.name, { fontSize: '8px', color: '#fff8e8', backgroundColor: '#3b2414cc', padding: { x: 2, y: 1 } })
+          .text(cx, top - 14, shortLabel(b.name), { fontSize: '8px', color: '#fff8e8', backgroundColor: '#3b2414cc', padding: { x: 2, y: 1 } })
           .setOrigin(0.5, 1)
           .setAlpha(alpha)
         this.labels.push(label)
@@ -194,4 +194,10 @@ function pixelCross(g: Phaser.GameObjects.Graphics, x: number, y: number, color:
     g.fillRect(cx - 3 + i, dy, 1, 1)
     g.fillRect(cx + 2 - i, dy, 1, 1)
   }
+}
+
+/** 地图上的店名牌最多 10 个字，超出用省略号（完整店名在店铺卡里）。 */
+function shortLabel(name: string): string {
+  const chars = [...name]
+  return chars.length > 10 ? `${chars.slice(0, 9).join('')}…` : name
 }
