@@ -40,6 +40,8 @@
    just moderate show <内容编号>   # 只恢复被运营屏蔽的内容，岛主自己隐藏的不受影响
    ```
 
+4. M4 · 自带 AI（开发中）：用自己的 AI 客户端（如 Claude Code）读取世界、为你提出建造或购买方案，你在网页上确认后才执行。本地适配器 `town-mcp` 用 `just mcp-build` 构建，凭据只存在系统钥匙串里；游戏服务器不调用任何模型。安装、登录、在 Claude Code 里配置与撤销见 [连接你自己的 AI](docs/connect-ai.md)。
+
 **检查**（与 CI 相同）：
 
 ```bash
@@ -61,6 +63,7 @@ just db && just test-db   # 连真实 PostgreSQL 的测试
 |---|---|
 | `crates/town-core` | 纯规则：地形生成、建造与上架校验、整数经济、事件 |
 | `crates/town-server` | 权威服务端：邀请、会话、命令幂等、事务、岛史；迁移在 `migrations/` |
+| `crates/town-mcp` | 本地 MCP 适配器：让玩家自己的 AI 客户端读取世界、提交待确认的提案（见 [docs/connect-ai.md](docs/connect-ai.md)） |
 | `apps/web` | Vue 3 + Phaser 3 网页，只发命令和渲染 |
 | `assets/ASSETS.md` | 素材清单：建筑贴图与商品图标由 PixelLab（AI）生成，地形由代码绘制，UI 字体为 Fusion Pixel（OFL） |
 | `CONTRIBUTING.md` | 贡献指南 |

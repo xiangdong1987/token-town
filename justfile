@@ -63,3 +63,19 @@ invite n="2":
 # 运营屏蔽或恢复一条留言 / 手记：just moderate hide 12
 moderate action id:
     cargo run -p town-server -- moderate {{action}} {{id}}
+
+# 构建本地 MCP 适配器（产物：target/release/town-mcp，Windows 为 town-mcp.exe）
+mcp-build:
+    cargo build --release -p town-mcp
+
+# 把网页「连接 AI」面板创建的凭据存入系统钥匙串（默认服务器 http://127.0.0.1:8080，可用 TOWN_SERVER_URL 覆盖）
+mcp-login:
+    cargo run --release -p town-mcp -- login
+
+# 查看 town-mcp 的登录状态（不显示凭据）
+mcp-status:
+    cargo run --release -p town-mcp -- status
+
+# 从系统钥匙串删除凭据
+mcp-logout:
+    cargo run --release -p town-mcp -- logout

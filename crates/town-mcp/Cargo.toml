@@ -1,0 +1,28 @@
+[package]
+name = "town-mcp"
+description = "Token Town 本地 MCP 适配器：让玩家自己的 AI 客户端读取世界、提交提案（须玩家在网页确认）。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+keyring = "4.2.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
+rmcp = { version = "3.16.0", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
+rpassword = "7.5.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "io-std"] }
+
+[dev-dependencies]
+axum = "0.8.9"
+getrandom = "0.4.4"
+hex = "0.4.3"
+rmcp = { version = "3.16.0", default-features = false, features = ["client", "server", "macros", "schemars", "transport-io"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+town-server = { path = "../town-server" }
