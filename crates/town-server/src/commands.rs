@@ -1,0 +1,481 @@
+//! 写命令：入驻与建造/上架。每条命令带幂等键，在单个事务内完成业务写入、账本和岛史。
+
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, PgPool};
+use town_core::island::{Action, Building, EventPayload, IslandState, Listing, simulate};
+use town_core::terrain::Terrain;
+use town_core::{Kind, RULES_VERSION, STARTING_BALANCE};
+
+use crate::AppState;
+use crate::auth::{Player, digest};
+use crate::error::{ApiError, ApiResult};
+
+const MAX_KEY_LEN: usize = 128;
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Command {
+    Settle,
+    Apply {
+        #[serde(rename = "islandId")]
+        island_id: i64,
+        #[serde(rename = "expectedVersion")]
+        expected_version: i64,
+        actions: Vec<Action>,
+    },
+}
+
+/// 执行一条命令。相同主体、相同键、相同内容返回原结果；换内容返回 IDEMPOTENCY_CONFLICT。
+/// 业务失败时整个事务回滚，命令记录也不保留，可用同一键重试。
+pub async fn execute(
+    state: &AppState,
+    player: &Player,
+    key: Option<&str>,
+    body: Value,
+) -> ApiResult<Value> {
+    let key = key
+        .filter(|k| !k.is_empty() && k.len() <= MAX_KEY_LEN)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "IDEMPOTENCY_KEY_REQUIRED",
+                "写请求需要 1–128 字符的 Idempotency-Key",
+            )
+        })?;
+    let hash = digest(&body.to_string());
+    let mut tx = state.pool.begin().await?;
+
+    let inserted: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO commands (player_id, idempotency_key, payload_hash) VALUES ($1, $2, $3)
+         ON CONFLICT (player_id, idempotency_key) DO NOTHING RETURNING id",
+    )
+    .bind(player.id)
+    .bind(key)
+    .bind(&hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(command_id) = inserted else {
+        let (old_hash, result): (Vec<u8>, Option<Value>) = sqlx::query_as(
+            "SELECT payload_hash, result FROM commands WHERE player_id = $1 AND idempotency_key = $2",
+        )
+        .bind(player.id)
+        .bind(key)
+        .fetch_one(&mut *tx)
+        .await?;
+        if old_hash != hash {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "IDEMPOTENCY_CONFLICT",
+                "同一个 Idempotency-Key 不能用于不同内容",
+            ));
+        }
+        return Ok(result.unwrap_or(Value::Null));
+    };
+
+    let command: Command = serde_json::from_value(body)
+        .map_err(|e| ApiError::bad_request(format!("命令格式错误：{e}")))?;
+    let result = match command {
+        Command::Settle => settle(&mut tx, state, player, command_id).await?,
+        Command::Apply {
+            island_id,
+            expected_version,
+            actions,
+        } => {
+            apply(
+                &mut tx,
+                state,
+                player,
+                command_id,
+                island_id,
+                expected_version,
+                &actions,
+            )
+            .await?
+        }
+    };
+
+    sqlx::query("UPDATE commands SET result = $1 WHERE id = $2")
+        .bind(&result)
+        .bind(command_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+/// 入驻：首次加入世界时发 100 币并生成小岛；之后重复调用只返回现状。
+async fn settle(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    command_id: i64,
+) -> ApiResult<Value> {
+    let joined: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO memberships (world_id, player_id, balance) VALUES ($1, $2, $3)
+         ON CONFLICT (world_id, player_id) DO NOTHING RETURNING player_id",
+    )
+    .bind(state.world_id)
+    .bind(player.id)
+    .bind(STARTING_BALANCE as i32)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if joined.is_some() {
+        // 地图种子 = 世界种子 + 玩家编号，相同环境下可复现
+        let seed = state.map_seed.wrapping_add(player.id);
+        let terrain = Terrain::generate(seed as u64);
+        let island_id: i64 = sqlx::query_scalar(
+            "INSERT INTO islands (world_id, owner_id, seed, terrain_v1) VALUES ($1, $2, $3, $4) RETURNING id",
+        )
+        .bind(state.world_id)
+        .bind(player.id)
+        .bind(seed)
+        .bind(terrain.to_text())
+        .fetch_one(&mut *tx)
+        .await?;
+        write_ledger(
+            tx,
+            state,
+            player,
+            command_id,
+            STARTING_BALANCE as i32,
+            "settle",
+            STARTING_BALANCE,
+        )
+        .await?;
+        let event = EventPayload::Settled {
+            nickname: player.nickname.clone(),
+            balance: STARTING_BALANCE,
+        };
+        write_events(tx, state, player, command_id, island_id, 0, &[event]).await?;
+    }
+
+    let (balance, island_id): (i32, i64) = sqlx::query_as(
+        "SELECT m.balance, i.id FROM memberships m
+         JOIN islands i ON i.world_id = m.world_id AND i.owner_id = m.player_id
+         WHERE m.world_id = $1 AND m.player_id = $2",
+    )
+    .bind(state.world_id)
+    .bind(player.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(json!({ "balance": balance, "islandId": island_id }))
+}
+
+/// 岛屿行与规则状态。
+pub struct LoadedIsland {
+    pub id: i64,
+    pub owner_id: i64,
+    pub version: i64,
+    pub state: IslandState,
+    /// 与 state.buildings 一一对应的数据库编号。
+    pub building_ids: Vec<i64>,
+}
+
+/// 读取一座岛。lock 为真时对岛行加 FOR UPDATE。
+pub async fn load_island(
+    conn: &mut PgConnection,
+    world_id: i64,
+    island_id: i64,
+    lock: bool,
+) -> ApiResult<LoadedIsland> {
+    let sql = if lock {
+        "SELECT id, owner_id, version, terrain_v1 FROM islands WHERE id = $1 AND world_id = $2 FOR UPDATE"
+    } else {
+        "SELECT id, owner_id, version, terrain_v1 FROM islands WHERE id = $1 AND world_id = $2"
+    };
+    let row: Option<(i64, i64, i64, String)> = sqlx::query_as(sql)
+        .bind(island_id)
+        .bind(world_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let (id, owner_id, version, terrain_text) = row.ok_or_else(ApiError::island_not_found)?;
+    let terrain = Terrain::from_text(&terrain_text).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL",
+            "地形数据损坏",
+        )
+    })?;
+
+    let rows: Vec<(i64, String, i16, i16, Option<String>)> = sqlx::query_as(
+        "SELECT id, kind, x, y, name FROM buildings WHERE island_id = $1 ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut building_ids = Vec::with_capacity(rows.len());
+    let mut buildings = Vec::with_capacity(rows.len());
+    for (bid, kind, x, y, name) in rows {
+        building_ids.push(bid);
+        buildings.push(Building {
+            kind: parse_kind(&kind)?,
+            x: x as u8,
+            y: y as u8,
+            name,
+        });
+    }
+
+    let listing: Option<(String, String, String, i32, i32)> = sqlx::query_as(
+        "SELECT l.name, l.description, l.icon, l.price, l.stock FROM listings l
+         JOIN buildings b ON b.id = l.shop_id WHERE b.island_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let listing = match listing {
+        Some((name, description, icon, price, stock)) => Some(Listing {
+            name,
+            description,
+            icon: serde_json::from_value(Value::String(icon)).map_err(|_| {
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "INTERNAL",
+                    "图标数据损坏",
+                )
+            })?,
+            price: price as u32,
+            stock: stock as u32,
+        }),
+        None => None,
+    };
+
+    Ok(LoadedIsland {
+        id,
+        owner_id,
+        version,
+        state: IslandState {
+            terrain,
+            buildings,
+            listing,
+        },
+        building_ids,
+    })
+}
+
+fn parse_kind(kind: &str) -> ApiResult<Kind> {
+    serde_json::from_value(Value::String(kind.to_owned())).map_err(|_| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL",
+            "建筑数据损坏",
+        )
+    })
+}
+
+fn kind_str(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Home => "home",
+        Kind::Tree => "tree",
+        Kind::Shop => "shop",
+    }
+}
+
+/// 当前成员余额；lock 为真时锁成员行。
+pub async fn member_balance(
+    conn: &mut PgConnection,
+    world_id: i64,
+    player_id: i64,
+    lock: bool,
+) -> ApiResult<u32> {
+    let sql = if lock {
+        "SELECT balance FROM memberships WHERE world_id = $1 AND player_id = $2 FOR UPDATE"
+    } else {
+        "SELECT balance FROM memberships WHERE world_id = $1 AND player_id = $2"
+    };
+    let balance: Option<i32> = sqlx::query_scalar(sql)
+        .bind(world_id)
+        .bind(player_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    balance.map(|b| b as u32).ok_or_else(ApiError::not_member)
+}
+
+/// 建造与上架。锁顺序固定为：岛 → 成员。
+#[allow(clippy::too_many_arguments)]
+async fn apply(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    command_id: i64,
+    island_id: i64,
+    expected_version: i64,
+    actions: &[Action],
+) -> ApiResult<Value> {
+    let island = load_island(tx, state.world_id, island_id, true).await?;
+    if island.owner_id != player.id {
+        return Err(ApiError::not_owner());
+    }
+    if island.version != expected_version {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "STATE_CHANGED",
+            "岛上状态已变化，请重新预览",
+        ));
+    }
+    let balance = member_balance(tx, state.world_id, player.id, true).await?;
+    let outcome = simulate(&island.state, balance, actions)?;
+
+    let mut shop_id = island
+        .state
+        .buildings
+        .iter()
+        .position(|b| b.kind == Kind::Shop)
+        .map(|i| island.building_ids[i]);
+    for b in &outcome.state.buildings[island.state.buildings.len()..] {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO buildings (island_id, x, y, kind, name, creator_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        )
+        .bind(island.id)
+        .bind(b.x as i16)
+        .bind(b.y as i16)
+        .bind(kind_str(b.kind))
+        .bind(&b.name)
+        .bind(player.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if b.kind == Kind::Shop {
+            shop_id = Some(id);
+        }
+    }
+    if let (None, Some(l)) = (&island.state.listing, &outcome.state.listing) {
+        let icon = serde_json::to_value(l.icon).unwrap_or_default();
+        sqlx::query(
+            "INSERT INTO listings (shop_id, name, description, icon, price, stock) VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(shop_id)
+        .bind(&l.name)
+        .bind(&l.description)
+        .bind(icon.as_str())
+        .bind(l.price as i32)
+        .bind(l.stock as i32)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query("UPDATE memberships SET balance = $1 WHERE world_id = $2 AND player_id = $3")
+        .bind(outcome.balance_after as i32)
+        .bind(state.world_id)
+        .bind(player.id)
+        .execute(&mut *tx)
+        .await?;
+    write_ledger(
+        tx,
+        state,
+        player,
+        command_id,
+        -(outcome.spent as i32),
+        "build",
+        outcome.balance_after,
+    )
+    .await?;
+    let version = write_events(
+        tx,
+        state,
+        player,
+        command_id,
+        island.id,
+        island.version,
+        &outcome.events,
+    )
+    .await?;
+
+    Ok(json!({
+        "balance": outcome.balance_after,
+        "islandId": island.id,
+        "version": version,
+        "spent": outcome.spent,
+    }))
+}
+
+async fn write_ledger(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    command_id: i64,
+    delta: i32,
+    reason: &str,
+    balance_after: u32,
+) -> ApiResult<()> {
+    sqlx::query(
+        "INSERT INTO ledger (command_id, world_id, player_id, delta, reason, balance_after) VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(command_id)
+    .bind(state.world_id)
+    .bind(player.id)
+    .bind(delta)
+    .bind(reason)
+    .bind(balance_after as i32)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// 追加岛史事件，返回岛的新版本号（= 最后一个事件序号）。
+async fn write_events(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    command_id: i64,
+    island_id: i64,
+    version: i64,
+    events: &[EventPayload],
+) -> ApiResult<i64> {
+    let mut seq = version;
+    for event in events {
+        seq += 1;
+        sqlx::query(
+            "INSERT INTO events (island_id, seq, world_id, command_id, type, actor_id, schema_version, payload)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(island_id)
+        .bind(seq)
+        .bind(state.world_id)
+        .bind(command_id)
+        .bind(event.kind())
+        .bind(player.id)
+        .bind(RULES_VERSION as i32)
+        .bind(serde_json::to_value(event).unwrap_or_default())
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("UPDATE islands SET version = $1 WHERE id = $2")
+        .bind(seq)
+        .bind(island_id)
+        .execute(&mut *tx)
+        .await?;
+    Ok(seq)
+}
+
+/// 只读预览：与提交共用规则，不写库。
+pub async fn preview(
+    pool: &PgPool,
+    world_id: i64,
+    player: &Player,
+    island_id: i64,
+    actions: &[Action],
+) -> ApiResult<Value> {
+    let mut conn = pool.acquire().await?;
+    let island = load_island(&mut conn, world_id, island_id, false).await?;
+    if island.owner_id != player.id {
+        return Err(ApiError::not_owner());
+    }
+    let balance = member_balance(&mut conn, world_id, player.id, false).await?;
+    let outcome = simulate(&island.state, balance, actions)?;
+    let costs: Vec<u32> = actions
+        .iter()
+        .map(|a| match a {
+            Action::Build { kind, .. } => kind.cost(),
+            Action::List { stock, .. } => stock * town_core::RESTOCK_UNIT_COST,
+        })
+        .collect();
+    Ok(json!({
+        "expectedVersion": island.version,
+        "costs": costs,
+        "spent": outcome.spent,
+        "balanceAfter": outcome.balance_after,
+        "events": outcome.events,
+    }))
+}

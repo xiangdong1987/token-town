@@ -1,47 +1,44 @@
-//! Token Town 权威服务端。M0 只提供健康检查，验证 workspace 与依赖可构建。
+//! town-server 入口。
+//!
+//! - `town-server`：启动服务（TOWN_DATABASE_URL、TOWN_ADDR、TOWN_WEB_DIR、TOWN_MAP_SEED）
+//! - `town-server invite [数量]`：生成一次性邀请链接
 
-use axum::{Json, Router, routing::get};
-use serde_json::{Value, json};
+use std::path::PathBuf;
 
-/// 默认只监听本机；可用 TOWN_ADDR 覆盖。
+/// 默认只监听本机。
 const DEFAULT_ADDR: &str = "127.0.0.1:8080";
+/// 固定地图种子，保证本地环境可复现。
+const DEFAULT_MAP_SEED: i64 = 20261218;
 
-fn app() -> Router {
-    Router::new().route("/api/v1/health", get(health))
-}
-
-async fn health() -> Json<Value> {
-    Json(json!({ "status": "ok", "rulesVersion": town_core::RULES_VERSION }))
+fn env_or(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.to_owned())
 }
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {
-    let addr = std::env::var("TOWN_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let db_url = env_or("TOWN_DATABASE_URL", town_server::DEFAULT_DATABASE_URL);
+    let map_seed: i64 = env_or("TOWN_MAP_SEED", &DEFAULT_MAP_SEED.to_string()).parse()?;
+    let addr = env_or("TOWN_ADDR", DEFAULT_ADDR);
+    let pool = town_server::connect(&db_url).await?;
+    let state = town_server::prepare(pool, map_seed).await?;
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("invite") {
+        let count: usize = args.get(1).map(|n| n.parse()).transpose()?.unwrap_or(1);
+        let base = env_or("TOWN_PUBLIC_URL", &format!("http://{addr}"));
+        for code in town_server::create_invites(&state.pool, count).await? {
+            println!("{base}/join?code={code}");
+        }
+        return Ok(());
+    }
+
+    let web_dir = PathBuf::from(env_or("TOWN_WEB_DIR", "apps/web/dist"));
+    let web_dir = web_dir.join("index.html").exists().then_some(web_dir);
+    if web_dir.is_none() {
+        eprintln!("未找到前端构建产物，只提供 /api/v1。先在 apps/web 运行 npm run build。");
+    }
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("town-server listening on http://{addr}");
-    axum::serve(listener, app()).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-
-    #[tokio::test]
-    async fn health_reports_ok_and_rules_version() {
-        let response = app()
-            .oneshot(Request::get("/api/v1/health").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({ "status": "ok", "rulesVersion": town_core::RULES_VERSION })
-        );
-    }
+    axum::serve(listener, town_server::app(state, web_dir)).await?;
+    Ok(())
 }

@@ -1,0 +1,14 @@
+# 本地开发与测试用 PostgreSQL。只监听本机。
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: town
+      POSTGRES_PASSWORD: town
+      POSTGRES_DB: town
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - town-db:/var/lib/postgresql/data
+volumes:
+  town-db:

@@ -2,3 +2,7 @@
 .env
 *.local
 .DS_Store
+node_modules/
+/apps/web/dist
+# 本机预览配置（含绝对路径）
+/.claude/
