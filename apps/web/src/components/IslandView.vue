@@ -120,7 +120,7 @@ let proposalGen = 0
 const versions = new VersionTracker()
 
 /** events 属于哪座岛（增量读取只能接在同一座岛的岛史后面）。 */
-let eventsIsland: number | null = null
+const eventsIsland = ref<number | null>(null)
 /** 每次 load 加一；读完时已不是最新一次的结果直接丢弃。 */
 let loadGen = 0
 
@@ -132,7 +132,7 @@ async function load(mode: 'full' | 'incremental' = 'full') {
   loadError.value = ''
   const id = props.islandId
   const gen = ++loadGen
-  const base = mode === 'incremental' && eventsIsland === id ? events.value : []
+  const base = mode === 'incremental' && eventsIsland.value === id ? events.value : []
   const after = base.length ? base[base.length - 1].seq : 0
   try {
     const [i, e] = await Promise.all([api.island(id), eventsSince(id, after)])
@@ -140,7 +140,7 @@ async function load(mode: 'full' | 'incremental' = 'full') {
     if (gen !== loadGen || id !== props.islandId) return
     island.value = i
     events.value = after ? [...base, ...e.events.filter((x) => x.seq > after)] : e.events
-    eventsIsland = id
+    eventsIsland.value = id
     versions.hold(i.id, i.version)
     if (e.truncated) notice.value = `岛史太长，这次只读到第 ${events.value[events.value.length - 1]?.seq ?? 0} 条`
   } catch (e) {
@@ -546,7 +546,7 @@ function openProposals() {
 
 /** 提案的手记写给哪条岛史：本岛岛史里找得到就给出说明。 */
 function aboutSeq(islandId: number, seq: number): string | null {
-  if (islandId !== props.islandId || eventsIsland !== islandId) return null
+  if (islandId !== props.islandId || eventsIsland.value !== islandId) return null
   const e = events.value.find((x) => x.seq === seq)
   return e ? describeEvent(e.payload) : null
 }
@@ -641,32 +641,35 @@ async function copyLink() {
       <IslandMap v-if="view" :view="sceneView" @tile="onTile" />
     </section>
 
-    <div class="pixel-box hud-title" :class="{ narrow: dailyClaimable || pending.length > 0, narrower: dailyClaimable && pending.length > 0 }">
-      <span class="owner">{{ island ? `${island.owner.nickname} 的岛` : '加载中…' }}</span>
-      <span v-if="island && !isOwner" class="tag">访客</span>
-      <small>世界第 {{ me.worldDay }} 天</small>
-    </div>
-    <div class="pixel-box hud-coins" :title="`${me.player.nickname} 的余额`">
-      <span class="coin" /><b data-testid="balance">{{ balance }}</b>
-      <button
-        v-if="dailyClaimable && canWrite"
-        class="btn daily"
-        :disabled="dailyBusy"
-        title="余额不足 10 币时，每个世界日可领一次"
-        data-testid="claim-daily"
-        @click="claimDaily"
-      >
-        <span class="full">领委托 +5</span><span class="short">委托</span>
-      </button>
-      <button
-        v-if="pending.length"
-        class="btn ai-badge"
-        :title="`有 ${pending.length} 个 AI 方案等你确认`"
-        data-testid="proposals-badge"
-        @click="openProposals"
-      >
-        <span class="full">AI 方案 {{ pending.length }}</span><span class="short">AI {{ pending.length }}</span>
-      </button>
+    <!-- 顶栏：标题占用余额框之外的实际剩余宽度 -->
+    <div class="hud-top">
+      <div class="pixel-box hud-title">
+        <span class="owner">{{ island ? `${island.owner.nickname} 的岛` : '加载中…' }}</span>
+        <span v-if="island && !isOwner" class="tag">访客</span>
+        <small>世界第 {{ me.worldDay }} 天</small>
+      </div>
+      <div class="pixel-box hud-coins" :title="`${me.player.nickname} 的余额`">
+        <span class="coin" /><b data-testid="balance">{{ balance }}</b>
+        <button
+          v-if="dailyClaimable && canWrite"
+          class="btn daily"
+          :disabled="dailyBusy"
+          title="余额不足 10 币时，每个世界日可领一次"
+          data-testid="claim-daily"
+          @click="claimDaily"
+        >
+          <span class="full">领委托 +5</span><span class="short">委托</span>
+        </button>
+        <button
+          v-if="pending.length"
+          class="btn ai-badge"
+          :title="`有 ${pending.length} 个 AI 方案等你确认`"
+          data-testid="proposals-badge"
+          @click="openProposals"
+        >
+          <span class="full">AI 方案 {{ pending.length }}</span><span class="short">AI {{ pending.length }}</span>
+        </button>
+      </div>
     </div>
 
     <ReplayBar v-if="replaySeq !== null" class="replay-pos" :seq="replaySeq" :label="replayLabel" @exit="exitReplay" />
@@ -930,13 +933,16 @@ async function copyLink() {
 .stage { position: absolute; inset: 0; background: var(--sea); }
 .game > .pixel-box { position: absolute; z-index: 1; }
 
-.hud-title { left: 20px; top: 20px; padding: 8px 14px; font-size: 24px; max-width: calc(100vw - 200px); }
+.hud-top {
+  position: absolute; z-index: 1; left: 20px; right: 20px; top: 20px;
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; pointer-events: none;
+}
+.hud-top > * { pointer-events: auto; }
+.hud-title { flex: 0 1 auto; min-width: 0; padding: 8px 14px; font-size: 24px; }
 .hud-title .owner { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-.hud-title.narrow { max-width: calc(100vw - 300px); }
-.hud-title.narrower { max-width: calc(100vw - 400px); }
 .hud-title small { display: block; font-size: 12px; opacity: .7; }
 .tag { margin-left: 8px; font-size: 12px; padding: 1px 6px; background: var(--line); color: var(--btn-ink); vertical-align: middle; }
-.hud-coins { right: 20px; top: 20px; padding: 8px 14px; font-size: 24px; display: flex; align-items: center; gap: 8px; }
+.hud-coins { flex: none; padding: 8px 14px; font-size: 24px; display: flex; align-items: center; gap: 8px; }
 .coin { width: 16px; height: 16px; background: #f6c445; box-shadow: inset -3px -3px 0 #c98a1b, inset 3px 3px 0 #fff1a8; }
 
 .drawer {
@@ -1019,15 +1025,12 @@ async function copyLink() {
 .toolbar { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 12px; display: flex; gap: 12px; font-size: 12px; }
 
 @media (max-width: 860px) {
-  .hud-title { left: 12px; top: 12px; max-width: calc(100vw - 190px); }
-  /* 窄屏按钮用短文字，标题至少留 100px */
+  .hud-top { left: 12px; right: 12px; top: 12px; gap: 16px; }
+  /* 窄屏按钮用短文字 */
   .full { display: none; }
   .short { display: inline; }
-  .hud-title.narrow { max-width: max(100px, calc(100vw - 250px)); }
-  .hud-title.narrower { max-width: max(100px, calc(100vw - 300px)); }
   .hud-coins { padding: 8px 10px; gap: 6px; }
   .daily, .ai-badge { padding: 4px 6px; margin-left: 0; }
-  .hud-coins { right: 12px; top: 12px; }
   .drawer { left: 12px; right: 12px; top: 100px; width: auto; max-height: 45vh; }
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }
   /* 窄屏抽屉占上半屏，横幅放在工具栏上方，提示再往上让 */
