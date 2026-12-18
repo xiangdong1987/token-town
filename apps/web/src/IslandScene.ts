@@ -5,6 +5,7 @@ import type { Building, Kind } from './api'
 import { paintBuilding, type Painter } from './buildingArt'
 import { ORIGIN_X, TILE_H, WORLD_H, WORLD_W, pickZoom, tileToScreen, viewToTile } from './iso'
 import { shortLabel } from './labels'
+import { SPRITE_ANCHOR, SPRITE_KINDS, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
 
 export interface SceneView {
@@ -24,6 +25,9 @@ export class IslandScene extends Phaser.Scene {
   private objects!: Phaser.GameObjects.Graphics
   private hoverLayer!: Phaser.GameObjects.Graphics
   private labels: Phaser.GameObjects.Text[] = []
+  private sprites: Phaser.GameObjects.Image[] = []
+  /** 成功加载的建筑贴图键；加载失败的种类回退到代码绘制 */
+  private loadedSprites = new Set<string>()
   private hover: { x: number; y: number } | null = null
   private ready = false
   private animKey = ''
@@ -35,10 +39,20 @@ export class IslandScene extends Phaser.Scene {
     super('island')
   }
 
+  preload() {
+    for (const k of SPRITE_KINDS) this.load.image(`sprite-${k}`, spriteUrl(k))
+    // 失败的文件不会进入纹理表，下面 create 里据此得到已加载集合
+    this.load.on('loaderror', (file: Phaser.Loader.File) => console.warn('素材加载失败，回退代码绘制：', file.key))
+  }
+
   create() {
+    for (const k of SPRITE_KINDS) if (this.textures.exists(`sprite-${k}`)) this.loadedSprites.add(`sprite-${k}`)
     this.ground = this.add.graphics()
     this.objects = this.add.graphics()
     this.hoverLayer = this.add.graphics()
+    this.ground.setDepth(0)
+    this.objects.setDepth(1)
+    this.hoverLayer.setDepth(5000)
     const cam = this.cameras.main
     cam.setBackgroundColor(0x2f6f98)
     cam.roundPixels = true
@@ -142,18 +156,32 @@ export class IslandScene extends Phaser.Scene {
     g.clear()
     this.labels.forEach((l) => l.destroy())
     this.labels = []
+    this.sprites.forEach((i) => i.destroy())
+    this.sprites = []
     const all = [
       ...this.view.buildings.map((b) => ({ b, alpha: 1 })),
       ...this.view.draft.map((b) => ({ b, alpha: 0.5 })),
     ].sort((p, q) => p.b.x + p.b.y - (q.b.x + q.b.y))
     for (const { b, alpha } of all) {
       const { cx, top } = tileTop(b.x, b.y)
-      paintBuilding(graphicsPainter(g, alpha), b.kind, cx, top)
+      const key = spriteKeyFor(b.kind, this.loadedSprites)
+      let labelY = top - 14
+      if (key) {
+        // 贴图底边中心落在菱形下顶点，坐标取整以配合 roundPixels
+        const a = SPRITE_ANCHOR[b.kind]
+        const img = this.add.image(Math.round(cx), Math.round(top + TILE_H), key).setOrigin(a.x, a.y).setAlpha(alpha)
+        img.setDepth(10 + b.x + b.y)
+        this.sprites.push(img)
+        labelY = top + TILE_H - img.height - 2
+      } else {
+        paintBuilding(graphicsPainter(g, alpha), b.kind, cx, top)
+      }
       if (b.name) {
         const label = this.add
-          .text(cx, top - 14, shortLabel(b.name), { fontFamily: '"Fusion Pixel", monospace', fontSize: '12px', color: '#fff8e8', backgroundColor: '#3b2414cc', padding: { x: 2, y: 1 } })
+          .text(cx, labelY, shortLabel(b.name), { fontFamily: '"Fusion Pixel", monospace', fontSize: '12px', color: '#fff8e8', backgroundColor: '#3b2414cc', padding: { x: 2, y: 1 } })
           .setOrigin(0.5, 1)
           .setAlpha(alpha)
+          .setDepth(6000)
         this.labels.push(label)
       }
     }

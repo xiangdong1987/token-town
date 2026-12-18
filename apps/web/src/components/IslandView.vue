@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { type ComponentPublicInstance, computed, ref, watch } from 'vue'
+import { type ComponentPublicInstance, computed, reactive, ref, watch } from 'vue'
 import {
   type Action,
   ApiError,
@@ -16,6 +16,7 @@ import {
 } from '../api'
 import { paintBuilding } from '../buildingArt'
 import { describeEvent, kindName } from '../events'
+import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
 import IslandMap from './IslandMap.vue'
 
 const props = defineProps<{ me: Me; islandId: number }>()
@@ -41,12 +42,12 @@ const notice = ref('')
 
 // 上架表单
 const ICONS: { value: Icon; label: string }[] = [
-  { value: 'coffee', label: '☕ 咖啡' },
-  { value: 'tea', label: '🍵 茶' },
-  { value: 'cake', label: '🍰 蛋糕' },
-  { value: 'bread', label: '🍞 面包' },
-  { value: 'flower', label: '🌼 花' },
-  { value: 'gift', label: '🎁 礼物' },
+  { value: 'coffee', label: '咖啡' },
+  { value: 'tea', label: '茶' },
+  { value: 'cake', label: '蛋糕' },
+  { value: 'bread', label: '面包' },
+  { value: 'flower', label: '花' },
+  { value: 'gift', label: '礼物' },
 ]
 const product = ref({ name: '', description: '', icon: 'coffee' as Icon, price: 5, stock: 5 })
 
@@ -210,7 +211,9 @@ function goHome() {
   panel.value = 'build'
 }
 
-const BUILD_KINDS: Kind[] = ['home', 'tree', 'shop']
+const BUILD_KINDS: Kind[] = SPRITE_KINDS
+/** 贴图加载失败的种类，回退到 Canvas 代码绘制 */
+const failedKinds = reactive(new Set<Kind>())
 
 /** 用 Canvas 2D 画建造格子里的建筑小图（与地图共用 paintBuilding）。 */
 function paintIcon(el: Element | ComponentPublicInstance | null, kind: Kind) {
@@ -260,11 +263,13 @@ async function copyLink() {
       <div v-if="island.shop" class="shop">
         <h3 class="shop-name" :title="island.shop.name ?? ''">{{ island.shop.name }}</h3>
         <p class="muted">主人 {{ island.owner.nickname }}</p>
-        <p v-if="island.shop.listing">
-          {{ ICONS.find((i) => i.value === island!.shop!.listing!.icon)?.label.split(' ')[0] }}
-          {{ island.shop.listing.name }} · {{ island.shop.listing.price }} 币<br />
-          <span class="muted">余 {{ island.shop.listing.stock }} 件</span>
-        </p>
+        <div v-if="island.shop.listing" class="listing">
+          <img class="pix" :src="ICON_URL(island.shop.listing.icon)" width="64" height="64" alt="" />
+          <p>
+            {{ island.shop.listing.name }} · {{ island.shop.listing.price }} 币<br />
+            <span class="muted">余 {{ island.shop.listing.stock }} 件</span>
+          </p>
+        </div>
         <p v-if="island.shop.listing?.description" class="muted">{{ island.shop.listing.description }}</p>
         <p v-else-if="!island.shop.listing" class="muted">还没有上架商品</p>
         <button v-if="isOwner" class="link" @click="copyLink">复制访问链接</button>
@@ -282,7 +287,8 @@ async function copyLink() {
             :class="{ sel: tool === k }"
             @click="tool = tool === k ? null : k"
           >
-            <canvas :ref="(el) => paintIcon(el, k)" width="32" height="32" />
+            <img v-if="!failedKinds.has(k)" class="pix" :src="spriteUrl(k)" width="48" height="72" alt="" @error="failedKinds.add(k)" />
+            <canvas v-else :ref="(el) => paintIcon(el, k)" width="32" height="32" />
             {{ kindName(k) }} · {{ price(k) }}
           </button>
         </div>
@@ -295,12 +301,23 @@ async function copyLink() {
           <h4>上架第一款商品</h4>
           <label>商品名 <input v-model="product.name" maxlength="24" placeholder="例如 橘猫拿铁" /></label>
           <label>一句介绍 <input v-model="product.description" maxlength="80" /></label>
-          <label>
+          <div class="field">
             图标
-            <select v-model="product.icon">
-              <option v-for="i in ICONS" :key="i.value" :value="i.value">{{ i.label }}</option>
-            </select>
-          </label>
+            <div class="icons" role="group" aria-label="图标">
+              <button
+                v-for="i in ICONS"
+                :key="i.value"
+                type="button"
+                class="icon-btn"
+                :class="{ sel: product.icon === i.value }"
+                :aria-pressed="product.icon === i.value"
+                @click="product.icon = i.value"
+              >
+                <img class="pix" :src="ICON_URL(i.value)" width="32" height="32" alt="" />
+                {{ i.label }}
+              </button>
+            </div>
+          </div>
           <div class="pair">
             <label>单价（1–20）<input v-model.number="product.price" type="number" min="1" max="20" /></label>
             <label>备货（1–10）<input v-model.number="product.stock" type="number" min="1" max="10" /></label>
@@ -394,6 +411,18 @@ async function copyLink() {
 }
 .item.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
 .item canvas { width: 48px; height: 48px; display: block; margin: 0 auto 4px; image-rendering: pixelated; }
+.item img { width: 48px; height: 72px; display: block; margin: 0 auto 4px; }
+.pix { image-rendering: pixelated; }
+.listing { display: flex; gap: 8px; align-items: center; }
+.listing p { margin: 0; }
+.field { display: block; margin: 8px 0; }
+.icons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 4px; }
+.icon-btn {
+  font-size: 12px; text-align: center; padding: 4px 2px; color: var(--ink);
+  background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
+}
+.icon-btn img { display: block; margin: 0 auto 2px; }
+.icon-btn.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
 
 .pair { display: flex; gap: 10px; }
 .pair label { flex: 1; }
