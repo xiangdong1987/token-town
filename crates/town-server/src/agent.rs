@@ -306,14 +306,18 @@ pub async fn create_grant(
     Ok(Json(out))
 }
 
-/// 本人在本世界的凭据，最新的在前，最多 50 个。不含令牌。
+/// 本人在本世界的凭据，最新的在前：全部有效的，加上最近的 50 个（含已撤销 / 已过期）。不含令牌。
 pub async fn list_grants(
     State(state): State<AppState>,
     Session(player): Session,
 ) -> ApiResult<Json<Value>> {
     let rows: Vec<GrantRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {GRANT_COLUMNS} FROM agent_grants
-         WHERE world_id = $1 AND player_id = $2 ORDER BY id DESC LIMIT $3"
+         WHERE world_id = $1 AND player_id = $2
+           AND ((revoked_at IS NULL AND expires_at > now())
+                OR id IN (SELECT id FROM agent_grants WHERE world_id = $1 AND player_id = $2
+                          ORDER BY id DESC LIMIT $3))
+         ORDER BY id DESC"
     )))
     .bind(state.world_id)
     .bind(player.id)

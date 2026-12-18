@@ -95,7 +95,8 @@ async function reject() {
     </ul>
     <div class="total">
       <span>合计 <b data-testid="proposal-total">{{ total }}</b> 币</span>
-      <span>确认后余 <b data-testid="proposal-after">{{ after }}</b></span>
+      <span v-if="after < 0" class="short">确认后余 <b data-testid="proposal-after">余额不足</b></span>
+      <span v-else>确认后余 <b data-testid="proposal-after">{{ after }}</b></span>
     </div>
     <p v-if="proposal.kind === 'apply'" class="muted">AI 申报的花费上限 {{ proposal.payload.maxSpend }} 币；金额按提案时预演，确认时会重新核对。</p>
     <p v-else-if="proposal.kind === 'buy'" class="muted">价格变了会拒绝执行，不会多扣钱。</p>
@@ -125,6 +126,7 @@ header { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .from { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timer { flex: none; }
 .timer.late { color: var(--bad); }
+.short { color: var(--bad); }
 .card p { margin: 4px 0; }
 .lines { list-style: none; padding: 0; margin: 6px 0; border-top: 3px dashed var(--slot-line); }
 .lines li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }

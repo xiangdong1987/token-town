@@ -80,6 +80,9 @@ describe('proposal 展示', () => {
     ])
     expect(proposalTotal(apply)).toBe(22)
     expect(proposalBalanceAfter(apply, 30)).toBe(8)
+    // 用当前余额算，不用提案时的预演（余额变了也跟着变；不够时为负）
+    expect(proposalBalanceAfter(apply, 50)).toBe(28)
+    expect(proposalBalanceAfter(apply, 10)).toBe(-12)
   })
 
   it('只有补货 / 调价时标题是经营调整', () => {

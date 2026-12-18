@@ -107,6 +107,10 @@ AI 提交方案后，网页上会出现方案卡片：列出地块、商品、�
 - **工具返回 `NOT_LOGGED_IN`**：还没运行 `town-mcp login`，或登录时用的服务器地址与 AI 客户端里配置的不同。
 - **工具返回 `AGENT_TOKEN_INVALID`**：凭据已过期或已撤销。在网页上新建一个，重新 `town-mcp login`。
 - **工具返回 `AGENT_SCOPE`**：凭据是「只读」，不能提案。新建一个「读取 + 提案」的凭据。
+- **工具返回 `TOO_MANY_PROPOSALS`**：待确认的方案已有 3 个。在网页上确认或拒绝几个，再让 AI 继续。
+- **工具返回 `OVER_MAX_SPEND`**：方案实际花费超过 AI 申报的上限。让 AI 重新提案并如实申报。
+- **工具返回 `STATE_CHANGED` / `PRICE_CHANGED`**：岛上情况或价格在提案后变了，方案未执行。让 AI 重新读取后再提案。
+- **工具返回 `AGENT_REQUIRED` / `AGENT_NOT_ALLOWED`**：前者表示请求没带 AI 凭据；后者表示该操作只能由你在网页上完成（如确认、拒绝、管理凭据），AI 凭据不能调用。带 AI 凭据的请求只按凭据认证，不会退回网页登录。
 - **工具返回 `SERVER_UNREACHABLE`**：游戏服务器没启动，或地址不对。
 - **提示「不安全的服务器地址」**：非本机服务器用了 `http://`，请改用 `https://`。
 - **Linux 上提示钥匙串不可用**：需要运行中的 Secret Service（如 GNOME Keyring 或 KWallet）。

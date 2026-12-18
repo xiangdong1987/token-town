@@ -1026,3 +1026,29 @@ async fn t06_proposals() {
 
     cleanup(env).await;
 }
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn t06_grant_list_keeps_every_active_grant() {
+    let env = setup().await;
+    let a = join(&env, "阿橘").await;
+    let (first_id, _) = new_token(&env, &a, "最早的").await;
+    // 再造 55 个，并把它们直接标为已撤销：最早那个仍有效，必须还能在列表里看到。
+    for i in 0..55 {
+        new_token(&env, &a, &format!("g{i}")).await;
+    }
+    sqlx::query("UPDATE agent_grants SET revoked_at = now() WHERE id <> $1")
+        .bind(first_id.as_i64().unwrap())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let r = call(&env.app, Method::GET, GRANTS, Some(&a), None, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let items = r.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 51, "50 个最近的 + 更早的有效凭据");
+    assert!(
+        items
+            .iter()
+            .any(|g| g["id"] == first_id && g["revokedAt"].is_null())
+    );
+}

@@ -56,7 +56,7 @@ export function proposalLines(p: Proposal, ctx: NoteContext = {}): ProposalLine[
       const place = shown ? '' : ctx.ownIslandId === islandId ? '我的岛' : `岛 #${islandId} `
       return [
         { text: `写给${place}第 ${seq} 条岛史${what ? `：${what}` : ''}`, cost: null },
-        { text: p.payload.text, cost: null },
+        { text: p.preview.text, cost: null },
       ]
     }
   }
@@ -69,9 +69,9 @@ export function proposalTotal(p: Proposal): number {
   return 0
 }
 
-/** 确认后余额（按提案时的预演；手记不花钱，即当前余额）。 */
+/** 确认后余额：当前余额减合计（花费由版本 / 价格校验保证不变；可能为负，表示余额不足）。 */
 export function proposalBalanceAfter(p: Proposal, balance: number): number {
-  return p.kind === 'note' ? balance : p.preview.balanceAfter
+  return balance - proposalTotal(p)
 }
 
 /** 剩余时间「m:ss」；已到期返回 null。 */
