@@ -1,4 +1,4 @@
-//! M3 验收（服务端部分）：T08 签名簿、手记、举报与屏蔽。
+//! M3 验收（服务端部分）：T07 回放与镇志、T08 签名簿、手记、举报与屏蔽、离线摘要。
 //!
 //! 需要 PostgreSQL，运行方式同 m1.rs。
 
@@ -306,6 +306,263 @@ async fn notes() {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert_eq!(r.body["code"], "NOT_OWNER");
     assert_eq!(count(&env, "SELECT count(*) FROM content").await, 1);
+
+    cleanup(env).await;
+}
+
+async fn get(env: &Env, cookie: &str, uri: &str) -> Reply {
+    call(&env.app, Method::GET, uri, Some(cookie), None, None).await
+}
+
+async fn at_seq(env: &Env, cookie: &str, island_id: &Value, seq: i64) -> Reply {
+    get(
+        env,
+        cookie,
+        &format!("/api/v1/islands/{island_id}?atSeq={seq}"),
+    )
+    .await
+}
+
+async fn chronicle(env: &Env, cookie: &str) -> Vec<Value> {
+    let r = get(env, cookie, "/api/v1/chronicle").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body["items"].as_array().unwrap().clone()
+}
+
+async fn buy(env: &Env, cookie: &str, key: &str, island_id: &Value) -> Reply {
+    let shop = island(env, cookie, island_id).await["shop"].clone();
+    cmd(
+        env,
+        cookie,
+        key,
+        json!({
+            "type": "buy",
+            "listingId": shop["listingId"],
+            "expectedListingVersion": shop["listingVersion"],
+            "expectedPrice": shop["listing"]["price"],
+        }),
+    )
+    .await
+}
+
+/// 本岛第一条满足条件的事件序号。
+async fn seq_of(env: &Env, cookie: &str, island_id: &Value, f: impl Fn(&Value) -> bool) -> i64 {
+    events(env, cookie, island_id)
+        .await
+        .into_iter()
+        .find(|e| f(&e["payload"]))
+        .and_then(|e| e["seq"].as_i64())
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn t07_replay_and_chronicle() {
+    let env = setup().await;
+    // 与示例相同，但商品带描述（上架事件不记描述，回放要从当前商品补上）
+    let alice = join(&env, "Roberto").await;
+    let a_id = settle(&env, &alice, "settle").await.body["islandId"].clone();
+    let mut actions = sample_actions();
+    actions[3]["description"] = json!("手冲，加一点猫");
+    let v = island(&env, &alice, &a_id).await["version"]
+        .as_i64()
+        .unwrap();
+    let r = apply(&env, &alice, "open", &a_id, v, actions).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let (bob, b_id) = settled(&env, "Alice").await;
+    let r = buy(&env, &bob, "b1", &a_id).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let current = island(&env, &bob, &a_id).await;
+    let version = current["version"].as_i64().unwrap();
+    let shop_built = seq_of(&env, &bob, &a_id, |p| {
+        p["type"] == "built" && p["kind"] == "shop"
+    })
+    .await;
+    let listed = seq_of(&env, &bob, &a_id, |p| p["type"] == "listed").await;
+
+    // 开店前：没有店，但已有住宅与树
+    let r = at_seq(&env, &bob, &a_id, shop_built - 1).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["shop"], Value::Null, "{}", r.body);
+    assert_eq!(r.body["replayAtSeq"], shop_built - 1);
+    assert_eq!(r.body["readOnly"], true);
+    assert_eq!(r.body["terrain"], current["terrain"]);
+    assert_eq!(r.body["buildings"].as_array().unwrap().len(), 2);
+
+    // 上架时：库存 5，描述取自当前商品
+    let r = at_seq(&env, &bob, &a_id, listed).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["shop"]["listing"]["stock"], 5, "{}", r.body);
+    assert_eq!(r.body["shop"]["listing"]["description"], "手冲，加一点猫");
+    assert_eq!(r.body["shop"]["name"], "Fufu Coffee");
+
+    // 现在：库存 4，与当前岛的地图、建筑、商品一致
+    let r = at_seq(&env, &bob, &a_id, version).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["shop"]["listing"]["stock"], 4);
+    assert_eq!(r.body["shop"]["listing"], current["shop"]["listing"]);
+    assert_eq!(r.body["buildings"], current["buildings"]);
+    assert_eq!(r.body["owner"], current["owner"]);
+    assert_eq!(r.body["isOwner"], false);
+
+    // 越界与非正 → 422
+    for n in [0, -1, version + 1] {
+        let r = at_seq(&env, &bob, &a_id, n).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "atSeq={n}");
+        assert_eq!(r.body["code"], "SEQ_OUT_OF_RANGE");
+    }
+
+    // 回放不写库：再取当前岛与之前完全一致
+    assert_eq!(island(&env, &bob, &a_id).await, current);
+    assert_eq!(island(&env, &alice, &a_id).await["version"], version);
+
+    // 镇志：A 岛三类各一条，B 岛（只入驻）没有，整体无重复
+    let items = chronicle(&env, &bob).await;
+    let mine: Vec<&Value> = items.iter().filter(|i| i["islandId"] == a_id).collect();
+    let mut kinds: Vec<&str> = mine.iter().map(|i| i["type"].as_str().unwrap()).collect();
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        ["first_home", "first_sale", "first_shop"],
+        "{items:?}"
+    );
+    assert!(items.iter().all(|i| i["islandId"] != b_id), "{items:?}");
+    let mut ids: Vec<i64> = items
+        .iter()
+        .map(|i| i["eventId"].as_i64().unwrap())
+        .collect();
+    ids.dedup();
+    assert_eq!(ids.len(), items.len());
+    let text = |kind: &str| {
+        mine.iter()
+            .find(|i| i["type"] == kind)
+            .map(|i| i["text"].clone())
+            .unwrap()
+    };
+    assert_eq!(text("first_home"), "Roberto 建了第一座住宅");
+    assert_eq!(text("first_shop"), "Fufu Coffee 开张");
+    assert_eq!(text("first_sale"), "Fufu Coffee 卖出第一件：橘猫拿铁");
+    assert!(mine.iter().all(|i| i["ownerNickname"] == "Roberto"));
+    assert!(mine.iter().all(|i| i["occurredAt"].is_string()));
+    // 倒序：卖出在开张之前列出
+    let pos = |kind: &str| {
+        items
+            .iter()
+            .position(|i| i["islandId"] == a_id && i["type"] == kind)
+            .unwrap()
+    };
+    assert!(pos("first_sale") < pos("first_shop"));
+    // 游标：before 最后一条 → 空
+    let last = items.last().unwrap()["eventId"].clone();
+    let r = get(&env, &bob, &format!("/api/v1/chronicle?before={last}")).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body["items"].as_array().unwrap().is_empty(), "{}", r.body);
+    let first = items[0]["eventId"].clone();
+    let r = get(&env, &bob, &format!("/api/v1/chronicle?before={first}")).await;
+    assert_eq!(r.body["items"].as_array().unwrap().len(), items.len() - 1);
+
+    // 再卖一杯：镇志条数不变
+    let r = buy(&env, &bob, "b2", &a_id).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(chronicle(&env, &alice).await, items);
+
+    cleanup(env).await;
+}
+
+async fn summary(env: &Env, cookie: &str) -> Value {
+    let r = get(env, cookie, "/api/v1/me/summary").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body
+}
+
+async fn mark_read(env: &Env, cookie: &str, island_id: &Value, seq: i64) -> Reply {
+    call(
+        &env.app,
+        Method::POST,
+        &format!("/api/v1/islands/{island_id}/read"),
+        Some(cookie),
+        None,
+        Some(json!({"seq": seq})),
+    )
+    .await
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn offline_summary() {
+    let env = setup().await;
+    let (alice, a_id) = open_shop(&env, "Roberto").await;
+    let (bob, _) = settled(&env, "Alice").await;
+    let version = island(&env, &alice, &a_id).await["version"]
+        .as_i64()
+        .unwrap();
+
+    // 读到当前（超出当前版本的序号按当前版本记）
+    let r = mark_read(&env, &alice, &a_id, version + 100).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["lastSeq"], version);
+    let s = summary(&env, &alice).await;
+    assert_eq!(s["islandId"], a_id);
+    assert_eq!(s["lastReadSeq"], version);
+    assert_eq!(s["currentSeq"], version);
+    assert_eq!(s["counts"], json!({}));
+    assert!(s["recent"].as_array().unwrap().is_empty());
+
+    // B 购买并留言
+    let r = buy(&env, &bob, "b1", &a_id).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = leave(&env, &bob, "m1", &a_id, "好喝").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let message = r.body["contentId"].as_i64().unwrap();
+    let s = summary(&env, &alice).await;
+    let now = island(&env, &alice, &a_id).await["version"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(s["currentSeq"], now);
+    assert_eq!(s["lastReadSeq"], version);
+    assert_eq!(s["counts"]["sold"], 1, "{s}");
+    assert_eq!(s["counts"]["message_left"], 1, "{s}");
+    let recent = s["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), 2, "{s}");
+    assert_eq!(recent[0]["payload"]["type"], "message_left", "新到旧");
+    assert_eq!(recent[0]["content"]["text"], "好喝");
+    assert_eq!(recent[1]["payload"]["type"], "sold");
+
+    // 被屏蔽的留言在摘要里只有占位符
+    assert!(
+        town_server::moderate(&env.pool, message, true)
+            .await
+            .unwrap()
+    );
+    let s = summary(&env, &alice).await;
+    assert_eq!(s["recent"][0]["content"]["text"], HIDDEN);
+    assert!(!s.to_string().contains("好喝"), "{s}");
+
+    // 摘要是只读的：再取一次不变
+    assert_eq!(summary(&env, &alice).await, s);
+
+    // 标记已读 → 计数清零；更小的序号不回退
+    let r = mark_read(&env, &alice, &a_id, now).await;
+    assert_eq!(r.body["lastSeq"], now);
+    let s = summary(&env, &alice).await;
+    assert_eq!(s["lastReadSeq"], now);
+    assert_eq!(s["counts"], json!({}));
+    assert!(s["recent"].as_array().unwrap().is_empty());
+    let r = mark_read(&env, &alice, &a_id, 1).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["lastSeq"], now);
+    assert_eq!(summary(&env, &alice).await["lastReadSeq"], now);
+
+    // 不存在的岛 → 404；未入驻 → 403
+    let r = mark_read(&env, &alice, &json!(999_999), 1).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let stranger = join(&env, "Dora").await;
+    let r = mark_read(&env, &stranger, &a_id, 1).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.body["code"], "NOT_MEMBER");
+    let r = get(&env, &stranger, "/api/v1/me/summary").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
 
     cleanup(env).await;
 }

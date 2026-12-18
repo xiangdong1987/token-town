@@ -2,24 +2,28 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
+use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use town_core::island::Action;
+use town_core::island::{Action, EventPayload, IslandState};
 use town_core::{Kind, RULES_VERSION};
 
 use crate::AppState;
 use crate::auth::{self, Player};
 use crate::commands::{self, load_island};
 use crate::content::{EventRow, content_text, render_events};
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 
 const PAGE_ISLANDS: i64 = 20;
 const PAGE_EVENTS: i64 = 50;
 const PAGE_INVENTORY: i64 = 50;
 const PAGE_GUESTBOOK: i64 = 50;
+const PAGE_CHRONICLE: i64 = 50;
+/// 离线摘要里最多列出的事件条数。
+const SUMMARY_RECENT: i64 = 5;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -27,11 +31,14 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/invites/redeem", post(redeem))
         .route("/api/v1/logout", post(logout))
         .route("/api/v1/me", get(me))
+        .route("/api/v1/me/summary", get(summary))
         .route("/api/v1/inventory", get(inventory))
+        .route("/api/v1/chronicle", get(chronicle))
         .route("/api/v1/islands", get(list_islands))
         .route("/api/v1/islands/{id}", get(get_island))
         .route("/api/v1/islands/{id}/events", get(island_events))
         .route("/api/v1/islands/{id}/guestbook", get(guestbook))
+        .route("/api/v1/islands/{id}/read", post(mark_read))
         .route("/api/v1/islands/{id}/preview", post(preview))
         .route("/api/v1/commands", post(command))
 }
@@ -168,10 +175,18 @@ async fn list_islands(
     Ok(Json(json!({ "islands": islands, "next": next })))
 }
 
+#[derive(Deserialize)]
+struct IslandQuery {
+    #[serde(rename = "atSeq")]
+    at_seq: Option<i64>,
+}
+
+/// 当前岛；带 `atSeq=n` 时返回第 n 条事件之后的只读快照（由事件回放得出，不写库）。
 async fn get_island(
     State(state): State<AppState>,
     jar: CookieJar,
     Path(id): Path<i64>,
+    Query(q): Query<IslandQuery>,
 ) -> ApiResult<Json<Value>> {
     let player = auth::current(&state, &jar).await?;
     let mut conn = state.pool.acquire().await?;
@@ -180,30 +195,88 @@ async fn get_island(
         .bind(island.owner_id)
         .fetch_one(&mut *conn)
         .await?;
-    let terrain: Vec<String> = island
-        .state
-        .terrain
-        .to_text()
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    let shop = island.state.shop().map(|b| {
+    let Some(n) = q.at_seq else {
+        let shop = shop_json(&island.state, island.listing_row);
+        return Ok(Json(island_json(
+            &island,
+            &owner,
+            player.id,
+            island.version,
+            &island.state,
+            shop,
+        )));
+    };
+    if n <= 0 || n > island.version {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "SEQ_OUT_OF_RANGE",
+            "没有这个时间点",
+        ));
+    }
+    let payloads: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM events WHERE island_id = $1 AND seq <= $2 ORDER BY seq",
+    )
+    .bind(id)
+    .bind(n)
+    .fetch_all(&mut *conn)
+    .await?;
+    let events = payloads
+        .into_iter()
+        .map(serde_json::from_value::<EventPayload>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL",
+                "岛史数据损坏",
+            )
+        })?;
+    let mut past = town_core::replay::replay(island.state.terrain.clone(), &events);
+    // 上架事件不带描述；描述上架后不能改，取当前商品的即可。
+    if let (Some(l), Some(now)) = (past.listing.as_mut(), island.state.listing.as_ref()) {
+        l.description = now.description.clone();
+    }
+    // 快照里的商品只供查看：给出编号以便对照，版本不给（不能据此下单）。
+    let shop = shop_json(&past, island.listing_row.map(|(lid, _)| (lid, None::<i64>)));
+    let mut body = island_json(&island, &owner, player.id, n, &past, shop);
+    body["replayAtSeq"] = json!(n);
+    body["readOnly"] = json!(true);
+    Ok(Json(body))
+}
+
+fn shop_json<V: serde::Serialize>(
+    state: &IslandState,
+    listing_row: Option<(i64, V)>,
+) -> Option<Value> {
+    state.shop().map(|b| {
+        let (listing_id, listing_version) = listing_row.unzip();
         json!({
-            "name": b.name, "x": b.x, "y": b.y, "listing": island.state.listing,
-            "listingId": island.listing_row.map(|r| r.0),
-            "listingVersion": island.listing_row.map(|r| r.1),
+            "name": b.name, "x": b.x, "y": b.y, "listing": state.listing,
+            "listingId": listing_id,
+            "listingVersion": listing_version,
         })
-    });
-    Ok(Json(json!({
+    })
+}
+
+fn island_json(
+    island: &commands::LoadedIsland,
+    owner: &str,
+    viewer: i64,
+    version: i64,
+    state: &IslandState,
+    shop: Option<Value>,
+) -> Value {
+    let terrain: Vec<String> = state.terrain.to_text().lines().map(str::to_owned).collect();
+    json!({
         "id": island.id,
         "owner": { "id": island.owner_id, "nickname": owner },
-        "isOwner": island.owner_id == player.id,
-        "version": island.version,
+        "isOwner": island.owner_id == viewer,
+        "version": version,
         "terrain": terrain,
-        "buildings": island.state.buildings,
+        "buildings": state.buildings,
         "shop": shop,
         "prices": { "home": Kind::Home.cost(), "tree": Kind::Tree.cost(), "shop": Kind::Shop.cost(), "restockUnit": town_core::RESTOCK_UNIT_COST },
-    })))
+    })
 }
 
 #[derive(Deserialize)]
@@ -312,4 +385,160 @@ async fn command(
     let player = auth::current(&state, &jar).await?;
     let key = headers.get("Idempotency-Key").and_then(|v| v.to_str().ok());
     Ok(Json(commands::execute(&state, &player, key, body).await?))
+}
+
+#[derive(Deserialize)]
+struct ChronicleQuery {
+    before: Option<i64>,
+}
+
+/// 事件编号、岛编号、岛主昵称、类别、发生时间、载荷、店名。
+type ChronicleRow = (i64, i64, String, String, String, Value, Option<String>);
+
+/// 世界镇志：每座岛的首次建房、首次开张、首次卖出，各最多一条。
+/// 从 events 一次查询得出，按 (occurred_at, id) 倒序，以事件编号为游标，每页 50。
+async fn chronicle(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Query(q): Query<ChronicleQuery>,
+) -> ApiResult<Json<Value>> {
+    auth::current(&state, &jar).await?;
+    let rows: Vec<ChronicleRow> = sqlx::query_as(
+        "WITH firsts AS (
+             SELECT DISTINCT ON (e.island_id, k.kind) e.id, e.island_id, k.kind, e.occurred_at, e.payload
+             FROM events e
+             CROSS JOIN LATERAL (SELECT CASE
+                 WHEN e.type = 'built' AND e.payload->>'kind' = 'home' THEN 'first_home'
+                 WHEN e.type = 'shop_opened' THEN 'first_shop'
+                 WHEN e.type = 'sold' THEN 'first_sale'
+             END AS kind) k
+             WHERE e.world_id = $1 AND k.kind IS NOT NULL
+             ORDER BY e.island_id, k.kind, e.seq
+         )
+         SELECT f.id, f.island_id, p.nickname, f.kind,
+                to_char(f.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),
+                f.payload, b.name
+         FROM firsts f
+         JOIN islands i ON i.id = f.island_id
+         JOIN players p ON p.id = i.owner_id
+         LEFT JOIN buildings b ON b.island_id = f.island_id AND b.kind = 'shop'
+         WHERE $2::BIGINT IS NULL
+            OR (f.occurred_at, f.id) < (SELECT occurred_at, id FROM events WHERE id = $2)
+         ORDER BY f.occurred_at DESC, f.id DESC
+         LIMIT $3",
+    )
+    .bind(state.world_id)
+    .bind(q.before)
+    .bind(PAGE_CHRONICLE)
+    .fetch_all(&state.pool)
+    .await?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, island_id, owner, kind, at, payload, shop)| {
+            let shop = shop.unwrap_or_default();
+            let text = match kind.as_str() {
+                "first_home" => format!("{owner} 建了第一座住宅"),
+                "first_shop" => format!("{} 开张", payload["name"].as_str().unwrap_or(&shop)),
+                _ => format!(
+                    "{shop} 卖出第一件：{}",
+                    payload["name"].as_str().unwrap_or_default()
+                ),
+            };
+            json!({
+                "eventId": id,
+                "islandId": island_id,
+                "ownerNickname": owner,
+                "type": kind,
+                "occurredAt": at,
+                "text": text,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items })))
+}
+
+#[derive(Deserialize)]
+struct ReadBody {
+    seq: i64,
+}
+
+/// 标记读到本岛第几条事件：只增不减，超过当前版本按当前版本记。天然幂等，不要幂等键。
+async fn mark_read(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Path(id): Path<i64>,
+    Json(body): Json<ReadBody>,
+) -> ApiResult<Json<Value>> {
+    let player = auth::current(&state, &jar).await?;
+    require_member(&state, player.id).await?;
+    let last: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO island_reads (player_id, island_id, last_seq)
+         SELECT $1, i.id, GREATEST(0, LEAST($3, i.version)) FROM islands i
+         WHERE i.id = $2 AND i.world_id = $4
+         ON CONFLICT (player_id, island_id) DO UPDATE
+         SET last_seq = GREATEST(island_reads.last_seq, EXCLUDED.last_seq), updated_at = now()
+         RETURNING last_seq",
+    )
+    .bind(player.id)
+    .bind(id)
+    .bind(body.seq)
+    .bind(state.world_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let last = last.ok_or_else(ApiError::island_not_found)?;
+    Ok(Json(json!({ "lastSeq": last })))
+}
+
+async fn require_member(state: &AppState, player_id: i64) -> ApiResult<()> {
+    let member: Option<i64> = sqlx::query_scalar(
+        "SELECT player_id FROM memberships WHERE world_id = $1 AND player_id = $2",
+    )
+    .bind(state.world_id)
+    .bind(player_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    member.map(|_| ()).ok_or_else(ApiError::not_member)
+}
+
+/// 离线摘要：自己岛上已读之后的事件按类型计数，外加最近几条（新到旧，正文按屏蔽规则）。只读。
+async fn summary(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
+    let player = auth::current(&state, &jar).await?;
+    let mut conn = state.pool.acquire().await?;
+    let row: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT i.id, i.version, COALESCE(r.last_seq, 0) FROM islands i
+         LEFT JOIN island_reads r ON r.island_id = i.id AND r.player_id = i.owner_id
+         WHERE i.world_id = $1 AND i.owner_id = $2",
+    )
+    .bind(state.world_id)
+    .bind(player.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let (island_id, current, last) = row.ok_or_else(ApiError::not_member)?;
+    let counts: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT type, count(*) FROM events WHERE island_id = $1 AND seq > $2 GROUP BY type",
+    )
+    .bind(island_id)
+    .bind(last)
+    .fetch_all(&mut *conn)
+    .await?;
+    let counts: serde_json::Map<String, Value> =
+        counts.into_iter().map(|(t, n)| (t, json!(n))).collect();
+    let rows: Vec<EventRow> = sqlx::query_as(
+        "SELECT e.seq, to_char(e.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), p.nickname, e.payload
+         FROM events e JOIN players p ON p.id = e.actor_id
+         WHERE e.island_id = $1 AND e.seq > $2 ORDER BY e.seq DESC LIMIT $3",
+    )
+    .bind(island_id)
+    .bind(last)
+    .bind(SUMMARY_RECENT)
+    .fetch_all(&mut *conn)
+    .await?;
+    let recent = render_events(&mut conn, state.world_id, rows).await?;
+    Ok(Json(json!({
+        "islandId": island_id,
+        "lastReadSeq": last,
+        "currentSeq": current,
+        "counts": counts,
+        "recent": recent,
+    })))
 }
