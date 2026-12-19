@@ -1,23 +1,9 @@
 name: image
 
-# 镜像构建与发版。
-# - main 有新提交：构建并推送 ghcr.io/<仓库>:sha-<提交> 与 :main。不动 :latest，线上不变。
-# - 发布 GitHub Release（如 v0.1.0）：构建该标签，推送 :v0.1.0、:sha-<提交>、:latest，调 Portainer webhook。
-#   Swarm 滚动更新：先起新容器，健康后才停旧容器；新容器不健康就自动回滚，线上一直有旧版本服务。
-#   之后轮询线上健康检查，等 version 变成这次的提交。勾选 pre-release 的 Release 只推版本标签，不部署。
-# - 手动运行（Actions → image → Run workflow）：回滚或重新部署，ref 填旧版本号（如 v0.1.0）。
-# 需要：secret PORTAINER_WEBHOOK_URL，变量 SITE_URL（如 https://town.xfuteam.com）。没配时只推镜像。
+# 仅推送正式版本标签时运行，例如 v0.1.1。
 on:
   push:
-    branches: [main]
-  release:
-    types: [published]
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: 要部署的版本号、分支或提交号（回滚时填旧版本号，如 v0.1.0）
-        required: true
-        default: main
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 env:
   REGISTRY: ghcr.io
@@ -28,50 +14,25 @@ concurrency:
 
 jobs:
   build:
+    if: github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     outputs:
       sha: ${{ steps.rev.outputs.sha }}
-      deploy: ${{ steps.rev.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref || github.sha }}
 
       - name: Image name and tags
         id: rev
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           sha=$(git rev-parse HEAD)
           image="${REGISTRY}/${GITHUB_REPOSITORY,,}"
-          tags="${image}:sha-${sha::7}"
-          deploy=false
-          case "$GITHUB_EVENT_NAME" in
-            release)
-              tags="${tags},${image}:${RELEASE_TAG}"
-              if [ "$PRERELEASE" != true ]; then
-                tags="${tags},${image}:latest"
-                deploy=true
-              fi
-              ;;
-            workflow_dispatch)
-              tags="${tags},${image}:latest"
-              deploy=true
-              ;;
-            *)
-              tags="${tags},${image}:main"
-              ;;
-          esac
           {
             echo "sha=$sha"
-            echo "tags=$tags"
-            echo "deploy=$deploy"
+            echo "tags=${image}:${GITHUB_REF_NAME},${image}:sha-${sha::7},${image}:latest"
           } >> "$GITHUB_OUTPUT"
-          echo "镜像标签：$tags（部署：$deploy）"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -94,7 +55,6 @@ jobs:
 
   release:
     needs: build
-    if: needs.build.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     env:
       SITE_URL: ${{ vars.SITE_URL }}
