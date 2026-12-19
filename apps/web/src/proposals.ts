@@ -1,6 +1,7 @@
 // AI 凭据与 AI 提案的展示逻辑（纯函数，可单测）。
 // 提案里的文字（店名、商品名、手记）来自 AI 或其他玩家：只能当作文本显示，不能当 HTML。
-import type { Action, AgentGrant, Building, GrantScope, Proposal } from './api'
+import type { Action, AgentGrant, ArtifactFormat, Building, GrantScope, Proposal } from './api'
+import { formatBytes } from './artifacts'
 import { describeEdit } from './design'
 import { errorMessage } from './errors'
 import { kindName } from './events'
@@ -31,6 +32,7 @@ export function proposalTitle(p: Proposal): string {
     return building ? t('proposals.titleBuild') : t('proposals.titleManage')
   }
   if (p.kind === 'redesign') return t('proposals.titleRedesign')
+  if (p.kind === 'artifact') return t('proposals.titleArtifact')
   return p.kind === 'buy' ? t('proposals.titleBuy') : t('proposals.titleNote')
 }
 
@@ -80,7 +82,34 @@ export function proposalLines(p: Proposal, ctx: NoteContext = {}): ProposalLine[
       const what = b.name ? t('proposals.buildNamed', { kind: kindName(b.kind), name: b.name }) : kindName(b.kind)
       return [{ text: t('proposals.redesignOn', { what, edit: text }), cost: null }]
     }
+    case 'artifact': {
+      // 只列标题、类型、大小、位置；正文在作品卡里按格式安全显示
+      const { title, format } = p.payload
+      const v = p.preview
+      const lines: ProposalLine[] = [
+        { text: t('proposals.artifactWhat', { title, format: formatName(format), size: formatBytes(v.bytes) }), cost: null },
+        { text: t('proposals.artifactAt', { kind: kindName('studio'), x: v.x, y: v.y }), cost: null },
+      ]
+      lines.push({
+        text: v.previousTitle ? t('proposals.artifactReplaces', { title: v.previousTitle }) : t('proposals.artifactFirst'),
+        cost: null,
+      })
+      return lines
+    }
   }
+}
+
+/** 作品格式的名称。 */
+export function formatName(f: ArtifactFormat): string {
+  return f === 'png' ? t('artifacts.formatPng') : f === 'markdown' ? t('artifacts.formatMarkdown') : t('artifacts.formatHtml')
+}
+
+/** 某岛上待确认的作品提案（最新的在前）。 */
+export function artifactDrafts(items: Proposal[], islandId: number | null): Extract<Proposal, { kind: 'artifact' }>[] {
+  if (islandId == null) return []
+  return items
+    .filter((p): p is Extract<Proposal, { kind: 'artifact' }> => p.kind === 'artifact' && p.payload.islandId === islandId)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id - a.id)
 }
 
 /** 合计花费。 */

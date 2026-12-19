@@ -22,6 +22,7 @@ use town_core::{Kind, RULES_VERSION};
 
 use crate::accounts;
 use crate::agent::{self, NoAgent, Reader, Session, Viewer};
+use crate::artifacts;
 use crate::auth::{self, Player};
 use crate::auth_github;
 use crate::commands::{self, load_island};
@@ -63,6 +64,11 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .route("/api/v1/islands/{id}/guestbook", get(guestbook))
         .route("/api/v1/islands/{id}/read", post(mark_read))
         .route("/api/v1/islands/{id}/preview", post(preview))
+        .route("/api/v1/islands/{id}/artifact", get(artifacts::get))
+        .route(
+            "/api/v1/islands/{id}/artifact/withdraw",
+            post(artifacts::withdraw),
+        )
         .route("/api/v1/commands", post(command))
         .route("/api/v1/stream", get(stream_events))
         .route(

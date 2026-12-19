@@ -148,6 +148,8 @@ pub(super) async fn execute(
                 .bind(i16::from(*y))
                 .execute(&mut *tx)
                 .await?;
+            // 拆掉最后一栋工作室立即停止展出（岛行已锁：岛 → 展位行）。
+            crate::artifacts::clear_if_no_studio(tx, island_id).await?;
         }
         Edit::River { .. } | Edit::Pave { .. } | Edit::Paint { .. } => {}
     }

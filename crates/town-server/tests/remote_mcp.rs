@@ -265,11 +265,13 @@ async fn mcp_tools_match_local_and_work() {
         [
             "get_chronicle",
             "get_island",
+            "get_island_artifact",
             "get_island_history",
             "get_me",
             "get_proposal",
             "list_islands",
             "propose_actions",
+            "propose_artifact",
             "propose_buy",
             "propose_note",
             "propose_redesign",
@@ -343,6 +345,52 @@ async fn mcp_tools_match_local_and_work() {
     )
     .await;
     assert_eq!(redesign["status"], "pending", "{redesign}");
+
+    // 工作室：两种传输共享工具。AI 只能取得展位摘要，不能读回正文。
+    let v = island(env, &cookie, &json!(island_id)).await["version"]
+        .as_i64()
+        .unwrap();
+    let r = apply(
+        env,
+        &cookie,
+        "studio-build",
+        &json!(island_id),
+        v,
+        json!([{"type":"build","kind":"studio","x":7,"y":9}]),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let version = island(env, &cookie, &json!(island_id)).await["version"].clone();
+    let args = json!({"islandId":island_id});
+    let slot = call_ok(&mcp, "get_island_artifact", args.clone()).await;
+    assert_eq!(slot["revision"], 0);
+    let proposal = call_ok(
+        &mcp,
+        "propose_artifact",
+        json!({
+            "islandId":island_id,"expectedVersion":version,"expectedRevision":0,
+            "title":"潮汐表","description":"岛民手记","format":"markdown","content":"# 今晚涨潮"
+        }),
+    )
+    .await;
+    assert_eq!(proposal["status"], "pending", "{proposal}");
+    assert!(!proposal.to_string().contains("今晚涨潮"));
+    let id = proposal["id"].as_i64().unwrap();
+    let pending = call_ok(&mcp, "get_proposal", json!({"proposalId":id})).await;
+    assert!(!pending.to_string().contains("今晚涨潮"));
+    let r = call(
+        &env.app,
+        Method::POST,
+        &format!("/api/v1/proposals/{id}/confirm"),
+        Some(&cookie),
+        None,
+        Some(json!({"digest":proposal["digest"]})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let slot = call_ok(&mcp, "get_island_artifact", args).await;
+    assert_eq!(slot["revision"], 1);
+    assert!(!slot.to_string().contains("今晚涨潮"));
 
     mcp.cancel().await.unwrap();
     cleanup_served(served).await;

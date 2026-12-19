@@ -4,14 +4,17 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IslandScene, type SceneView } from '../IslandScene'
 
 const props = defineProps<{ view: SceneView }>()
-const emit = defineEmits<{ tile: [x: number, y: number] }>()
+const emit = defineEmits<{ tile: [x: number, y: number]; artifact: [draft: boolean] }>()
 
 const host = ref<HTMLDivElement>()
 let game: Phaser.Game | null = null
 let scene: IslandScene | null = null
 
 onMounted(() => {
-  scene = new IslandScene((x, y) => emit('tile', x, y))
+  scene = new IslandScene(
+    (x, y) => emit('tile', x, y),
+    (draft) => emit('artifact', draft),
+  )
   game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: host.value,

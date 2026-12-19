@@ -32,6 +32,8 @@ const emit = defineEmits<{
   /** 确认 / 拒绝结束。ok：成功；text：给玩家看的结果。 */
   settled: [ok: boolean, text: string, proposal: Proposal]
   visit: [islandId: number]
+  /** 作品提案：打开作品卡预览。 */
+  preview: [proposal: Proposal]
 }>()
 
 const busy = ref(false)
@@ -55,7 +57,9 @@ async function confirm() {
   try {
     await api.confirmProposal(p.id, p.digest)
     done.value = true
-    emit('settled', true, t('proposals.executed', { title: proposalTitle(p) }), p)
+    const text =
+      p.kind === 'artifact' ? t('proposals.artifactPublished', { title: p.payload.title }) : t('proposals.executed', { title: proposalTitle(p) })
+    emit('settled', true, text, p)
   } catch (e) {
     emit('settled', false, e instanceof ApiError ? proposalErrorText(e.code, e.message) : t('proposals.netConfirm'), p)
   } finally {
@@ -101,6 +105,14 @@ async function reject() {
     </div>
     <p v-if="proposal.kind === 'apply'" class="muted">{{ t('proposals.maxSpendNote', { max: proposal.payload.maxSpend }) }}</p>
     <p v-else-if="proposal.kind === 'buy'" class="muted">{{ t('proposals.buyNote') }}</p>
+    <template v-else-if="proposal.kind === 'artifact'">
+      <p class="private" data-testid="proposal-artifact-private">{{ t('proposals.artifactOnlyMe') }}</p>
+      <p class="muted">{{ t('artifacts.draftCheck') }}</p>
+      <p v-if="proposal.payload.format === 'html'" class="muted">{{ t('artifacts.sourceVisible') }}</p>
+      <button v-if="targetIsland === islandId && canWrite" class="btn" :disabled="busy || done || !left" data-testid="proposal-artifact-open" @click="emit('preview', proposal)">
+        {{ t('proposals.artifactOpen') }}
+      </button>
+    </template>
 
     <button v-if="targetIsland !== islandId" class="link" @click="emit('visit', targetIsland)">
       {{ proposal.kind === 'buy' ? t('proposals.visitShop') : proposal.kind === 'apply' ? t('proposals.backPreview') : t('proposals.backHome') }}
@@ -110,8 +122,14 @@ async function reject() {
     </p>
 
     <div v-if="canWrite" class="actions">
-      <button class="btn" :disabled="busy || done || !left" data-testid="proposal-confirm" @click="confirm">
-        {{ busy ? t('proposals.busy') : total > 0 ? t('proposals.confirmCost', { cost: total }) : t('proposals.confirm') }}
+      <button v-if="proposal.kind !== 'artifact'" class="btn" :disabled="busy || done || !left" data-testid="proposal-confirm" @click="confirm">
+        {{
+          busy
+            ? t('proposals.busy')
+            : total > 0
+              ? t('proposals.confirmCost', { cost: total })
+              : t('proposals.confirm')
+        }}
       </button>
       <button class="btn ghost" :disabled="busy || done" data-testid="proposal-reject" @click="reject">{{ t('proposals.reject') }}</button>
     </div>
@@ -128,6 +146,7 @@ header { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .timer { flex: none; }
 .timer.late { color: var(--bad); }
 .short { color: var(--bad); }
+.private { display: inline-block; padding: 0 6px; background: var(--slot); box-shadow: inset 0 0 0 2px var(--accent); }
 .card p { margin: 4px 0; }
 .lines { list-style: none; padding: 0; margin: 6px 0; border-top: 3px dashed var(--slot-line); }
 .lines li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }

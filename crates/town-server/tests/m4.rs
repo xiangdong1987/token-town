@@ -1211,3 +1211,77 @@ async fn t06_grant_list_keeps_every_active_grant() {
             .any(|g| g["id"] == first_id && g["revokedAt"].is_null())
     );
 }
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn artifact_two_players_contract() {
+    let env = setup().await;
+    let a = join(&env, "松岛").await;
+    let b = join(&env, "访客").await;
+    assert_eq!(settle(&env, &a, "a-start").await.status, StatusCode::OK);
+    assert_eq!(settle(&env, &b, "b-start").await.status, StatusCode::OK);
+    let id = me(&env, &a).await["member"]["islandId"].clone();
+    let path = format!("/api/v1/islands/{id}/artifact");
+    let read = || call(&env.app, Method::GET, &path, Some(&b), None, None);
+    let (_, auth) = propose_token(&env, &a, "作品").await;
+    let art = |v, rev, title: &str| json!({"kind":"artifact","islandId":id,"expectedVersion":v,"expectedRevision":rev,"title":title,"description":"潮汐记录","format":"markdown","content":"# 今晚涨潮"});
+    assert!(
+        propose(&env, &auth, art(1, 0, "无建筑"))
+            .await
+            .status
+            .is_client_error()
+    );
+    let build = apply(
+        &env,
+        &a,
+        "build-a",
+        &id,
+        1,
+        json!([{"type":"build","kind":"studio","x":6,"y":9}]),
+    )
+    .await;
+    assert_eq!(build.status, StatusCode::OK, "{}", build.body);
+    let v = island(&env, &a, &id).await["version"].as_i64().unwrap();
+    let start = me(&env, &a).await["member"]["balance"].clone();
+    let (one, d1) = propose_ok(&env, &auth, art(v, 0, "第一期")).await;
+    let (two, d2) = propose_ok(&env, &auth, art(v, 0, "第二期")).await;
+    assert_eq!(read().await.body, json!({"revision":0,"artifact":null}));
+    assert!(confirm(&env, &b, one, &d1).await.status.is_client_error());
+    let (c1, c2) = tokio::join!(confirm(&env, &a, one, &d1), confirm(&env, &a, two, &d2));
+    assert_ne!(
+        c1.status.is_success(),
+        c2.status.is_success(),
+        "{} {}",
+        c1.body,
+        c2.body
+    );
+    let r = read().await;
+    assert_eq!(r.body["revision"], 1);
+    assert_eq!(
+        r.body["artifact"]["title"],
+        if c1.status.is_success() {
+            "第一期"
+        } else {
+            "第二期"
+        }
+    );
+    assert_eq!(r.body["artifact"]["content"], "# 今晚涨潮");
+    let url = format!("{path}/withdraw");
+    let remove = |cookie, rev| {
+        call(
+            &env.app,
+            Method::POST,
+            &url,
+            Some(cookie),
+            None,
+            Some(json!({"expectedRevision":rev})),
+        )
+    };
+    assert!(remove(&b, 1).await.status.is_client_error());
+    assert!(remove(&a, 0).await.status.is_client_error());
+    assert_eq!(read().await.body, r.body);
+    assert_eq!(remove(&a, 1).await.status, StatusCode::OK);
+    assert_eq!(read().await.body, json!({"revision":2,"artifact":null}));
+    assert_eq!(me(&env, &a).await["member"]["balance"], start);
+    cleanup(env).await;
+}
