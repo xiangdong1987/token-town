@@ -261,12 +261,8 @@ async fn register(State(s): State<AppState>, body: Bytes) -> Response {
         tx.commit().await
     }
     .await;
-    if result.is_err() {
-        return oauth_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            "服务暂时不可用，请稍后再试",
-        );
+    if let Err(e) = result {
+        return server_error(&e);
     }
     let issued_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -561,7 +557,9 @@ fn invalid_grant(description: &str) -> Response {
     bad_request("invalid_grant", description)
 }
 
-fn server_error() -> Response {
+/// 数据库出错：记日志（sqlx 的 Display 不含绑定参数，不会泄露令牌）后返回 `server_error`。
+fn server_error(e: &sqlx::Error) -> Response {
+    eprintln!("database error: {e}");
     oauth_error(
         StatusCode::INTERNAL_SERVER_ERROR,
         "server_error",
@@ -644,7 +642,7 @@ async fn token(
         }
         None => return bad_request("invalid_request", "缺少 grant_type"),
     };
-    result.unwrap_or_else(|_| server_error())
+    result.unwrap_or_else(|e| server_error(&e))
 }
 
 /// 授权码记录（换码时原子标记为已用后取回）。
@@ -828,9 +826,10 @@ async fn refresh_grant(s: &AppState, p: &TokenParams) -> sqlx::Result<Response> 
     };
     let hash = digest(presented);
     let mut tx = s.pool.begin().await?;
-    // (id, 玩家, 范围, 是当前刷新令牌, 在宽限内, 连接有效, 客户端)
-    let row: Option<(i64, i64, String, bool, bool, bool, i64)> = sqlx::query_as(
-        "SELECT id, player_id, scope, refresh_token_hash = $1,
+    // (id, 玩家, 范围, 当前刷新令牌摘要, 是当前刷新令牌, 在宽限内, 连接有效, 客户端)
+    #[allow(clippy::type_complexity)]
+    let row: Option<(i64, i64, String, Vec<u8>, bool, bool, bool, i64)> = sqlx::query_as(
+        "SELECT id, player_id, scope, refresh_token_hash, refresh_token_hash = $1,
                 COALESCE(refresh_rotated_at > now() - make_interval(secs => $3), false),
                 revoked_at IS NULL AND connection_expires_at > now(),
                 oauth_client_id
@@ -844,7 +843,27 @@ async fn refresh_grant(s: &AppState, p: &TokenParams) -> sqlx::Result<Response> 
     .bind(REFRESH_GRACE_SECS)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((id, player_id, scope, current, in_grace, live, grant_client)) = row else {
+    let Some((id, player_id, scope, replaced, current, in_grace, live, grant_client)) = row else {
+        // 不是当前也不是上一个：若是这条连接更早作废的刷新令牌，说明令牌已外泄（例如有人在宽限内
+        // 抢先用旧令牌换走了新令牌），撤销整条连接。
+        let retired: Option<(i64, i64)> = sqlx::query_as(
+            "SELECT g.id, g.player_id FROM oauth_retired_refresh r
+             JOIN agent_grants g ON g.id = r.grant_id
+             WHERE r.token_hash = $1 AND g.world_id = $2 AND g.revoked_at IS NULL
+             FOR UPDATE OF g",
+        )
+        .bind(&hash)
+        .bind(s.world_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some((id, player_id)) = retired {
+            let revoked = revoke_connection(&mut tx, id).await?;
+            tx.commit().await?;
+            notify_all(s, player_id, revoked);
+            return Ok(invalid_grant(
+                "刷新令牌已被使用过，为安全起见已断开这条连接，请重新授权",
+            ));
+        }
         return Ok(invalid_grant("刷新令牌无效"));
     };
     if !live {
@@ -881,11 +900,21 @@ async fn refresh_grant(s: &AppState, p: &TokenParams) -> sqlx::Result<Response> 
     .bind(current)
     .fetch_one(&mut *tx)
     .await?;
+    // 记下被替换掉的当前刷新令牌：之后再有人出示它（且已不是 prev）就是重放。
+    sqlx::query(
+        "INSERT INTO oauth_retired_refresh (token_hash, grant_id) VALUES ($1, $2)
+         ON CONFLICT (token_hash) DO NOTHING",
+    )
+    .bind(&replaced)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(token_response(&access, &refresh, expires_in, &scope))
 }
 
-/// `POST /oauth/revoke`（表单 `token`、`token_type_hint?`）：刷新令牌或访问令牌都撤销整条连接。
+/// `POST /oauth/revoke`（表单 `token`、`token_type_hint?`）：刷新令牌（含已轮换作废的）或访问令牌
+/// 都撤销整条连接。
 /// 未知令牌也返回 200（RFC 7009 §2.2）。
 async fn revoke(
     State(s): State<AppState>,
@@ -903,7 +932,8 @@ async fn revoke(
         let found: Vec<(i64, i64)> = sqlx::query_as(
             "SELECT id, player_id FROM agent_grants
              WHERE world_id = $2 AND kind = 'oauth' AND revoked_at IS NULL
-               AND (token_hash = $1 OR refresh_token_hash = $1 OR prev_refresh_token_hash = $1)
+               AND (token_hash = $1 OR refresh_token_hash = $1 OR prev_refresh_token_hash = $1
+                    OR id IN (SELECT grant_id FROM oauth_retired_refresh WHERE token_hash = $1))
              ORDER BY id FOR UPDATE",
         )
         .bind(&hash)
@@ -923,7 +953,7 @@ async fn revoke(
     .await;
     match result {
         Ok(()) => StatusCode::OK.into_response(),
-        Err(_) => server_error(),
+        Err(e) => server_error(&e),
     }
 }
 

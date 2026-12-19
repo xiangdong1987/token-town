@@ -1127,9 +1127,8 @@ async fn refresh_within_grace_rotates_again() {
         me_status(&env, &tok(&r2.body, "access_token")).await,
         StatusCode::OK
     );
-    // r1 的刷新令牌随之作废；r2 的可用。
-    let r = refresh(&env, &tok(&r1.body, "refresh_token"), &client).await;
-    assert_grant_error(&r, "invalid_grant");
+    // r2 的刷新令牌可用。r1 的已作废：再出示会被当作重放撤销整条连接，
+    // 见 retired_refresh_token_revokes_connection。
     let r = refresh(&env, &tok(&r2.body, "refresh_token"), &client).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     cleanup(env).await;
@@ -1182,6 +1181,67 @@ async fn grace_window_is_anchored_to_first_rotation() {
             .await
             .unwrap();
     assert!(revoked, "窗口过后旧令牌视为重放，撤销整条连接");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn retired_refresh_token_revokes_connection() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t0 = connect(&env, &cookie, &client, "propose").await;
+    let r0 = tok(&t0, "refresh_token");
+    let id = grant_id_of(&env, &tok(&t0, "access_token")).await;
+    // 正常客户端：R0 → R1。
+    let t1 = refresh(&env, &r0, &client).await;
+    assert_eq!(t1.status, StatusCode::OK, "{}", t1.body);
+    // 偷到 R0 的人在宽限内抢先：R0 → R2。
+    let t2 = refresh(&env, &r0, &client).await;
+    assert_eq!(t2.status, StatusCode::OK, "{}", t2.body);
+    let a2 = tok(&t2.body, "access_token");
+    assert_eq!(me_status(&env, &a2).await, StatusCode::OK);
+    // 正常客户端拿 R1 来刷新：R1 已被作废 → 重放，整条连接撤销，R2 那组也失效。
+    let r = refresh(&env, &tok(&t1.body, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    let revoked: bool =
+        sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM agent_grants WHERE id = $1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert!(revoked, "作废的刷新令牌再出现应撤销整条连接");
+    assert_eq!(me_status(&env, &a2).await, StatusCode::UNAUTHORIZED);
+    let r = refresh(&env, &tok(&t2.body, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn revoke_endpoint_accepts_retired_refresh_token() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t0 = connect(&env, &cookie, &client, "read").await;
+    let t1 = refresh(&env, &tok(&t0, "refresh_token"), &client).await;
+    assert_eq!(t1.status, StatusCode::OK, "{}", t1.body);
+    let t2 = refresh(&env, &tok(&t1.body, "refresh_token"), &client).await;
+    assert_eq!(t2.status, StatusCode::OK, "{}", t2.body);
+    // R0 既不是当前也不是 prev，只在作废表里。
+    let r = form(
+        &env,
+        "/oauth/revoke",
+        &[("token", &tok(&t0, "refresh_token"))],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        me_status(&env, &tok(&t2.body, "access_token")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let r = refresh(&env, &tok(&t2.body, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
     cleanup(env).await;
 }
 

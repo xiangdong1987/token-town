@@ -65,3 +65,11 @@ ALTER TABLE agent_grants ADD CONSTRAINT agent_grants_kind_rules CHECK (
         AND connection_expires_at <= created_at + interval '30 days'
         AND expires_at <= connection_expires_at)
 );
+
+-- 连接轮换掉的刷新令牌摘要：再次出示（且已不是 prev）即视为重放，撤销整条连接。
+-- 随连接最多存在 30 天，不单独清理。
+CREATE TABLE oauth_retired_refresh (
+    token_hash BYTEA PRIMARY KEY,
+    grant_id BIGINT NOT NULL REFERENCES agent_grants(id),
+    retired_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
