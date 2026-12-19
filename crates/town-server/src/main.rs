@@ -3,6 +3,10 @@
 //! - `town-server`：启动服务（TOWN_DATABASE_URL、TOWN_ADDR、TOWN_WEB_DIR、TOWN_MAP_SEED）
 //! - `town-server invite [数量]`：生成一次性邀请链接
 //! - `town-server moderate hide|show <content_id>`：运营屏蔽 / 恢复一条留言或手记
+//! - `town-server login-link <玩家 id>`：为玩家生成一次性登录链接（15 分钟内有效，用一次作废）
+//!
+//! GitHub 登录：同时设置 TOWN_GITHUB_CLIENT_ID 与 TOWN_GITHUB_CLIENT_SECRET 才启用；
+//! 回调地址为 `<TOWN_PUBLIC_URL>/auth/github/callback`。
 
 use std::path::PathBuf;
 
@@ -21,15 +25,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let map_seed: i64 = env_or("TOWN_MAP_SEED", &DEFAULT_MAP_SEED.to_string()).parse()?;
     let addr = env_or("TOWN_ADDR", DEFAULT_ADDR);
     let pool = town_server::connect(&db_url).await?;
-    let state = town_server::prepare(pool, map_seed).await?;
+    let mut state = town_server::prepare(pool, map_seed).await?;
+    let base = env_or("TOWN_PUBLIC_URL", &format!("http://{addr}"));
+    let base = base.trim_end_matches('/');
+    state.github = town_server::GithubConfig::from_env(base);
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("invite") {
         let count: usize = args.get(1).map(|n| n.parse()).transpose()?.unwrap_or(1);
-        let base = env_or("TOWN_PUBLIC_URL", &format!("http://{addr}"));
         for code in town_server::create_invites(&state.pool, count).await? {
             println!("{base}/join?code={code}");
         }
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("login-link") {
+        const USAGE: &str = "用法：town-server login-link <玩家 id>";
+        let id: i64 = args.get(1).ok_or(USAGE)?.parse().map_err(|_| USAGE)?;
+        let Some(token) = town_server::accounts::create_login_link(&state.pool, id).await? else {
+            return Err(format!("找不到玩家 {id}").into());
+        };
+        println!("{base}/login?token={token}");
+        eprintln!("15 分钟内有效，用一次即作废。");
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("moderate") {

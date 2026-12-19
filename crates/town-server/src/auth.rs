@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::AppState;
 use crate::error::{ApiError, ApiResult};
@@ -68,32 +68,72 @@ pub async fn redeem(
 ) -> ApiResult<(Player, Cookie<'static>)> {
     let nickname = clean_nickname(nickname)?;
     let mut tx = state.pool.begin().await?;
+    let player = redeem_in(&mut tx, state.world_id, code, nickname).await?;
+    let cookie = issue_session(&mut tx, player.id).await?;
+    tx.commit().await?;
+    Ok((player, cookie))
+}
+
+fn invite_invalid() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "INVITE_INVALID",
+        "邀请码无效、已使用或已过期",
+    )
+}
+
+/// 在调用方事务里兑换邀请码并建玩家（昵称须已经过 [`clean_nickname`]）。邀请码无效时返回
+/// 403 `INVITE_INVALID`。调用方后续步骤失败时回滚事务，邀请码就不会被消耗。
+pub async fn redeem_in(
+    conn: &mut PgConnection,
+    world_id: i64,
+    code: &str,
+    nickname: String,
+) -> ApiResult<Player> {
     let invite: Option<i64> = sqlx::query_scalar(
         "UPDATE invites SET redeemed_at = now()
          WHERE code_hash = $1 AND redeemed_at IS NULL AND expires_at > now() AND world_id = $2
          RETURNING id",
     )
     .bind(digest(code))
-    .bind(state.world_id)
-    .fetch_optional(&mut *tx)
+    .bind(world_id)
+    .fetch_optional(&mut *conn)
     .await?;
-    let Some(invite_id) = invite else {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "INVITE_INVALID",
-            "邀请码无效、已使用或已过期",
-        ));
-    };
+    let invite_id = invite.ok_or_else(invite_invalid)?;
     let player_id: i64 =
         sqlx::query_scalar("INSERT INTO players (nickname) VALUES ($1) RETURNING id")
             .bind(&nickname)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *conn)
             .await?;
     sqlx::query("UPDATE invites SET redeemed_by = $1 WHERE id = $2")
         .bind(player_id)
         .bind(invite_id)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
+    Ok(Player {
+        id: player_id,
+        nickname,
+    })
+}
+
+/// 只检查邀请码当前是否可用，不消耗。用于 GitHub 入驻发起前提早报错。
+pub async fn check_invite(pool: &PgPool, world_id: i64, code: &str) -> ApiResult<()> {
+    let ok: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM invites
+         WHERE code_hash = $1 AND redeemed_at IS NULL AND expires_at > now() AND world_id = $2)",
+    )
+    .bind(digest(code))
+    .bind(world_id)
+    .fetch_one(pool)
+    .await?;
+    if ok { Ok(()) } else { Err(invite_invalid()) }
+}
+
+/// 为玩家新建一个 30 天的会话，返回会话 cookie。可在调用方的事务里执行，随事务一起提交或回滚。
+pub async fn issue_session(
+    conn: &mut PgConnection,
+    player_id: i64,
+) -> Result<Cookie<'static>, sqlx::Error> {
     let token = random_token();
     sqlx::query(
         "INSERT INTO sessions (player_id, token_hash, expires_at)
@@ -102,16 +142,9 @@ pub async fn redeem(
     .bind(player_id)
     .bind(digest(&token))
     .bind(SESSION_DAYS)
-    .execute(&mut *tx)
+    .execute(conn)
     .await?;
-    tx.commit().await?;
-    Ok((
-        Player {
-            id: player_id,
-            nickname,
-        },
-        session_cookie(token),
-    ))
+    Ok(session_cookie(token))
 }
 
 fn session_cookie(token: String) -> Cookie<'static> {
@@ -124,7 +157,7 @@ fn session_cookie(token: String) -> Cookie<'static> {
         .build()
 }
 
-/// 从会话 cookie 解析当前玩家。只供 `agent::current_caller` 调用；处理函数用 `agent` 里的提取器。
+/// 从会话 cookie 解析当前玩家。由 `agent::current_caller` 与 `auth_github`（浏览器跳转，不涉及 agent 令牌）调用；普通处理函数用 `agent` 里的提取器。
 pub(crate) async fn current(state: &AppState, jar: &CookieJar) -> ApiResult<Player> {
     let token = jar.get(SESSION_COOKIE).ok_or_else(ApiError::unauthorized)?;
     let row: Option<(i64, String)> = sqlx::query_as(

@@ -25,6 +25,8 @@ import { describeEvent, findSoldSeq, historyRows, kindName, replayNodes } from '
 import { describeAction, proposalBuildings, unexpired } from '../proposals'
 import { type RehearsalStep, rehearse } from '../rehearsal'
 import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
+import type { AuthNotice } from '../auth'
+import AccountPanel from './AccountPanel.vue'
 import AgentPanel from './AgentPanel.vue'
 import BuyDialog from './BuyDialog.vue'
 import InventoryPanel from './InventoryPanel.vue'
@@ -36,7 +38,14 @@ import ReplayBar from './ReplayBar.vue'
 import SummaryCard from './SummaryCard.vue'
 import { VersionTracker, connectStream } from '../stream'
 
-const props = defineProps<{ me: Me; islandId: number }>()
+const props = defineProps<{
+  me: Me
+  islandId: number
+  /** 本服是否启用 GitHub 登录。 */
+  github: boolean
+  /** 登录 / 绑定回调带回的结果提示，显示一次。 */
+  flash: AuthNotice | null
+}>()
 const emit = defineEmits<{ navigate: [islandId: number]; refreshMe: [] }>()
 
 const island = ref<Island | null>(null)
@@ -128,6 +137,16 @@ const summary = ref<Summary | null>(null)
 
 // AI：「连接 AI」框与待确认的提案。到期的提案按本地时钟隐藏（服务端确认时也会拒绝）。
 const agentOpen = ref(false)
+const accountOpen = ref(false)
+
+// 登录 / 绑定回调的结果：进岛后在提示条里显示一次
+watch(
+  () => props.flash,
+  (f) => {
+    if (f) notice.value = f.text
+  },
+  { immediate: true },
+)
 const proposals = ref<Proposal[]>([])
 const nowMs = ref(Date.now())
 let proposalGen = 0
@@ -661,11 +680,17 @@ async function copyLink() {
 
     <!-- 顶栏：标题占用余额框之外的实际剩余宽度 -->
     <div class="hud-top">
-      <div class="pixel-box hud-title">
+      <button
+        class="pixel-box hud-title"
+        :aria-label="`账号：${me.player.nickname}`"
+        title="账号"
+        data-testid="open-account"
+        @click="accountOpen = true"
+      >
         <span class="owner">{{ island ? `${island.owner.nickname} 的岛` : '加载中…' }}</span>
         <span v-if="island && !isOwner" class="tag">访客</span>
-        <small>世界第 {{ me.worldDay }} 天</small>
-      </div>
+        <small>世界第 {{ me.worldDay }} 天 · <span class="me">👤 {{ me.player.nickname }}</span></small>
+      </button>
       <div class="pixel-box hud-coins" :title="`${me.player.nickname} 的余额`">
         <span class="coin" /><b data-testid="balance">{{ balance }}</b>
         <button
@@ -932,6 +957,8 @@ async function copyLink() {
 
     <AgentPanel v-if="agentOpen" @close="agentOpen = false" @revoked="loadProposals" />
 
+    <AccountPanel v-if="accountOpen" :me="me" :github="github" @close="accountOpen = false" />
+
     <SummaryCard v-if="summary" class="summary-pos" :summary="summary" @close="closeSummary" />
 
     <nav class="pixel-box toolbar">
@@ -957,9 +984,10 @@ async function copyLink() {
   display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; pointer-events: none;
 }
 .hud-top > * { pointer-events: auto; }
-.hud-title { flex: 0 1 auto; min-width: 0; padding: 8px 14px; font-size: 24px; }
+.hud-title { flex: 0 1 auto; min-width: 0; padding: 8px 14px; font-size: 24px; text-align: left; }
+.hud-title:hover .me { text-decoration: underline; text-underline-offset: 3px; }
 .hud-title .owner { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-.hud-title small { display: block; font-size: 12px; opacity: .7; }
+.hud-title small { display: block; font-size: 12px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag { margin-left: 8px; font-size: 12px; padding: 1px 6px; background: var(--line); color: var(--btn-ink); vertical-align: middle; }
 .hud-coins { flex: none; padding: 8px 14px; font-size: 24px; display: flex; align-items: center; gap: 8px; }
 .coin { width: 16px; height: 16px; background: #f6c445; box-shadow: inset -3px -3px 0 #c98a1b, inset 3px 3px 0 #fff1a8; }

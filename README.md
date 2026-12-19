@@ -1,6 +1,6 @@
 # Token Town · 开发交接
 
-2026-12-18 · v0.2 设计包 · 尚未开始编码
+2026-12-18 · v0.2 设计包 · 当前开发到 M5a
 
 **一句话**　每个人有一座自己的岛。你可以带自己的 AI 进来创造东西，其他玩家能来使用它们，发生过的事会留在共同的世界里。
 
@@ -13,7 +13,7 @@
 
 ## 本地构建
 
-当前处于 **M4**：自带 AI。在 M3（留下痕迹）之上，玩家可以在网页「连接 AI」面板创建 AI 凭据（只读或读取 + 提案，默认 24 小时到期，可随时撤销），用本地 MCP 适配器 `town-mcp` 把自己的 AI 客户端（如 Claude Code）接进来：AI 读取地图、商品与岛史，提交建造、上架、补货、调价、手记或购买的提案，玩家在网页上看过预览后确认才执行。游戏服务器不调用任何模型。构建不需要 Steam 账号、SDK 或任何模型密钥。
+当前处于 **M5a**：账号。在 M4（自带 AI）之上，玩家可以在网页绑定 GitHub，之后在任何浏览器点「用 GitHub 登录」回到自己的岛；新玩家可以「用 GitHub 入驻」（仍需邀请码）；没绑定的玩家由运营用 `just login-link <玩家 id>` 发一次性登录链接（15 分钟有效，只能用一次）。服务器没配置 GitHub 时看不到任何 GitHub 入口，其余照常可玩。游戏服务器仍不调用任何模型。构建不需要 Steam 账号、SDK 或任何模型密钥。
 
 **需要**　[just](https://github.com/casey/just)（`brew install just` 或 `cargo install just`；运行 `just` 列出全部命令）、[rustup](https://rustup.rs/)（`rust-toolchain.toml` 锁定 Rust 1.100.1，会自动安装）、Node.js 20、Docker（只用来跑本地 PostgreSQL）。
 
@@ -42,6 +42,12 @@
 
 4. M4 · 自带 AI：用自己的 AI 客户端（如 Claude Code）读取世界、为你提出建造或购买方案，你在网页上确认后才执行。本地适配器 `town-mcp` 用 `just mcp-build` 构建，凭据只存在系统钥匙串里；游戏服务器不调用任何模型。安装、登录、在 Claude Code 里配置与撤销见 [连接你自己的 AI](docs/connect-ai.md)。
 
+5. 找回登录 / GitHub 登录（可选）：注册 OAuth App、配置环境变量、运营发登录链接见 [GitHub 登录与找回](docs/github-login.md)。
+
+   ```bash
+   just login-link 3   # 为玩家 3 生成一次性登录链接
+   ```
+
 **检查**（与 CI 相同）：
 
 ```bash
@@ -57,7 +63,8 @@ just db && just test-db   # 连真实 PostgreSQL 的测试
 | `TOWN_ADDR` | `127.0.0.1:8080` | 监听地址 |
 | `TOWN_WEB_DIR` | `apps/web/dist` | 网页构建产物 |
 | `TOWN_MAP_SEED` | `20261218` | 世界地图种子，只在首次建世界时写入 |
-| `TOWN_PUBLIC_URL` | `http://{TOWN_ADDR}` | 生成邀请链接用的地址 |
+| `TOWN_PUBLIC_URL` | `http://{TOWN_ADDR}` | 生成邀请链接和 GitHub 回调地址用的地址 |
+| `TOWN_GITHUB_CLIENT_ID`、`TOWN_GITHUB_CLIENT_SECRET` | 无 | GitHub 登录，两个都设了才启用，见 [GitHub 登录与找回](docs/github-login.md) |
 
 | 路径 | 说明 |
 |---|---|
@@ -90,9 +97,13 @@ UI 字体为 Fusion Pixel（SIL OFL 1.1），位于 `apps/web/public/fonts/fusio
 | M2 · 第一笔生意 | 互访、背包、结算、补货、调价、每日委托、演练 | T03–T05。两个会话复现 45 / 95 / 4 的结果 |
 | M3 · 留下痕迹 | 镇志、离线摘要、手记、签名簿、举报屏蔽、节点回放、重连 | T07–T09。能从纪念品回访并查首笔成交 |
 | M4 · 自带 AI | 本地 MCP 适配器、凭据管理、方案预览和批准、撤销、连接说明 | T06、T10，补测 T08。AI 提案和手动操作结果一致 |
-| M5 · 邀请试玩准备 | 像素美术、移动端、故障恢复、玩法观察表 | T01–T12 回归，复查 D1 结论。提供双人演示，不自动部署或邀请外部人员 |
+| M5a · 账号 | GitHub 登录、绑定、用 GitHub 入驻、运营一次性登录链接 | m5a.rs 集成测试加浏览器找回验证；真实 GitHub 往返由作者注册 OAuth App 后验收 |
+| M5b · 共建地基 | 素材规范、提示词与校验模块、PR 自动检查、命令行发奖 `town-server award` 与审计 | 原 M5 的 T01–T12 回归、复查 D1、双人演示并入这里的过关条件；像素美术、移动端、故障恢复、玩法观察表移到 M5b / M6 |
+| M6 · 生存与任务 | 角色三状态、食物商店、官方任务与每日上限、经济面板 | 见共建方案 §11，规格另写 |
+| M7 · 玩家新玩法 | 事件与玩法的扩展接口（碰不到账本）、软奖励、AI 初审流水线 | 见共建方案 §11，规格另写 |
+| M8 · Steam | 接入与发行 | 见 [开源与 Steam](docs/release.md) |
 
-Steam 接入和发行另立里程碑，见第三份文档 T14–T16。
+M5 起的路线按[共建方案](docs/superpowers/specs/2026-12-19-co-creation-design.md)调整（§10–§11）。Steam 接入和发行见第三份文档 T14–T16。
 
 从 M1 就要写入关键事件，避免 M3 追补历史。每阶段先写可复现的失败测试，再实现，交付启动步骤、修改清单、测试结果、画面证据和已知限制。不得把模拟结果算作真人试玩。
 
