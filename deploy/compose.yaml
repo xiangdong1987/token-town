@@ -1,4 +1,6 @@
-# Token Town 服务部署：town-server（含网页）+ Caddy（自动 HTTPS）。
+# Token Town 服务部署：town-server（含网页），只监听本机 127.0.0.1:8092。
+# 对外 HTTPS 二选一：宿主机已有 nginx 时用 deploy/nginx/ 的模板反代；
+# 否则在 .env 里设 COMPOSE_PROFILES=caddy，启用下面自带的 Caddy（自动证书）。
 # 数据库不在这个栈里：PostgreSQL 是单独的栈 deploy/postgres（token-town-postgres），
 # 两者通过它创建的共享 docker 网络连接（默认 town-net）。先起数据库栈，详见 docs/deploy.md。
 # 密钥放在同目录的 .env（不提交，模板见 env.example）。
@@ -26,10 +28,13 @@ services:
     networks:
       - default
       - db
-    # 不对外开放端口，由 caddy 反向代理。
+    # 只监听本机，由宿主机 nginx 或下面的 caddy 反向代理。
+    ports:
+      - "127.0.0.1:${TOWN_HOST_PORT:-8092}:8080"
 
   caddy:
     image: caddy:2-alpine
+    profiles: ["caddy"]
     restart: unless-stopped
     depends_on:
       - server

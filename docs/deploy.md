@@ -7,13 +7,15 @@
 | 栈 | 文件 | 内容 |
 |---|---|---|
 | `token-town-postgres` | `deploy/postgres/compose.yaml` | PostgreSQL 17，容器名 `town-db`，数据卷 `town-db-data`。升级、重启服务都不碰它 |
-| `token-town` | `deploy/compose.yaml` | town-server（同时托管网页）+ Caddy（自动 HTTPS）。镜像由仓库根目录的 `Dockerfile` 构建 |
+| `token-town` | `deploy/compose.yaml` | town-server（同时托管网页），只监听 `127.0.0.1:8092`；可选自带 Caddy。镜像由仓库根目录的 `Dockerfile` 构建 |
 
-数据库栈创建一个共享的 docker 网络 `town-net`，服务栈里只有 server 加入它。数据库不映射任何宿主端口，外网、宿主机上的其他程序和 Caddy 都连不到它。
+数据库栈创建一个共享的 docker 网络 `town-net`，服务栈里只有 server 加入它。数据库不映射任何宿主端口，外网和宿主机上的其他程序都连不到它。
+
+对外 HTTPS 由宿主机上已有的 nginx + certbot 反代到 `127.0.0.1:8092`（推荐，和同机其他站点一致）；宿主机 80/443 空闲时，也可以启用服务栈自带的 Caddy，见「三、对外 HTTPS」。
 
 ```
-浏览器 ──HTTPS──> caddy :443 ──> server :8080 ──town-net──> town-db :5432
-                 └─────── 栈 token-town ──────┘             └ 栈 token-town-postgres ┘
+浏览器 ──HTTPS──> nginx :443 ──> 127.0.0.1:8092 → server ──town-net──> town-db :5432
+                 （宿主机）        └── 栈 token-town ──┘              └ 栈 token-town-postgres ┘
 ```
 
 服务器从不调用 AI 模型，也不需要任何模型密钥。
@@ -23,15 +25,13 @@
 - 一台 Linux 服务器（x86_64 或 arm64），建议 2 GB 内存以上：在服务器上编译 Rust 时内存不够会失败，见「在本机构建镜像」。
 - Docker Engine 24 以上，带 `docker compose` 插件。
 - 一个域名，A（或 AAAA）记录指向服务器公网 IP。
-- 防火墙放行 TCP 80、443（Let's Encrypt 验证和 HTTP→HTTPS 跳转要用 80），可选 UDP 443（HTTP/3）。5432 和 8080 不对外。
+- 防火墙放行 TCP 80、443（Let's Encrypt 验证和 HTTP→HTTPS 跳转要用 80），可选 UDP 443（HTTP/3）。5432 和 8092 不对外。
 
 ## 为什么必须 HTTPS 和固定域名
 
 - 登录状态放在 cookie 里，走公网必须加密，否则会话令牌可被截获。
 - GitHub 登录的回调地址是 `<TOWN_PUBLIC_URL>/auth/github/callback`，必须与 OAuth App 里登记的完全一致，换域名就要改 App。
 - `TOWN_PUBLIC_URL` 是玩家在浏览器里看到的站点地址，邀请链接和一次性登录链接也用它拼出。compose 默认取 `https://<TOWN_DOMAIN>`，一般不用单独设。末尾不要带 `/`。
-
-Caddy 会在第一次收到请求前自动申请证书并定期续期，证书存在 `caddy-data` 卷里。
 
 ## 一、起数据库栈
 
@@ -91,6 +91,26 @@ curl -fsS https://<你的域名>/api/v1/health
 
 下文的命令都假设在仓库根目录执行。嫌 `-f deploy/compose.yaml` 太长，可以先 `cd deploy`，之后直接写 `docker compose ...`。
 
+## 三、对外 HTTPS
+
+### 用宿主机 nginx（推荐）
+
+模板在 `deploy/nginx/town.example.com`，已经处理好实时刷新用的 SSE 长连接（`/api/v1/stream` 不缓冲、超时 1 小时）。把文件名和 `server_name` 换成你的域名：
+
+```bash
+D=town.example.com
+sed "s/town.example.com/$D/g" deploy/nginx/town.example.com | sudo tee /etc/nginx/sites-available/$D >/dev/null
+sudo ln -s ../sites-available/$D /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d $D --redirect
+```
+
+certbot 会给站点补上 443 和 HTTP→HTTPS 跳转，并由 `certbot.timer` 自动续期。改了 `TOWN_HOST_PORT` 的话，模板里的 `8092` 也要跟着改。
+
+### 用自带的 Caddy（宿主机 80/443 空闲时）
+
+在 `deploy/.env` 里加 `COMPOSE_PROFILES=caddy`，再 `docker compose -f deploy/compose.yaml up -d`。Caddy 在第一次收到请求前自动申请证书并定期续期，证书存在 `caddy-data` 卷里。
+
 ## GitHub 登录（可选）
 
 1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App。
@@ -135,7 +155,7 @@ docker compose -f deploy/compose.yaml up -d --build
 docker image prune -f                              # 清理旧镜像
 ```
 
-只重建 server 和 caddy，数据库容器不动。新版本的数据库迁移在 server 启动时自动执行，执行完才开始监听，期间会有几十秒打不开。迁移只向前，回退代码前先用升级前的备份恢复数据库。
+只重建服务栈，数据库容器不动。新版本的数据库迁移在 server 启动时自动执行，执行完才开始监听，期间会有几十秒打不开。迁移只向前，回退代码前先用升级前的备份恢复数据库。
 
 ## 在本机构建镜像（服务器内存小时）
 
@@ -156,18 +176,18 @@ docker save token-town:latest | gzip | ssh <服务器> 'gunzip | docker load'
 deploy/backup.sh
 ```
 
-对 `town-db` 容器执行 `pg_dump`，在 `deploy/backups/` 生成 `town-日期-时间.dump`（自定义格式，权限 600），并删掉 14 天前的备份。用 `KEEP_DAYS=30` 改天数，容器名不是 `town-db` 时用 `TOWN_DB_CONTAINER=...`。该目录不提交。
+对 `town-db` 容器执行 `pg_dump`，生成 `town-日期-时间.dump`（自定义格式，权限 600），并删掉 14 天前的备份。默认放在 `deploy/backups/`（不提交），用 `BACKUP_DIR=/srv/token-town-postgres/backups` 换目录，`KEEP_DAYS=30` 改天数，容器名不是 `town-db` 时用 `TOWN_DB_CONTAINER=...`。
 
-每天凌晨 4 点自动备份，`crontab -e` 加一行（路径换成你的仓库位置）：
+每天 03:30 自动备份：用 root 的 cron（docker 需要 root 或 docker 组），新建 `/etc/cron.d/token-town-backup`（仓库路径按实际修改）：
 
 ```cron
-0 4 * * * /home/<用户>/token-town/deploy/backup.sh >> /home/<用户>/token-town/deploy/backups/backup.log 2>&1
+30 3 * * * root BACKUP_DIR=/srv/token-town-postgres/backups /opt/token-town/deploy/backup.sh >> /srv/token-town-postgres/backups/backup.log 2>&1
 ```
 
-备份只在同一台机器上不算真正的备份。定期把 `deploy/backups/` 拷到别处，例如在你自己电脑上：
+备份只在同一台机器上不算真正的备份。定期把备份目录拷到别处，例如在你自己电脑上：
 
 ```bash
-rsync -av <服务器>:token-town/deploy/backups/ ~/token-town-backups/
+rsync -av --rsync-path="sudo rsync" <服务器>:/srv/token-town-postgres/backups/ ~/token-town-backups/
 ```
 
 ### 恢复
@@ -177,7 +197,7 @@ rsync -av <服务器>:token-town/deploy/backups/ ~/token-town-backups/
 ```bash
 docker compose -f deploy/compose.yaml stop server
 docker exec -i town-db \
-  pg_restore -U town -d town --clean --if-exists --no-owner < deploy/backups/town-20261219-040000.dump
+  pg_restore -U town -d town --clean --if-exists --no-owner < /srv/token-town-postgres/backups/town-20261219-033000.dump
 docker compose -f deploy/compose.yaml start server
 ```
 
@@ -187,7 +207,8 @@ docker compose -f deploy/compose.yaml start server
 
 ```bash
 docker compose -f deploy/compose.yaml logs -f server           # 实时看服务端
-docker compose -f deploy/compose.yaml logs --since 1h caddy    # 证书、代理错误
+sudo tail -f /var/log/nginx/error.log                          # 反代错误（用 nginx 时）
+docker compose -f deploy/compose.yaml logs --since 1h caddy    # 证书、代理错误（用 Caddy 时）
 docker compose -f deploy/postgres/compose.yaml logs --since 1h   # 数据库
 ```
 
@@ -209,8 +230,9 @@ Docker 默认的 json-file 日志不会自动轮转。在 `/etc/docker/daemon.js
 |---|---|
 | `docker compose up` 报 `network town-net declared as external, but could not be found` | 先起数据库栈，网络由它创建 |
 | server 一直重启，日志里连不上数据库 | `docker ps` 看 `town-db` 是否 healthy；`docker network inspect town-net` 看两个容器是否都在；核对 `TOWN_DATABASE_URL` 的主机名和密码 |
-| 证书申请失败（caddy 日志里有 `challenge failed`） | 检查域名解析是否指向本机，80/443 是否被防火墙或云厂商安全组挡住，80 端口是否被别的程序占用 |
-| 服务器上已有 nginx 占着 80/443 | 去掉 compose 里的 caddy 服务，给 server 加 `ports: ["127.0.0.1:8080:8080"]`，在 nginx 里 `proxy_pass http://127.0.0.1:8080;`，证书由 nginx 负责 |
+| 证书申请失败（certbot 或 caddy 日志里有 `challenge failed`） | 检查域名解析是否指向本机，80/443 是否被防火墙或云厂商安全组挡住，80 端口是否被别的程序占用 |
+| 页面能打开但不实时刷新 | nginx 反代时 `/api/v1/stream` 要 `proxy_buffering off`，用 `deploy/nginx/` 的模板 |
+| `127.0.0.1:8092` 被占用 | 在 `deploy/.env` 设 `TOWN_HOST_PORT=其他端口`，nginx 站点里同步改 |
 | GitHub 登录报回调地址不匹配 | OAuth App 的回调地址必须是 `https://<TOWN_DOMAIN>/auth/github/callback`，与 `TOWN_PUBLIC_URL` 一致 |
 | 改了 `deploy/.env` 没生效 | 执行 `docker compose -f deploy/compose.yaml up -d`，compose 会重建配置变了的容器 |
 | 要改数据库密码 | 改 `deploy/postgres/.env` 不生效。先 `docker exec -it town-db psql -U town -d town -c "ALTER USER town PASSWORD '新密码'"`，再同步改两个 `.env`，最后服务栈 `up -d` |
