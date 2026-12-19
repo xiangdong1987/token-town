@@ -164,7 +164,7 @@ GitHub 仓库 Settings → Secrets and variables → Actions：secret `PORTAINER
 
 1. 确认当前提交是待发布的版本，在本地运行 `just check` 和 `just test-db`。推送标签后，CI 和镜像发布会并行启动。
 2. 选用未使用过的 `v主.次.修订` 版本号，例如运行 `git tag -a v0.2.0 -m v0.2.0`，再运行 `git push origin refs/tags/v0.2.0`。**推送标签即发版**。GitHub Release 的预发布选项不会阻止正式版本标签触发部署。
-3. 工作流推送镜像并调用 Portainer webhook，再轮询 `<SITE_URL>/api/v1/health`，等待 `version` 变成这次的提交号。新容器不健康时 Swarm 自动回滚。可在 GitHub 上为已有标签补充 Release 说明，不会重复部署。
+3. 工作流推送镜像并调用 Portainer webhook，再轮询 `<SITE_URL>/api/v1/health`，等待 `version` 变成这次的提交号。新容器不健康时 Swarm 自动回滚。同时自动创建同名的 GitHub Release，说明按上个版本以来合并的 PR 生成；已有同名 Release 时不覆盖。之后在 GitHub 上修改 Release 说明不会重复部署。
 
 需要回滚时，在 Portainer 中将服务镜像从 `latest` 切换到兼容当前数据库的旧版本标签并重新部署。恢复自动更新前将镜像切回 `latest`。
 
