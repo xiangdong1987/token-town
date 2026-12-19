@@ -12,6 +12,7 @@ use crate::auth::{Player, digest};
 use crate::error::{ApiError, ApiResult};
 use crate::{AppState, IslandChanged, Notice};
 
+mod design;
 mod economy;
 
 const MAX_KEY_LEN: usize = 128;
@@ -22,6 +23,13 @@ pub const PROPOSAL_KEY_PREFIX: &str = "proposal:";
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Command {
     Settle,
+    Redesign {
+        #[serde(rename = "islandId")]
+        island_id: i64,
+        #[serde(rename = "expectedVersion")]
+        expected_version: i64,
+        edit: town_core::design::Edit,
+    },
     Economy {
         #[serde(rename = "islandId")]
         island_id: i64,
@@ -39,9 +47,9 @@ enum Command {
     Buy {
         #[serde(rename = "listingId")]
         listing_id: i64,
-        /// 只用于提示：价格没变时版本不同（例如店主补了货）不阻止成交。
+        /// 报价必须包含最近一次店铺或商品改名，单纯补货不阻止成交。
         #[serde(rename = "expectedListingVersion")]
-        _expected_listing_version: i64,
+        expected_listing_version: i64,
         #[serde(rename = "expectedPrice")]
         expected_price: u32,
     },
@@ -157,6 +165,22 @@ pub async fn run(
     let command: Command = serde_json::from_value(body)
         .map_err(|e| ApiError::bad_request(format!("命令格式错误：{e}")))?;
     let (result, changed) = match command {
+        Command::Redesign {
+            island_id,
+            expected_version,
+            edit,
+        } => {
+            design::execute(
+                tx,
+                state,
+                player,
+                command_id,
+                island_id,
+                expected_version,
+                edit,
+            )
+            .await?
+        }
         Command::Economy { island_id, sale } => {
             let mut island = load_island(tx, state.world_id, island_id, true).await?;
             if island.owner_id != player.id {
@@ -195,8 +219,19 @@ pub async fn run(
         Command::Buy {
             listing_id,
             expected_price,
-            ..
-        } => buy(tx, state, player, command_id, listing_id, expected_price).await?,
+            expected_listing_version,
+        } => {
+            buy(
+                tx,
+                state,
+                player,
+                command_id,
+                listing_id,
+                expected_price,
+                expected_listing_version,
+            )
+            .await?
+        }
         Command::WriteNote {
             island_id,
             about_seq,
@@ -345,6 +380,7 @@ async fn claim_daily_command(
 
 /// 岛屿行与规则状态。
 pub struct LoadedIsland {
+    pub original_terrain: Terrain,
     pub id: i64,
     pub owner_id: i64,
     pub version: i64,
@@ -363,16 +399,23 @@ pub async fn load_island(
     lock: bool,
 ) -> ApiResult<LoadedIsland> {
     let sql = if lock {
-        "SELECT id, owner_id, version, terrain_v1 FROM islands WHERE id = $1 AND world_id = $2 FOR UPDATE"
+        "SELECT id, owner_id, version, terrain_v1, design FROM islands WHERE id = $1 AND world_id = $2 FOR UPDATE"
     } else {
-        "SELECT id, owner_id, version, terrain_v1 FROM islands WHERE id = $1 AND world_id = $2"
+        "SELECT id, owner_id, version, terrain_v1, design FROM islands WHERE id = $1 AND world_id = $2"
     };
-    let row: Option<(i64, i64, i64, String)> = sqlx::query_as(sql)
+    let row: Option<(
+        i64,
+        i64,
+        i64,
+        String,
+        sqlx::types::Json<town_core::design::Design>,
+    )> = sqlx::query_as(sql)
         .bind(island_id)
         .bind(world_id)
         .fetch_optional(&mut *conn)
         .await?;
-    let (id, owner_id, version, terrain_text) = row.ok_or_else(ApiError::island_not_found)?;
+    let (id, owner_id, version, terrain_text, sqlx::types::Json(design)) =
+        row.ok_or_else(ApiError::island_not_found)?;
     let terrain = Terrain::from_text(&terrain_text).ok_or_else(|| {
         ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -424,11 +467,18 @@ pub async fn load_island(
         None => None,
     };
 
+    let original_terrain = terrain.clone();
+    let mut terrain = terrain;
+    for &(x, y) in &design.river_changes {
+        terrain.toggle_river(x, y);
+    }
     Ok(LoadedIsland {
+        original_terrain,
         id,
         owner_id,
         version,
         state: IslandState {
+            design,
             terrain,
             buildings,
             listing,
@@ -638,6 +688,7 @@ async fn buy(
     command_id: i64,
     listing_id: i64,
     expected_price: u32,
+    expected_listing_version: i64,
 ) -> ApiResult<(Value, Changed)> {
     // 同世界：其他世界或不存在的商品一律 404
     let seller: Option<(i64, i64)> = sqlx::query_as(
@@ -724,6 +775,17 @@ async fn buy(
     let (Some(listing), Some((_, _, icon, _, _, shop_name))) = (listing, row) else {
         return Err(listing_not_found());
     };
+    let name_version: i64 = sqlx::query_scalar("SELECT name_version FROM listings WHERE id=$1")
+        .bind(listing_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if expected_listing_version < name_version {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "NAME_CHANGED",
+            "店名或商品名已变更，请重新确认",
+        ));
+    }
     let shop_name = shop_name.unwrap_or_default();
 
     let stock: i32 = sqlx::query_scalar(

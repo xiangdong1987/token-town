@@ -491,13 +491,16 @@ mod tests {
                 about_seq: 1,
             },
             E::MessageLeft { content_id: 1 },
+            E::Redesigned {
+                edit: town_core::design::Edit::Remove { x: 1, y: 2 },
+            },
             E::NpcSale {
                 quantity: 1,
                 price: 5,
                 stock: 2,
             },
         ];
-        let mut seen = [false; 11];
+        let mut seen = [false; 12];
         for e in &all {
             let i = match e {
                 E::Settled { .. } => 0,
@@ -511,6 +514,7 @@ mod tests {
                 E::NoteWritten { .. } => 8,
                 E::MessageLeft { .. } => 9,
                 E::NpcSale { .. } => 10,
+                E::Redesigned { .. } => 11,
             };
             seen[i] = true;
         }

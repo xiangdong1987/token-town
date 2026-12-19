@@ -1,3 +1,5 @@
+import { tint } from './design'
+import type { Island } from './api'
 // 岛屿地图。只负责绘制与把点击交给界面，不做任何规则判断。
 import Phaser from 'phaser'
 import type { Building, Kind } from './api'
@@ -15,6 +17,10 @@ export interface SceneView {
   replaying: boolean
   inStock: boolean
   npcSaleSeq?: number
+  paving?: Island['paving']
+  tones?: Island['tones']
+  designing?: string
+  selected?: string
   terrain: string[]
   buildings: Building[]
   /** 计划中、尚未确认的建筑，半透明显示 */
@@ -101,7 +107,7 @@ export class IslandScene extends Phaser.Scene {
       this.dragging = false
       if (!wasClick) return
       const point = cam.getWorldPoint(p.x, p.y)
-      if (!this.view.tool && this.residents.click(point.x, point.y)) return
+      if (!this.view.tool && !this.view.designing && this.residents.click(point.x, point.y)) return
       const t = viewToTile(p.x, p.y, cam)
       if (t) this.onTile(t.x, t.y)
     }
@@ -174,7 +180,7 @@ export class IslandScene extends Phaser.Scene {
     const key = `${Math.floor(time / 300)}:${Math.floor(time / 400)}`
     if (key !== this.animKey) {
       this.animKey = key
-      drawTerrain(this.ground, this.view.terrain, time)
+      drawTerrain(this.ground, this.view.terrain, time, this.view.paving)
     }
   }
 
@@ -189,7 +195,7 @@ export class IslandScene extends Phaser.Scene {
   private redraw() {
     this.focusOnce()
     this.animKey = ''
-    drawTerrain(this.ground, this.view.terrain, this.time.now)
+    drawTerrain(this.ground, this.view.terrain, this.time.now, this.view.paving)
     this.drawObjects()
     this.drawHover()
   }
@@ -231,6 +237,8 @@ export class IslandScene extends Phaser.Scene {
         const py = Math.round(top + TILE_H / 2)
         const img = this.add.image(px, py, key)
         img.setOrigin(a.x / img.width, a.y / img.height).setAlpha(alpha)
+        const tone = this.view.tones?.[`${b.x},${b.y}`]
+        if (tone) img.setTint(tint[tone])
         img.setDepth(10 + b.x + b.y)
         this.sprites.push(img)
         if (alpha === 1 && (b.kind === 'maple' || b.kind === 'fountain' || b.kind === 'lighthouse')) {
@@ -263,8 +271,12 @@ export class IslandScene extends Phaser.Scene {
     if (!g) return
     g.clear()
     const h = this.hover
-    if (!h || !this.view.tool) return
-    const ok = this.tile(h.x, h.y) === '.' && !this.occupied(h.x, h.y)
+    const mode = this.view.designing
+    if (!h || (!this.view.tool && (!mode || mode === 'rename'))) return
+    const occupied = this.occupied(h.x, h.y)
+    const ok = mode === 'river' ? this.tile(h.x, h.y) !== '~' && !occupied
+      : this.tile(h.x, h.y) === '.' && (mode === 'pave' || (mode === 'move' && this.view.selected)
+      || (mode ? occupied : !occupied))
     const { cx, top } = tileTop(h.x, h.y)
     g.fillStyle(ok ? 0xffffff : 0x2b2b2b, 1)
     for (let row = 0; row < TILE_H; row++) {

@@ -110,6 +110,16 @@ impl Terrain {
         Some(self.tiles[y as usize * SIZE as usize + x as usize])
     }
 
+    /// 仅反转岛内水陆。原始 terrain_v1 保持不变，供历史回放使用。
+    pub fn toggle_river(&mut self, x: u8, y: u8) {
+        let next = match self.tile(x, y) {
+            Some(Tile::Grass) => Tile::River,
+            Some(Tile::River) => Tile::Grass,
+            _ => return,
+        };
+        self.tiles[usize::from(y) * usize::from(SIZE) + usize::from(x)] = next;
+    }
+
     pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
         self.tiles.iter().copied()
     }

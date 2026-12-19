@@ -86,7 +86,7 @@ impl Body {
                 "expectedVersion": expected_version,
                 "actions": actions,
             }),
-            // 商品版本只用于提示，执行时不检查；价格才是成交条件。
+            // 确认时从保存的预览填入商品版本，防止改名后按旧报价成交。
             Body::Buy {
                 listing_id,
                 expected_price,
@@ -494,7 +494,15 @@ pub async fn confirm(
     let key = format!("{PROPOSAL_KEY_PREFIX}{id}");
     let mut sp = (&mut *tx).begin().await?;
     // 释放保存点之前复核花费上限；超出与其他业务失败一样回滚执行部分。
-    let outcome = match commands::run(&mut sp, &state, &player, &key, proposal.command()).await {
+    let mut command = proposal.command();
+    if matches!(proposal, Body::Buy { .. }) {
+        let preview: Value = sqlx::query_scalar("SELECT preview FROM proposals WHERE id=$1")
+            .bind(id)
+            .fetch_one(&mut *sp)
+            .await?;
+        command["expectedListingVersion"] = preview["listingVersion"].clone();
+    }
+    let outcome = match commands::run(&mut sp, &state, &player, &key, command).await {
         Ok((result, _)) if let Some(e) = proposal.over_budget(&result) => Err(e),
         other => other,
     };

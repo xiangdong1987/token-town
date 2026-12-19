@@ -8,6 +8,9 @@ pub fn replay(terrain: Terrain, events: &[EventPayload]) -> IslandState {
     let mut state = IslandState::new(terrain);
     for e in events {
         match e {
+            EventPayload::Redesigned { edit } => {
+                let _ = state.redesign(edit);
+            }
             EventPayload::Built { kind, x, y, name } => state.buildings.push(Building {
                 kind: *kind,
                 x: *x,

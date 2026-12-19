@@ -27,6 +27,8 @@ import { type RehearsalStep, rehearse } from '../rehearsal'
 import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
 import type { AuthNotice } from '../auth'
 import AccountPanel from './AccountPanel.vue'
+import DesignPanel from './DesignPanel.vue'
+import { previewDesign } from '../design'
 import EconomyPanel from './EconomyPanel.vue'
 import { useEconomy } from '../economy'
 import AgentPanel from './AgentPanel.vue'
@@ -53,7 +55,7 @@ const emit = defineEmits<{ navigate: [islandId: number]; refreshMe: [] }>()
 const island = ref<Island | null>(null)
 const events = ref<IslandEvent[]>([])
 const directory = ref<IslandSummary[]>([])
-type Panel = 'economy' | 'build' | 'history' | 'world' | 'bag' | 'guestbook' | 'ai'
+type Panel = 'design' | 'economy' | 'build' | 'history' | 'world' | 'bag' | 'guestbook' | 'ai'
 const panel = ref<Panel>('build')
 const worldTab = ref<'islands' | 'chronicle'>('islands')
 // 窄屏默认收起抽屉，点工具栏再展开
@@ -200,7 +202,7 @@ async function loadDirectory() {
 watch(
   () => props.islandId,
   () => {
-    if (panel.value === 'economy') panel.value = 'build'
+    if (panel.value === 'economy' || panel.value === 'design') panel.value = 'build'
     clearDraft()
     tool.value = null
     buyOpen.value = false
@@ -286,12 +288,20 @@ const errorTile = computed(() => {
   return a?.type === 'build' ? { x: a.x, y: a.y } : null
 })
 
+const designer = ref<InstanceType<typeof DesignPanel>>()
+function refreshDesign(message?: string) {
+  if (message) notice.value = message
+  emit('refreshMe')
+  void load()
+}
+
 const sceneView = computed(() => ({
   replaying: replaying.value,
   npcSaleSeq: replaying.value ? 0 : events.value.reduce((seq, e) => e.payload.type === 'npc_sale' ? e.seq : seq, 0),
   inStock: (view.value?.shop?.listing?.stock ?? 0) > 0,
-  terrain: view.value?.terrain ?? [],
-  buildings: view.value?.buildings ?? [],
+  ...(view.value ? previewDesign(view.value, designer.value?.edit) : { buildings: [], terrain: [] }),
+  designing: designer.value?.mode,
+  selected: designer.value?.source,
   draft: replaying.value ? [] : [...draftBuildings.value, ...proposalPreview.value],
   tool: isOwner.value && canWrite.value ? tool.value : null,
   errorTile: replaying.value ? null : errorTile.value,
@@ -329,7 +339,9 @@ async function runPreview() {
 }
 
 function onTile(x: number, y: number) {
-  if (!isOwner.value || !canWrite.value || !tool.value) return
+  if (!isOwner.value || !canWrite.value) return
+  if (designer.value) return designer.value.tile(x, y)
+  if (!tool.value) return
   // 方案面板打开时地图上是 AI 的预览，不接受玩家放置
   if (drawerOpen.value && panel.value === 'ai') return
   if (tool.value === 'shop' && !shopName.value.trim()) {
@@ -448,6 +460,11 @@ function nextRehearsalStep() {
 function openPanel(p: Panel) {
   drawerOpen.value = !(drawerOpen.value && panel.value === p)
   panel.value = p
+  if (p === 'design') {
+    tool.value = null
+    notice.value = ''
+    refreshDesign()
+  }
   if (p === 'history' && drawerOpen.value) void load()
   if (p === 'economy' && drawerOpen.value) void sync()
 }
@@ -461,7 +478,7 @@ async function enterReplay(seq: number) {
     if (id !== props.islandId) return
     replayIsland.value = r
     replaySeq.value = seq
-    if (panel.value === 'economy') panel.value = 'build'
+    if (panel.value === 'economy' || panel.value === 'design') panel.value = 'build'
     clearDraft()
     tool.value = null
     buyOpen.value = false
@@ -704,7 +721,7 @@ async function copyLink() {
         data-testid="open-account"
         @click="accountOpen = true"
       >
-        <span class="owner">{{ island ? `${island.owner.nickname} 的岛` : '加载中…' }}</span>
+        <span class="owner">{{ view ? view.townName ?? `${view.owner.nickname} 的岛` : '加载中…' }}</span>
         <span v-if="island && !isOwner" class="tag">访客</span>
         <small>世界第 {{ me.worldDay }} 天 · <span class="me">👤 {{ me.player.nickname }}</span></small>
       </button>
@@ -737,10 +754,12 @@ async function copyLink() {
     <aside v-if="view && drawerOpen" ref="drawerEl" class="pixel-box drawer">
       <button class="close" aria-label="收起面板" @click="drawerOpen = false">×</button>
 
+      <DesignPanel v-if="panel === 'design' && economyId && island" ref="designer" :island="island" :day="me.worldDay"
+        @back="openPanel('build')" @refresh="refreshDesign()" @saved="refreshDesign" />
       <EconomyPanel v-if="panel === 'economy' && economyId" :data="economy" :busy="trading"
         :message="receipt" :error="tradeError" :retry="retry?.sale" :buildings="view.buildings"
         :seconds="Math.max(0, Math.ceil((due - nowMs) / 1000))" @sync="sync" />
-      <div v-if="view.shop && panel !== 'economy'" class="shop" :class="{ past: replaying }">
+      <div v-if="view.shop && panel !== 'economy' && panel !== 'design'" class="shop" :class="{ past: replaying }">
         <h3 class="shop-name" :title="view.shop.name ?? ''">{{ view.shop.name }}</h3>
         <p class="muted">主人 {{ view.owner.nickname }}<template v-if="replaying"> · 第 {{ replaySeq }} 条时</template></p>
         <div v-if="view.shop.listing" class="listing">
@@ -794,6 +813,8 @@ async function copyLink() {
       <p v-if="panel === 'build' && isOwner && !canWrite" class="muted">回放中只能看，回到现在才能建造。</p>
       <section v-if="panel === 'build' && isOwner && canWrite">
         <h3>建造</h3>
+        <button class="btn ghost redesign" :disabled="!!draft.length" @click="openPanel('design')">改造建筑 · 铺地 · 河道 · 改名</button>
+        <p v-if="draft.length" class="muted">确认或清空建造计划后可以改造。</p>
         <div class="items">
           <button
             v-for="k in BUILD_KINDS"
@@ -953,8 +974,8 @@ async function copyLink() {
         </div>
         <ul v-if="worldTab === 'islands'" class="list">
           <li v-for="s in directory" :key="s.id">
-            <button class="link" @click="emit('navigate', s.id)">{{ s.ownerNickname }} 的岛</button><br />
-            <span class="muted">{{ s.shopName ?? '还没开店' }}</span>
+            <button class="link" @click="emit('navigate', s.id)">{{ s.townName ?? (s.ownerNickname + ' 的岛') }}</button><br />
+            <span class="muted">{{ s.townName ? s.ownerNickname + ' · ' : '' }}{{ s.shopName ?? '还没开店' }}</span>
           </li>
         </ul>
         <ChroniclePanel v-else @navigate="(id) => emit('navigate', id)" />
@@ -1024,6 +1045,7 @@ async function copyLink() {
 .shop-name { margin: 0 40px 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--btn); }
 .shop p { margin: 4px 0; }
 
+.redesign { margin: 4px 3px 14px; width: calc(100% - 6px); }
 .items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
 .item {
   white-space: nowrap; font-size: 12px; text-align: center; padding: 8px 4px 6px; color: var(--ink);

@@ -1,3 +1,4 @@
+import type { Surface } from './generated/Surface'
 // 像素地形绘制：移植自界面草图（菱形逐行、沙滩、土坡、草丛、小花、河面亮纹、海面闪光）。
 import type Phaser from 'phaser'
 import { MAP_SIZE, ORIGIN_X, ORIGIN_Y, TILE_H, TILE_W, WORLD_H, WORLD_W } from './iso'
@@ -58,8 +59,33 @@ function diamond(g: Phaser.GameObjects.Graphics, cx: number, top: number, color:
   }
 }
 
+const palette = {
+  stone: [0x78838b, 0xb9c4c5, 0xd7dedd],
+  brick: [0x9e5746, 0xd78564, 0xf3b080],
+  wood: [0x805038, 0xb37b48, 0xe7b777],
+  sand: [0xe3bd80, 0xeed4a1, 0xffe6af],
+}
+
+function pave(g: Phaser.GameObjects.Graphics, cx: number, top: number, surface: Exclude<Surface, 'natural'>, hash: number) {
+  const [joint, face, edge] = palette[surface]
+  diamond(g, cx, top, face)
+  // 以地块中心为原点，把屏幕像素投回两条等距轴，拼接相邻地砖的灰缝。
+  for (let row = 0; row < TILE_H; row++) {
+    const half = rowWidth(row) / 2
+    for (let dx = -half; dx < half; dx++) {
+      const u = dx + row * 2 + 32, v = row * 2 - dx + 32
+      const grain = (hash + row * 137 + dx * 73) % 61
+      const seam = surface === 'wood' ? v % 8 < 2 || u % 32 === 0
+        : surface === 'sand' ? grain === 0
+        : v % 8 < 2 || (u + 8 * Math.floor(v / 8)) % 16 < 2
+      const highlight = surface === 'sand' ? grain === 1 : v % 8 === 2
+      if (seam || highlight) g.fillStyle(seam ? joint : edge, 1).fillRect(cx + dx, top + row, 1, 1)
+    }
+  }
+}
+
 /** 整座岛的地形。t 为毫秒时间，驱动河面亮纹与海面闪光。 */
-export function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: string[], t: number): void {
+export function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: string[], t: number, paving?: Record<string, Surface>): void {
   g.clear()
   // 海面闪光
   const rs = rng(3)
@@ -80,7 +106,10 @@ export function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: string[], t
         g.fillStyle(C.dirt, 1); g.fillRect(cx - 16, top + 8, 32, 8)
         g.fillStyle(C.dirtDark, 1); g.fillRect(cx, top + 8, 16, 8)
       }
-      if (k === '=') {
+      const surface = paving?.[`${x},${y}`]
+      if (k === '.' && surface && surface !== 'natural') {
+        pave(g, cx, top, surface, tileHash(x, y))
+      } else if (k === '=') {
         diamond(g, cx, top, C.river)
         if ((y + Math.floor(t / 400)) % 3 === 0) { g.fillStyle(C.riverLight, 1); g.fillRect(cx - 6, top + 6, 8, 2) }
       } else if (isBeach(terrain, x, y)) {

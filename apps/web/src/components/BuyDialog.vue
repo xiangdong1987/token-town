@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 购买确认框（游戏设计 §3）：写明卖家、单价、数量 1、总价。
 // 幂等键与请求参数在框打开时定下，直到成交或玩家关闭；网络中断可用同一键、同一参数再点。
-// 只有 PRICE_CHANGED 会按新价重新取参数并换新键，让玩家再确认一次。
+// 价格或名称变化时重新取参数并换新键，让玩家再确认一次。
 import { computed, ref } from 'vue'
 import { ApiError, type BuyResult, type Island, api, newKey } from '../api'
 import { ICON_URL } from '../sprites'
@@ -70,6 +70,7 @@ async function onError(e: unknown, old: Offer) {
     return
   }
   switch (e.code) {
+    case 'NAME_CHANGED':
     case 'PRICE_CHANGED': {
       const fresh = await props.reload()
       const next = fresh ? offerOf(fresh) : null
@@ -81,7 +82,7 @@ async function onError(e: unknown, old: Offer) {
       }
       offer.value = next
       key.value = newKey()
-      reason.value = `价格变了：${old.price} 币 → ${next.price} 币，请按新价再确认一次`
+      reason.value = e.code === 'NAME_CHANGED' ? e.message : `价格变了：${old.price} 币 → ${next.price} 币，请按新价再确认一次`
       if ((fresh?.shop?.listing?.stock ?? 0) < 1) {
         blocked.value = true
         reason.value = '已售罄'
