@@ -55,7 +55,7 @@ just check
 just db && just test-db   # 连真实 PostgreSQL 的测试
 ```
 
-CI 在 PR 上只跑 Ubuntu 一轮（格式、clippy、测试、数据库测试、前端）；推送 `v*` 发版标签或在 Actions 页面手动运行时，Rust 检查在 Ubuntu、Windows、macOS 三个系统上各跑一遍。
+只有推送新的正式版本标签（如 `v0.1.1`）才会启动 CI 和镜像发布。Rust 检查覆盖 Ubuntu、Windows、macOS。分支推送、PR 和单独发布 Release 都不会触发工作流。发版前请在本地运行 `just check` 和 `just test-db`。详见[发版与回滚](docs/deploy.md#发版与回滚)。
 
 `cargo test` 会把 Rust 里的动作、建筑、事件类型导出到 `apps/web/src/generated`，CI 会检查它与 Rust 一致。前端开发可用 `just web-dev`（http://127.0.0.1:5180，`/api` 转给 8080）。
 
