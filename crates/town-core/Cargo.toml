@@ -24,5 +24,7 @@ town-assets = { path = "../town-assets" }
 
 [dev-dependencies]
 serde_json = "1.0.157"
+# 重名检查测试另读仓库里真实的 contrib/。
+town-assets = { path = "../town-assets" }
 # 自引用：本 crate 的测试总是带上样例素材。
 town-core = { path = ".", features = ["contrib-fixtures"] }

@@ -189,6 +189,29 @@ mod tests {
                 a.id
             );
         }
+
+        // 测试总是开着样例素材，所以另读一次仓库里真实的 contrib/：PR 检查靠这条测试守住重名规则。
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contrib");
+        let entries = town_assets::load(&dir).unwrap_or_else(|findings| {
+            let msg: Vec<String> = findings
+                .iter()
+                .map(|f| format!("{}：{} {:?}", f.rule, f.message, f.details))
+                .collect();
+            panic!("读取 {} 失败：\n{}", dir.display(), msg.join("\n"))
+        });
+        for e in &entries {
+            assert_ne!(e.id, "unknown", "{:?} 素材 id「unknown」是保留字", e.kind);
+            let builtins = match e.kind {
+                town_assets::AssetKind::Decor => &kinds,
+                town_assets::AssetKind::Icon => &icons,
+            };
+            assert!(
+                !builtins.contains(&e.id),
+                "contrib/ 里的 {:?} 素材 id「{}」与内置名字重名",
+                e.kind,
+                e.id
+            );
+        }
     }
 
     #[test]

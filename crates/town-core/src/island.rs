@@ -107,7 +107,28 @@ impl Icon {
     fn retired(self) -> bool {
         match self {
             Icon::Contrib(i) => i.asset().retired,
-            _ => false,
+            Icon::Coffee
+            | Icon::Tea
+            | Icon::Cake
+            | Icon::Bread
+            | Icon::Flower
+            | Icon::Gift
+            | Icon::Apple
+            | Icon::Pumpkin
+            | Icon::Cherries
+            | Icon::Mushroom
+            | Icon::Croissant
+            | Icon::Donut
+            | Icon::Cookie
+            | Icon::Pancakes
+            | Icon::Honey
+            | Icon::Jam
+            | Icon::Milk
+            | Icon::Juice
+            | Icon::Lantern
+            | Icon::Letter
+            | Icon::Book
+            | Icon::Sprout => false,
         }
     }
 }
