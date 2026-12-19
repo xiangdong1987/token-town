@@ -16,7 +16,7 @@ const buildings = [
   at('greenhouse', 20, 17), at('lamp', 16, 19), at('tree', 11, 18),
   at('gazebo', 16, 21), at('well', 18, 19), at('barn', 20, 14),
   at('tree', 11, 15), at('tree', 19, 12), at('tree', 21, 16), at('tree', 22, 14),
-  at('lamp', 19, 16), at('planter', 13, 19),
+  at('lamp', 19, 16), at('planter', 13, 19), at('launchpad', 18, 16),
 ]
 const terrain = Array.from({ length: 32 }, (_, y) => Array.from({ length: 32 }, (_, x) => {
   const u = x - y, v = x + y - 32
@@ -54,6 +54,8 @@ function center() {
   const b = buildings.find(b => b.kind === focus)
   const { sx, sy } = b ? tileToScreen(b.x, b.y) : tileToScreen(17, 15)
   const zoom = Math.min(innerWidth / 530, innerHeight / 255)
+  // 发射台：镜头拉远一点、上移，留出火箭升空的高度。
+  if (focus === 'launchpad' && b) return void scene.cameras.main.setZoom(Math.max(2, Math.min(3, Math.floor(innerHeight / 250)))).centerOn(sx, sy - 70)
   scene.cameras.main.setZoom(focus === 'fishstall' ? Math.max(2, Math.min(5, Math.floor(innerWidth / 234))) : b ? Math.max(4, Math.min(7, Math.floor(innerWidth / 135))) : Math.max(1.5, Math.round(zoom)))
     .centerOn(sx, sy - 8)
 }

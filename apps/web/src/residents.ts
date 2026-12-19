@@ -8,6 +8,7 @@ const roles = {
   desk: 'programmer', studio: 'programmer', fountain: 'resident', fruitstall: 'farmer',
   mailbox: 'postman', maple: 'traveler', signpost: 'traveler', mushrooms: 'gardener',
   lighthouse: 'traveler', boathouse: 'fisher', fishstall: 'fisher', fishcrate: 'fisher', lifebuoy: 'traveler',
+  launchpad: 'programmer',
 } as const satisfies Record<BuiltinKind, string>
 
 export const RESIDENTS = [...new Set(Object.values(roles))]

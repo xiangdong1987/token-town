@@ -439,7 +439,8 @@ fn buildable(kind: Kind) -> bool {
         | Kind::Boathouse
         | Kind::Fishstall
         | Kind::Fishcrate
-        | Kind::Lifebuoy => true,
+        | Kind::Lifebuoy
+        | Kind::Launchpad => true,
     }
 }
 

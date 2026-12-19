@@ -4,6 +4,7 @@ import type { Surface } from './generated/Surface'
 import type { Tone } from './generated/Tone'
 import type { Economy, Sale } from './economy'
 import { errorMessage } from './errors'
+import { parseArtifactState } from './artifacts'
 // 与 town-server 的契约。动作、建筑、事件类型由 Rust 生成（src/generated）。
 import type { Action } from './generated/Action'
 import type { Building } from './generated/Building'
@@ -204,6 +205,44 @@ export interface NoteProposalPreview {
   text: string
 }
 
+/** 作品格式：PNG 为纯 base64，其余为 UTF-8 文本。 */
+export type ArtifactFormat = 'png' | 'markdown' | 'html'
+
+/** 公开展出的作品（GET /islands/{id}/artifact）。x、y 是展位工作室的坐标。 */
+export interface Artifact {
+  title: string
+  description: string
+  format: ArtifactFormat
+  content: string
+  x: number
+  y: number
+}
+
+/** 展位当前状态：revision 从 0 起，发布 / 撤展 / 拆掉最后一栋工作室时递增；空展位 artifact 为 null。 */
+export interface ArtifactState {
+  revision: number
+  artifact: Artifact | null
+}
+
+/** 作品提案的预览：展位坐标、字节数、将被替换的旧标题（空展位为 null）。 */
+export interface ArtifactProposalPreview {
+  x: number
+  y: number
+  bytes: number
+  previousTitle: string | null
+}
+
+export interface ArtifactProposalPayload {
+  kind: 'artifact'
+  islandId: number
+  expectedVersion: number
+  expectedRevision: number
+  title: string
+  description: string
+  format: ArtifactFormat
+  content: string
+}
+
 interface ProposalBase {
   id: number
   status: ProposalStatus
@@ -231,6 +270,7 @@ export type Proposal = ProposalBase &
         payload: { kind: 'redesign'; islandId: number; expectedVersion: number; edit: Edit }
         preview: RedesignProposalPreview
       }
+    | { kind: 'artifact'; payload: ArtifactProposalPayload; preview: ArtifactProposalPreview }
   )
 
 export class ApiError extends Error {
@@ -245,7 +285,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, key?: string): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, key?: string, cache?: RequestCache): Promise<T> {
   const headers: Record<string, string> = {}
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (key) headers['Idempotency-Key'] = key
@@ -254,6 +294,7 @@ async function request<T>(method: string, path: string, body?: unknown, key?: st
     headers,
     credentials: 'same-origin',
     body: body === undefined ? undefined : JSON.stringify(body),
+    ...(cache ? { cache } : {}),
   })
   const data = await res.json().catch(() => null)
   if (!res.ok) {
@@ -322,6 +363,14 @@ export const api = {
   confirmProposal: (id: number, digest: string) =>
     request<{ status: 'confirmed'; result: unknown }>('POST', `/proposals/${id}/confirm`, { digest }),
   rejectProposal: (id: number) => request<{ status: string }>('POST', `/proposals/${id}/reject`),
+  /** 岛上当前展出的作品；不经浏览器缓存。响应形状不对按读取失败处理。 */
+  artifact: async (islandId: number) =>
+    parseArtifactState(await request<unknown>('GET', `/islands/${islandId}/artifact`, undefined, undefined, 'no-store')),
+  /** 岛主撤展；expectedRevision 为网页显示的版本。 */
+  withdrawArtifact: async (islandId: number, expectedRevision: number) =>
+    parseArtifactState(
+      await request<unknown>('POST', `/islands/${islandId}/artifact/withdraw`, { expectedRevision }, undefined, 'no-store'),
+    ),
 }
 
 /** 一页岛史的条数上限（与服务端一致）。 */

@@ -23,7 +23,10 @@ import { paintBuilding } from '../buildingArt'
 import { CONTRIB_ICONS, bylineOf } from '../contrib'
 import { describeEvent, findSoldSeq, historyRows, kindName, replayNodes } from '../events'
 import { fullLabel, iconLabel, infoSignFor, bylineText } from '../labels'
-import { describeAction, proposalBuildings, unexpired } from '../proposals'
+import { artifactDrafts, describeAction, formatName, proposalBuildings, proposalErrorText, unexpired } from '../proposals'
+import type { ArtifactState } from '../api'
+import { ArtifactFeed, FORMAT_ICON, artifactSigns, exhibitSite } from '../artifacts'
+import ArtifactDialog from './ArtifactDialog.vue'
 import { type RehearsalStep, rehearse } from '../rehearsal'
 import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
 import type { AuthNotice } from '../auth'
@@ -58,7 +61,7 @@ const emit = defineEmits<{ navigate: [islandId: number]; refreshMe: [] }>()
 
 const island = ref<Island | null>(null)
 const events = ref<IslandEvent[]>([])
-type Panel = 'design' | 'economy' | 'build' | 'history' | 'bag' | 'guestbook' | 'ai'
+type Panel = 'design' | 'economy' | 'build' | 'history' | 'bag' | 'guestbook' | 'ai' | 'studio'
 /** 全屏大世界地图是否打开。 */
 const worldOpen = ref(false)
 const panel = ref<Panel>('build')
@@ -170,6 +173,18 @@ let proposalGen = 0
 /** 各岛已持有的版本：挡住乱序到达的旧通知。 */
 const versions = new VersionTracker()
 
+// 岛上作品：当前展品（只认最新一次、属于当前岛、版本不倒退的读取结果）与作品卡
+const artifactState = ref<ArtifactState | null>(null)
+const artifactIsland = ref<number | null>(null)
+const artifactError = ref('')
+const artifactFeed = new ArtifactFeed()
+/** 打开的作品卡：公开版，或某份草稿（提案编号）。 */
+const card = ref<{ mode: 'public' } | { mode: 'draft'; id: number } | null>(null)
+const cardBusy = ref(false)
+const cardError = ref('')
+const withdrawAsk = ref(false)
+const withdrawBusy = ref(false)
+
 /** events 属于哪座岛（增量读取只能接在同一座岛的岛史后面）。 */
 const eventsIsland = ref<number | null>(null)
 /** 每次 load 加一；读完时已不是最新一次的结果直接丢弃。 */
@@ -194,11 +209,120 @@ async function load(mode: 'full' | 'incremental' = 'full') {
     eventsIsland.value = id
     versions.hold(i.id, i.version)
     if (e.truncated) notice.value = t('island.historyTruncated', { n: events.value[events.value.length - 1]?.seq ?? 0 })
+    // 岛变了（搬迁、拆除工作室等）都可能影响展位：跟着重读作品
+    void loadArtifact()
   } catch (e) {
     if (gen === loadGen) loadError.value = e instanceof ApiError ? e.message : t('common.loadFailed')
     return
   }
   await locateFocus()
+}
+
+/** 读当前岛的作品；迟到或已切岛的结果丢弃。 */
+async function loadArtifact() {
+  const id = props.islandId
+  const gen = artifactFeed.begin()
+  try {
+    const s = await api.artifact(id)
+    if (!artifactFeed.accept(gen, id, props.islandId, s)) return
+    artifactState.value = s
+    artifactIsland.value = id
+    artifactError.value = ''
+  } catch {
+    if (artifactFeed.isCurrent(gen) && id === props.islandId) artifactError.value = t('artifacts.loadFailed')
+  }
+}
+
+/** 当前岛的展品（换岛后旧岛的数据不再显示）。 */
+const artifact = computed(() => (artifactIsland.value === props.islandId ? artifactState.value?.artifact ?? null : null))
+const artifactRevision = computed(() => (artifactIsland.value === props.islandId ? artifactState.value?.revision ?? null : null))
+
+/** 打开公开作品卡：同时重读一次，已撤展的旧入口会显示「作品已撤展」。 */
+function openArtifact() {
+  if (replaying.value) return
+  cardError.value = ''
+  card.value = { mode: 'public' }
+  void loadArtifact()
+}
+
+/** 打开草稿作品卡：默认最新的一份。 */
+function openDraft(id?: number) {
+  if (replaying.value) return
+  const d = id != null ? drafts.value.find((p) => p.id === id) : drafts.value[0]
+  if (!d) return
+  cardError.value = ''
+  card.value = { mode: 'draft', id: d.id }
+}
+
+function onMapArtifact(draft: boolean) {
+  if (draft) openDraft()
+  else openArtifact()
+}
+
+function closeCard() {
+  card.value = null
+  cardError.value = ''
+}
+
+/** 在作品卡里发布 / 退回草稿：走与方案卡相同的确认、拒绝接口。 */
+async function decideDraft(p: Proposal, action: 'publish' | 'reject') {
+  if (cardBusy.value || p.kind !== 'artifact') return
+  cardBusy.value = true
+  cardError.value = ''
+  try {
+    if (action === 'publish') {
+      await api.confirmProposal(p.id, p.digest)
+      closeCard()
+      onProposalSettled(true, t('proposals.artifactPublished', { title: p.payload.title }), p)
+    } else {
+      await api.rejectProposal(p.id)
+      closeCard()
+      onProposalSettled(true, t('proposals.rejected'), p)
+    }
+  } catch (e) {
+    const text =
+      e instanceof ApiError ? proposalErrorText(e.code, e.message) : action === 'publish' ? t('proposals.netConfirm') : t('proposals.netReject')
+    cardError.value = text
+    onProposalSettled(false, text, p)
+  } finally {
+    cardBusy.value = false
+  }
+}
+
+/** 撤展：本人会话 + 网页显示的版本；版本对不上说明展品刚变过，重读后再让岛主决定。 */
+async function withdraw() {
+  const s = artifactState.value
+  const id = props.islandId
+  if (!s?.artifact || artifactIsland.value !== id || withdrawBusy.value || replaying.value) return
+  withdrawBusy.value = true
+  const title = s.artifact.title
+  try {
+    const next = await api.withdrawArtifact(id, s.revision)
+    if (artifactFeed.offer(id, props.islandId, next)) {
+      artifactState.value = next
+      artifactIsland.value = id
+    }
+    withdrawAsk.value = false
+    notice.value = t('artifacts.withdrawDone', { title })
+  } catch (e) {
+    withdrawAsk.value = false
+    notice.value =
+      e instanceof ApiError && e.code !== 'NETWORK'
+        ? e.status === 409 || e.code === 'STATE_CHANGED'
+          ? t('artifacts.withdrawStale')
+          : e.message
+        : t('artifacts.loadFailed')
+    void loadArtifact()
+  } finally {
+    withdrawBusy.value = false
+  }
+}
+
+/** 没有工作室：引导去建造（只选好工具，由岛主自己放置并确认，不代扣任何费用）。 */
+function buildStudio() {
+  panel.value = 'build'
+  drawerOpen.value = true
+  tool.value = 'studio'
 }
 
 /** 购买框用：重读岛屿并返回最新数据。 */
@@ -219,6 +343,13 @@ watch(
     noteFor.value = null
     highlightSeq.value = null
     summary.value = null
+    // 切岛：作废进行中的作品读取，关掉作品卡，不把上一座岛的作品带过来
+    artifactFeed.cancel()
+    artifactState.value = null
+    artifactIsland.value = null
+    artifactError.value = ''
+    withdrawAsk.value = false
+    closeCard()
     void load()
     void checkSummary()
   },
@@ -282,6 +413,19 @@ const draftBuildings = computed<Building[]>(() =>
 
 /** 还没到期的待确认提案。 */
 const pending = computed(() => unexpired(proposals.value, nowMs.value))
+/** 本岛待确认的作品草稿（只有本人看得到自己的提案；最新的在前）。 */
+const drafts = computed(() => (isOwner.value ? artifactDrafts(pending.value, island.value?.id ?? null) : []))
+/** 作品卡里显示的草稿；被处理或过期后自动关卡。 */
+const cardDraft = computed(() => {
+  const c = card.value
+  return c?.mode === 'draft' ? drafts.value.find((p) => p.id === c.id) ?? null : null
+})
+watch(cardDraft, (d) => {
+  if (!d && card.value?.mode === 'draft' && !cardBusy.value) closeCard()
+})
+/** 展位所在的工作室（按 y、x 升序第一栋）。 */
+const studioSite = computed(() => (island.value ? exhibitSite(island.value.buildings) : null))
+
 /** 打开「AI 提的方案」面板时，本岛建造提案的建筑在地图上半透明预览。 */
 const proposalPreview = computed<Building[]>(() =>
   drawerOpen.value && panel.value === 'ai' ? proposalBuildings(pending.value, island.value?.id ?? null) : [],
@@ -300,18 +444,28 @@ function refreshDesign(message?: string) {
   void load()
 }
 
-const sceneView = computed(() => ({
-  replaying: replaying.value,
-  npcSaleSeq: replaying.value ? 0 : events.value.reduce((seq, e) => e.payload.type === 'npc_sale' ? e.seq : seq, 0),
-  inStock: (view.value?.shop?.listing?.stock ?? 0) > 0,
-  ...(view.value ? previewDesign(view.value, designer.value?.edit) : { buildings: [], terrain: [] }),
-  designing: designer.value?.mode,
-  selected: designer.value?.source,
-  draft: replaying.value ? [] : [...draftBuildings.value, ...proposalPreview.value],
-  tool: isOwner.value && canWrite.value ? tool.value : null,
-  errorTile: replaying.value ? null : errorTile.value,
-  islandId: view.value?.id ?? null,
-}))
+const sceneView = computed(() => {
+  const design = view.value ? previewDesign(view.value, designer.value?.edit) : { buildings: [] as Building[], terrain: [] as string[] }
+  return {
+    replaying: replaying.value,
+    npcSaleSeq: replaying.value ? 0 : events.value.reduce((seq, e) => e.payload.type === 'npc_sale' ? e.seq : seq, 0),
+    inStock: (view.value?.shop?.listing?.stock ?? 0) > 0,
+    ...design,
+    // 作品牌：回放中不显示；跟随（改造预览中的）当前展位
+    artifacts: artifactSigns({
+      buildings: design.buildings,
+      artifact: artifact.value,
+      drafts: drafts.value.map((p) => ({ x: p.preview.x, y: p.preview.y, format: p.payload.format, title: p.payload.title })),
+      replaying: replaying.value,
+    }),
+    designing: designer.value?.mode,
+    selected: designer.value?.source,
+    draft: replaying.value ? [] : [...draftBuildings.value, ...proposalPreview.value],
+    tool: isOwner.value && canWrite.value ? tool.value : null,
+    errorTile: replaying.value ? null : errorTile.value,
+    islandId: view.value?.id ?? null,
+  }
+})
 
 function price(kind: Kind): number {
   return island.value?.prices[kind] ?? 0
@@ -481,6 +635,10 @@ function openPanel(p: Panel) {
     refreshDesign()
   }
   if (p === 'history' && drawerOpen.value) void load()
+  if (p === 'studio' && drawerOpen.value) {
+    withdrawAsk.value = false
+    void loadArtifact()
+  }
   if (p === 'economy' && drawerOpen.value) void sync()
 }
 
@@ -499,6 +657,9 @@ async function enterReplay(seq: number) {
     buyOpen.value = false
     rehearsal.value = null
     noteFor.value = null
+    // 回放让出地图输入，也不把今天的作品带进过去
+    closeCard()
+    withdrawAsk.value = false
     if (panel.value === 'build') panel.value = 'history'
   } catch (e) {
     replayError.value =
@@ -643,6 +804,7 @@ function onProposalSettled(ok: boolean, text: string, p: Proposal) {
   void loadProposals()
   emit('refreshMe')
   if (p.kind === 'buy') bagRefresh.value++
+  if (p.kind === 'artifact') void loadArtifact()
   void load().then(() => (draft.value.length ? runPreview() : undefined))
   if (!ok) drawerOpen.value = true
 }
@@ -650,12 +812,16 @@ function onProposalSettled(ok: boolean, text: string, p: Proposal) {
 function onProposalChanged(_id: number, status: string) {
   if (status === 'pending') notice.value = t('island.newProposal')
   void loadProposals()
+  // 作品提案确认后展品可能变了（通知不带正文，重读为准）
+  if (status === 'confirmed' && props.islandId === props.me.member?.islandId) void loadArtifact()
 }
 
 // 实时通知：只重读，不在本地累加任何数值
 function onIslandChanged(islandId: number, version: number) {
   // 自己岛的通知总是重读 /me：版本可能已被别的读取越过，但余额仍可能没更新
   if (islandId === props.me.member?.islandId) emit('refreshMe')
+  // 展位版本独立于岛版本：本岛的任何通知都重读作品（迟到的旧结果会被丢弃）
+  if (islandId === props.islandId) void loadArtifact()
   if (!versions.accept(islandId, version)) return
   if (islandId === props.islandId) {
     guestbookRefresh.value++
@@ -724,7 +890,7 @@ async function copyLink() {
 <template>
   <div class="game">
     <section class="stage">
-      <IslandMap v-if="view" :view="sceneView" @tile="onTile" />
+      <IslandMap v-if="view" :view="sceneView" @tile="onTile" @artifact="onMapArtifact" />
     </section>
 
     <!-- 顶栏：标题占用余额框之外的实际剩余宽度 -->
@@ -924,7 +1090,56 @@ async function copyLink() {
           :about="aboutSeq"
           @settled="onProposalSettled"
           @visit="(id) => emit('navigate', id)"
+          @preview="(p) => openDraft(p.id)"
         />
+      </section>
+
+      <section v-if="panel === 'studio'" data-testid="studio">
+        <h3>{{ t('artifacts.studio') }}</h3>
+        <p v-if="replaying" class="muted">{{ t('artifacts.replay') }}</p>
+        <template v-else>
+          <p v-if="artifactError" class="error">{{ artifactError }}</p>
+          <div v-if="artifact" class="exhibit" data-testid="studio-exhibit">
+            <span class="badge">{{ FORMAT_ICON[artifact.format] }} {{ formatName(artifact.format) }}</span>
+            <p class="ex-title">{{ artifact.title }}</p>
+            <p class="muted">
+              {{ t('artifacts.by', { name: island?.owner.nickname ?? '' }) }}
+              <template v-if="artifactRevision !== null"> · {{ t('artifacts.revision', { n: artifactRevision }) }}</template>
+            </p>
+            <p v-if="artifact.description" class="ex-desc">{{ artifact.description }}</p>
+            <div class="shop-actions">
+              <button class="btn" :aria-label="t('artifacts.signLabel', { title: artifact.title })" data-testid="artifact-open" @click="openArtifact">
+                {{ t('artifacts.open') }}
+              </button>
+              <button v-if="isOwner && !withdrawAsk" class="btn ghost" data-testid="artifact-withdraw" @click="withdrawAsk = true">
+                {{ t('artifacts.withdraw') }}
+              </button>
+            </div>
+            <div v-if="isOwner && withdrawAsk" class="rehearsal" role="alertdialog" aria-live="polite">
+              <p>{{ t('artifacts.withdrawAsk') }}</p>
+              <div class="actions">
+                <button class="btn" :disabled="withdrawBusy" data-testid="artifact-withdraw-confirm" @click="withdraw">{{ t('artifacts.withdrawYes') }}</button>
+                <button class="btn ghost" :disabled="withdrawBusy" @click="withdrawAsk = false">{{ t('artifacts.cancel') }}</button>
+              </div>
+            </div>
+          </div>
+          <template v-else-if="!studioSite">
+            <p class="muted" data-testid="studio-missing">{{ isOwner ? t('artifacts.noStudioOwner') : t('artifacts.noStudio') }}</p>
+            <button v-if="isOwner" class="btn ghost" data-testid="studio-build" @click="buildStudio">{{ t('artifacts.goBuild') }}</button>
+          </template>
+          <p v-else class="muted">{{ t('artifacts.empty') }}</p>
+
+          <template v-if="drafts.length">
+            <p class="muted">{{ artifact ? t('artifacts.updatePending') : t('artifacts.drafts', { n: drafts.length }) }}</p>
+            <ul class="list">
+              <li v-for="d in drafts" :key="d.id">
+                <button class="link" data-testid="studio-draft" @click="openDraft(d.id)">{{ t('artifacts.draftOpen', { title: d.payload.title }) }}</button>
+                <span class="badge private">{{ t('proposals.artifactOnlyMe') }}</span>
+              </li>
+            </ul>
+          </template>
+          <p v-if="isOwner && studioSite" class="muted">{{ t('artifacts.aiGuide') }}</p>
+        </template>
       </section>
 
       <GuestbookPanel
@@ -1008,6 +1223,22 @@ async function copyLink() {
       @uncertain="refreshAfterBuy"
     />
 
+    <ArtifactDialog
+      v-if="card && !replaying && (card.mode === 'public' || cardDraft)"
+      :key="card.mode === 'draft' ? `draft-${card.id}` : 'public'"
+      :artifact="artifact"
+      :revision="artifactRevision"
+      :owner-name="island?.owner.nickname ?? ''"
+      :draft="card.mode === 'draft' ? cardDraft : null"
+      :now-ms="nowMs"
+      :can-decide="isOwner && canWrite"
+      :busy="cardBusy"
+      :error="cardError"
+      @close="closeCard"
+      @publish="(p) => decideDraft(p, 'publish')"
+      @reject="(p) => decideDraft(p, 'reject')"
+    />
+
     <AgentPanel v-if="agentOpen" @close="agentOpen = false" @revoked="loadProposals" />
 
     <AccountPanel v-if="accountOpen" :me="me" :github="github" @close="accountOpen = false" />
@@ -1028,6 +1259,13 @@ async function copyLink() {
       <button class="btn ghost" :class="{ on: worldOpen }" data-testid="open-world" @click="worldOpen = true"><span aria-hidden="true">🗺</span><span class="full">{{ t('island.worldMap') }}</span><span class="short">{{ t('island.map') }}</span></button>
       <button v-if="isOwner && canWrite" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span aria-hidden="true">🔨</span>{{ t('island.build') }}</button>
       <button v-if="economyId" class="btn ghost" :class="{ on: drawerOpen && panel === 'economy' }" data-testid="open-economy" @click="openPanel('economy')"><span aria-hidden="true">📦</span>{{ t('island.economy') }}</button>
+      <button
+        v-if="isOwner || artifact || drafts.length"
+        class="btn ghost"
+        :class="{ on: drawerOpen && panel === 'studio' }"
+        data-testid="open-studio"
+        @click="openPanel('studio')"
+      ><span aria-hidden="true">🖼</span>{{ t('artifacts.studio') }}</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'bag' }" data-testid="open-bag" @click="openPanel('bag')"><span aria-hidden="true">🎒</span>{{ t('island.bag') }}</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'guestbook' }" data-testid="open-guestbook" @click="openPanel('guestbook')"><span aria-hidden="true">📖</span>{{ t('island.guestbook') }}</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" data-testid="open-history" @click="openPanel('history')"><span aria-hidden="true">📜</span>{{ t('island.history') }}</button>
@@ -1133,6 +1371,10 @@ async function copyLink() {
 .history li.later { opacity: .45; }
 .history li.hl { background: var(--hi); box-shadow: inset 0 0 0 3px var(--accent); padding: 6px; }
 .badge.mark { margin-left: 6px; }
+.exhibit { margin-bottom: 8px; }
+.ex-title { margin: 6px 0 2px; font-size: 18px; color: var(--btn); overflow-wrap: anywhere; }
+.ex-desc { white-space: pre-wrap; overflow-wrap: anywhere; }
+.badge.private { margin-left: 6px; background: var(--slot); color: var(--ink); }
 .creation { margin-top: 6px; padding: 4px 6px; background: var(--slot); white-space: pre-wrap; }
 .creation.hidden { opacity: .6; }
 .note-btn { display: block; margin-top: 4px; font-size: 12px; }

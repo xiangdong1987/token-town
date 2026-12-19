@@ -107,6 +107,24 @@ OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为透明 PNG。路径
 | sprites/rowboat.png | 划艇 | 32×48 |
 | sprites/gull.png | 海鸥 | 32×48 |
 
+## 火箭发射台
+
+用脚本逐像素手绘（`assets/launchpad-sprites.py`，Pillow；未使用 AI 生成或第三方素材），随代码同一许可。路径相对于 `apps/web/public/assets/`。
+
+| 文件 | 内容 | 尺寸 |
+|---|---|---|
+| sprites/launchpad.png | 发射台与塔架（不含火箭） | 32×48 |
+| sprites/rocket.png | 火箭本体（黑色），由网页代码移动 | 16×29 |
+
+## 网页图标
+
+由 `apps/web/public/assets/icons/sprout.png`（盆栽）最近邻放大得到，来源与许可同该文件。
+
+| 文件 | 内容 | 尺寸 |
+|---|---|---|
+| apps/web/public/favicon.png、apps/admin/public/favicon.png | 浏览器标签页图标 | 64×64 |
+| apps/web/public/apple-touch-icon.png | 添加到主屏幕的图标（米色底） | 180×180 |
+
 ## 贡献素材
 
 玩家贡献的图标与装饰建筑放在 `contrib/icons/` 与 `contrib/decor/`，每件由 `<id>.png` 和 `<id>.toml` 组成。它们的作者、授权（`CC0-1.0` 或 `CC-BY-4.0`）和所用 AI 模型以各自的说明文件为准，不在本表逐件登记；规范见 [contrib/README.md](../contrib/README.md)。

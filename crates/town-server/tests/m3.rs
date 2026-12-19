@@ -722,6 +722,48 @@ async fn scenery_persists_and_replays() {
     .await;
 }
 
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn launchpad_costs_30_and_is_one_per_island() {
+    let env = setup().await;
+    let owner = join(&env, "火箭迷").await;
+    let id = settle(&env, &owner, "settle").await.body["islandId"].clone();
+    let view = island(&env, &owner, &id).await;
+    assert_eq!(view["prices"]["launchpad"], 30);
+    let reply = apply(
+        &env,
+        &owner,
+        "pad-1",
+        &id,
+        view["version"].as_i64().unwrap(),
+        json!([{"type":"build","kind":"launchpad","x":6,"y":9}]),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let view = island(&env, &owner, &id).await;
+    assert_eq!(view["buildings"][0]["kind"], "launchpad");
+    assert_eq!(me(&env, &owner).await["member"]["balance"], 70);
+    // 每岛限一座。
+    let again = apply(
+        &env,
+        &owner,
+        "pad-2",
+        &id,
+        view["version"].as_i64().unwrap(),
+        json!([{"type":"build","kind":"launchpad","x":7,"y":9}]),
+    )
+    .await;
+    assert_ne!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(
+        island(&env, &owner, &id).await["buildings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    cleanup(env).await;
+}
+
 async fn check_scenery(kinds: &[&str], landmarks: usize) {
     let env = setup().await;
     let owner = join(&env, "园丁").await;

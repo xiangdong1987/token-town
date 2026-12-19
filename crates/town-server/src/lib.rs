@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod admin;
 mod agent;
 mod api;
+mod artifacts;
 mod auth;
 mod auth_github;
 pub mod award;
@@ -79,6 +80,11 @@ pub struct AppState {
     /// 远程 MCP 回调本机用的地址（`/mcp` 把工具调用转回自己的 `/api/v1`）。由 `main` 按实际监听端口设为
     /// `http://127.0.0.1:<端口>`；None（只在测试里不监听端口时）则 `/mcp` 返回 503。
     pub self_url: Option<String>,
+}
+
+/// 清掉已处理或已过期的作品提案里的正文，返回清理的行数。`main` 定期调用；提交新提案时也会顺带清理。
+pub async fn purge_artifact_drafts(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    artifacts::purge_drafts(pool).await
 }
 
 pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {

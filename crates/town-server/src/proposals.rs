@@ -2,12 +2,14 @@
 //!
 //! - 提交（只限 propose 范围的 Bearer）：服务器按规则预演，保存 payload、摘要与预览；不扣钱、不占库存。
 //!   种类：apply（建造 / 经营批次，带 maxSpend）、buy（一次购买）、note（岛主手记）、
-//!   redesign（一次布局改造：搬迁、拆除、铺装、换色、改河道、改名）。
+//!   redesign（一次布局改造：搬迁、拆除、铺装、换色、改河道、改名）、artifact（发布一份作品到工作室展位，
+//!   确认时不走 /commands，而是由 [`artifacts::publish`] 锁 岛 → 展位行 后替换展品；正文只给本人会话看，
+//!   提案处理或过期后即清掉）。
 //!   预演失败返回规则错误码且不建提案。5 分钟到期，每人最多 3 个待确认。
 //! - 确认（只限会话）：锁提案行，依次检查 待确认 → 未过期 → 凭据仍有效 → 摘要一致（存的 payload 重算
 //!   的摘要等于存的摘要，也等于网页提交的摘要），然后在保存点里以幂等键 `proposal:<id>` 走与 /commands
 //!   相同的执行路径（[`commands::run`]），执行恰好一次；apply 在释放保存点前复核实际花费 ≤ maxSpend。执行的业务失败回滚保存点，提案置 failed 并记原因。
-//! - 锁顺序：提案行 → 岛 → 成员 → 商品。提案行总是最先锁；没有路径在持有岛锁之后再锁提案。
+//! - 锁顺序：提案行 → 岛 → 展位行 → 成员 → 商品。提案行总是最先锁；没有路径在持有岛锁之后再锁提案。
 //!   撤销凭据是 凭据行 → 提案行；确认只读凭据不锁它，因此不成环。
 //! - 通知（SSE `proposal`）只在提交成功后发送，只推给提案的主人。
 
@@ -20,7 +22,8 @@ use sqlx::Acquire;
 use town_core::design::Edit;
 use town_core::island::Action;
 
-use crate::agent::{self, Proposer, Reader, Session};
+use crate::agent::{self, Caller, Proposer, Reader, Session};
+use crate::artifacts;
 use crate::auth::Player;
 use crate::commands::{self, PROPOSAL_KEY_PREFIX};
 use crate::error::{ApiError, ApiResult};
@@ -60,6 +63,18 @@ enum Body {
         expected_version: i64,
         edit: Edit,
     },
+    /// 发布一份作品到岛上工作室展位（见 [`artifacts`]）。确认时不走 /commands，
+    /// 而是在同一保存点里锁 岛 → 展位行 后替换展品；正文不进岛史、账本与通知。
+    Artifact {
+        island_id: i64,
+        expected_version: i64,
+        expected_revision: i64,
+        title: String,
+        #[serde(default)]
+        description: String,
+        format: artifacts::Format,
+        content: String,
+    },
 }
 
 impl Body {
@@ -69,6 +84,7 @@ impl Body {
             Body::Buy { .. } => "buy",
             Body::Note { .. } => "note",
             Body::Redesign { .. } => "redesign",
+            Body::Artifact { .. } => "artifact",
         }
     }
 
@@ -125,7 +141,21 @@ impl Body {
                 "expectedVersion": expected_version,
                 "edit": edit,
             }),
+            // 作品不经过 /commands，确认时直接调用 artifacts::publish。
+            Body::Artifact { .. } => Value::Null,
         }
+    }
+}
+
+/// 不能回显作品正文的场合（AI 读取提案、格式错误信息）用的通用说明。
+const ARTIFACT_FORMAT_HINT: &str = "作品提案格式错误：需要 {kind:\"artifact\", islandId, expectedVersion, expectedRevision, title, description, format: png|markdown|html, content}";
+
+/// 去掉提案 JSON 里作品的正文（AI 读取提案时用；工具返回不得回显文件内容）。
+fn strip_content(proposal: &mut Value) {
+    if proposal["kind"] == "artifact"
+        && let Some(p) = proposal["payload"].as_object_mut()
+    {
+        p.remove("content");
     }
 }
 
@@ -186,9 +216,31 @@ pub async fn create(
     Proposer { player, grant_id }: Proposer,
     Json(raw): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let body: Body = serde_json::from_value(raw)
-        .map_err(|e| ApiError::bad_request(format!("提案格式错误：{e}")))?;
+    // 作品提案的格式错误不带 serde 的原文，避免把文件内容回显给 AI。
+    let is_artifact = raw["kind"] == "artifact";
+    let mut body: Body = serde_json::from_value(raw).map_err(|e| {
+        ApiError::bad_request(if is_artifact {
+            ARTIFACT_FORMAT_HINT.to_owned()
+        } else {
+            format!("提案格式错误：{e}")
+        })
+    })?;
+    // 作品先做纯内容校验并规范化（标题去空白、PNG 去元数据），存库与摘要都基于规范化后的内容。
+    let artifact_bytes = match &mut body {
+        Body::Artifact {
+            title,
+            description,
+            format,
+            content,
+            ..
+        } => artifacts::sanitize(title, description, *format, content)?,
+        _ => 0,
+    };
     let payload = serde_json::to_value(&body).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    if is_artifact {
+        // 顺带清掉已处理 / 已过期作品提案的正文；失败不影响本次提交。
+        let _ = artifacts::purge_drafts(&state.pool).await;
+    }
 
     let mut tx = state.pool.begin().await?;
     // 凭据加共享锁：与撤销（更新凭据行）串行，撤销之后不会再冒出属于它的待确认提案。
@@ -283,6 +335,24 @@ pub async fn create(
                 *island_id,
                 *expected_version,
                 edit.clone(),
+            )
+            .await?;
+            (*island_id, preview)
+        }
+        Body::Artifact {
+            island_id,
+            expected_version,
+            expected_revision,
+            ..
+        } => {
+            let preview = artifacts::preview(
+                &mut tx,
+                state.world_id,
+                &player,
+                *island_id,
+                *expected_version,
+                *expected_revision,
+                artifact_bytes,
             )
             .await?;
             (*island_id, preview)
@@ -394,7 +464,12 @@ pub async fn get(
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
-    Ok(Json(row_json(row.ok_or_else(not_found)?)))
+    let mut out = row_json(row.ok_or_else(not_found)?);
+    // 草稿正文只给本人会话（网页预览）；AI 读取时去掉。
+    if matches!(caller, Caller::Agent { .. }) {
+        strip_content(&mut out);
+    }
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]
@@ -468,12 +543,17 @@ async fn set_status(
     status: &str,
     result: Option<&Value>,
 ) -> ApiResult<()> {
-    sqlx::query("UPDATE proposals SET status = $1, decided_at = now(), result = $2 WHERE id = $3")
-        .bind(status)
-        .bind(result)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    // 作品提案一经处理即清掉正文（已发布的正文在展位行里）。
+    sqlx::query(
+        "UPDATE proposals SET status = $1, decided_at = now(), result = $2,
+                payload = CASE WHEN kind = 'artifact' THEN payload - 'content' ELSE payload END
+         WHERE id = $3",
+    )
+    .bind(status)
+    .bind(result)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     Ok(())
 }
 
@@ -538,9 +618,32 @@ pub async fn confirm(
             .await?;
         command["expectedListingVersion"] = preview["listingVersion"].clone();
     }
-    let outcome = match commands::run(&mut sp, &state, &player, &key, command).await {
-        Ok((result, _)) if let Some(e) = proposal.over_budget(&result) => Err(e),
-        other => other,
+    let outcome = if let Body::Artifact {
+        island_id,
+        expected_version,
+        expected_revision,
+        title,
+        description,
+        format,
+        content,
+    } = &proposal
+    {
+        // 作品：锁 岛 → 展位行，重验后替换展品；提案行锁保证同一提案只发布一次。
+        let draft = artifacts::Draft {
+            island_id: *island_id,
+            expected_version: *expected_version,
+            expected_revision: *expected_revision,
+            title,
+            description,
+            format: *format,
+            content,
+        };
+        artifacts::publish(&mut sp, state.world_id, &player, draft).await
+    } else {
+        match commands::run(&mut sp, &state, &player, &key, command).await {
+            Ok((result, _)) if let Some(e) = proposal.over_budget(&result) => Err(e),
+            other => other,
+        }
     };
     match outcome {
         Ok((result, changed)) => {

@@ -28,6 +28,8 @@ pub enum ClientError {
     Transport(String),
     /// 服务器地址不合规或客户端初始化失败。
     Config(String),
+    /// 本地预检未通过（例如作品超限、伪 PNG），请求没有发出。信息不含提交的内容。
+    Invalid(String),
 }
 
 impl ClientError {
@@ -39,6 +41,7 @@ impl ClientError {
             ClientError::Api { code, .. } => code,
             ClientError::Transport(_) => "SERVER_UNREACHABLE",
             ClientError::Config(_) => "INVALID_SERVER",
+            ClientError::Invalid(_) => "BAD_REQUEST",
         }
     }
 }
@@ -49,7 +52,7 @@ impl fmt::Display for ClientError {
             ClientError::Token(e) => write!(f, "{e}"),
             ClientError::Api { code, message, .. } => write!(f, "{code}：{message}"),
             ClientError::Transport(e) => write!(f, "无法访问游戏服务器：{e}"),
-            ClientError::Config(e) => write!(f, "{e}"),
+            ClientError::Config(e) | ClientError::Invalid(e) => write!(f, "{e}"),
         }
     }
 }
@@ -180,6 +183,11 @@ impl TownClient {
     /// `POST /proposals`：提交提案，只会得到待确认状态；须玩家在网页确认。
     pub async fn propose(&self, body: &Value) -> ClientResult<Value> {
         self.send(Method::POST, "/proposals", &[], Some(body)).await
+    }
+
+    /// `GET /islands/{id}/artifact`：岛上展位当前的 `{revision, artifact}`。
+    pub async fn artifact(&self, id: i64) -> ClientResult<Value> {
+        self.get(&format!("/islands/{id}/artifact"), &[]).await
     }
 
     /// `GET /proposals/{id}`：查看自己的提案。

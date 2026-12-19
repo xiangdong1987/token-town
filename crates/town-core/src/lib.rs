@@ -63,6 +63,7 @@ pub enum Kind {
     Fishstall,
     Fishcrate,
     Lifebuoy,
+    Launchpad,
     /// 玩家贡献的装饰。
     #[ts(untagged, type = "`c-${string}`")]
     Contrib(contrib::DecorRef),
@@ -72,7 +73,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Home,
         Self::Tree,
         Self::Shop,
@@ -98,6 +99,7 @@ impl Kind {
         Self::Fishstall,
         Self::Fishcrate,
         Self::Lifebuoy,
+        Self::Launchpad,
     ];
 
     /// 对外写法。
@@ -128,6 +130,7 @@ impl Kind {
             Kind::Fishstall => "fishstall",
             Kind::Fishcrate => "fishcrate",
             Kind::Lifebuoy => "lifebuoy",
+            Kind::Launchpad => "launchpad",
             Kind::Contrib(d) => d.key(),
             Kind::UnknownDecor => "c-unknown",
         }
@@ -155,7 +158,7 @@ impl Kind {
             | Kind::Mushrooms
             | Kind::Fishcrate
             | Kind::Lifebuoy => 5,
-            Kind::Shop => 30,
+            Kind::Shop | Kind::Launchpad => 30,
             Kind::Windmill
             | Kind::Barn
             | Kind::Greenhouse
@@ -184,7 +187,8 @@ impl Kind {
             | Kind::Fruitstall
             | Kind::Lighthouse
             | Kind::Boathouse
-            | Kind::Fishstall => 1,
+            | Kind::Fishstall
+            | Kind::Launchpad => 1,
             Kind::Tree
             | Kind::Well
             | Kind::Gazebo

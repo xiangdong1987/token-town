@@ -32,6 +32,7 @@ export const SPRITE_ANCHOR: Record<BuiltinKind, { x: number; y: number }> = {
   fishstall: { x: 16, y: 37 },
   fishcrate: { x: 16, y: 39 },
   lifebuoy: { x: 16, y: 40 },
+  launchpad: { x: 16, y: 38 },
 }
 
 export const BUILTIN_KINDS = Object.keys(SPRITE_ANCHOR) as BuiltinKind[]

@@ -10,8 +10,11 @@ import { HARBOR_ART, moorings } from './harbor'
 import { ResidentLayer } from './ResidentLayer'
 import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
+import { rocketOffset, rocketPose } from './rocket'
 import { PRELOAD_KINDS, anchorOf, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
+import { type ArtifactSign, FORMAT_ICON } from './artifacts'
+import { t } from './i18n'
 
 export interface SceneView {
   replaying: boolean
@@ -31,6 +34,17 @@ export interface SceneView {
   errorTile: { x: number; y: number } | null
   /** 当前显示的岛；换岛时地图重新对焦 */
   islandId: number | null
+  /** 工作室上的作品牌（回放中为空）。 */
+  artifacts?: ArtifactSign[]
+}
+
+/** 牌子在世界坐标里的可点区域。 */
+interface SignHit {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  draft: boolean
 }
 
 export class IslandScene extends Phaser.Scene {
@@ -43,6 +57,8 @@ export class IslandScene extends Phaser.Scene {
   private boats: { image: Phaser.GameObjects.Image; y: number }[] = []
   private accents: { kind: Kind; g: Phaser.GameObjects.Graphics }[] = []
   private sprites: Phaser.GameObjects.Image[] = []
+  /** 发射台上的火箭：image 是箭体，g 画尾焰与烟；(x, y) 是箭体立在台上时的位置 */
+  private rockets: { image: Phaser.GameObjects.Image; g: Phaser.GameObjects.Graphics; x: number; y: number; depth: number; offset: number }[] = []
   /** 成功加载的建筑贴图键；加载失败的种类回退到代码绘制 */
   private loadedSprites = new Set<string>()
   private hover: { x: number; y: number } | null = null
@@ -52,13 +68,35 @@ export class IslandScene extends Phaser.Scene {
   private lastIslandId: number | null = null
   private dragging = false
   private press: { x: number; y: number; sx: number; sy: number } | null = null
+  private signs: Phaser.GameObjects.Container[] = []
+  private signHits: SignHit[] = []
 
-  constructor(private readonly onTile: (x: number, y: number) => void) {
+  constructor(
+    private readonly onTile: (x: number, y: number) => void,
+    /** 点了作品牌；draft 为岛主的「待预览」气泡。 */
+    private readonly onArtifact: (draft: boolean) => void = () => {},
+  ) {
     super('island')
+  }
+
+  /** 牌子可点：建造、改造、回放时让出地图输入。 */
+  private signsLive(): boolean {
+    return !this.view.replaying && !this.view.tool && !this.view.designing
+  }
+
+  private signAt(wx: number, wy: number): SignHit | null {
+    if (!this.signsLive()) return null
+    // 后画的在上面：倒序找
+    for (let i = this.signHits.length - 1; i >= 0; i--) {
+      const h = this.signHits[i]
+      if (wx >= h.x0 && wx <= h.x1 && wy >= h.y0 && wy <= h.y1) return h
+    }
+    return null
   }
 
   preload() {
     for (const art of HARBOR_ART) this.load.image(art, `/assets/sprites/${art}.png`)
+    this.load.image('rocket', '/assets/sprites/rocket.png')
     for (const role of RESIDENTS) this.load.image(`person-${role}`, `/assets/people/${role}.png`)
     for (const k of PRELOAD_KINDS) this.load.image(`sprite-${k}`, spriteUrl(k))
     // 失败的文件不会进入纹理表，下面 create 里据此得到已加载集合
@@ -91,6 +129,8 @@ export class IslandScene extends Phaser.Scene {
         }
       }
       this.hover = this.dragging ? null : viewToTile(p.x, p.y, cam)
+      const w = cam.getWorldPoint(p.x, p.y)
+      this.input.setDefaultCursor(!this.dragging && this.signAt(w.x, w.y) ? 'pointer' : '')
       this.drawHover()
     })
     this.input.on('pointerout', () => {
@@ -107,6 +147,13 @@ export class IslandScene extends Phaser.Scene {
       this.dragging = false
       if (!wasClick) return
       const point = cam.getWorldPoint(p.x, p.y)
+      // 点中作品牌就只打开作品，不再落到地块或居民上
+      const sign = this.signAt(point.x, point.y)
+      if (sign) {
+        this.input.setDefaultCursor('')
+        this.onArtifact(sign.draft)
+        return
+      }
       if (!this.view.tool && !this.view.designing && this.residents.click(point.x, point.y)) return
       const t = viewToTile(p.x, p.y, cam)
       if (t) this.onTile(t.x, t.y)
@@ -127,6 +174,8 @@ export class IslandScene extends Phaser.Scene {
   /** 视口变化只重选缩放档位，不动用户的平移位置。 */
   private onResize() {
     this.cameras.main.setZoom(pickZoom(this.scale.width, this.scale.height))
+    // 宽窄切换时作品牌在「图标 + 短标题」与「只有图标」之间切换
+    if (this.ready && this.view.artifacts?.length) this.drawObjects()
   }
 
   /** 第一次拿到地形、或换岛后对准商店（没有则岛心）；同岛更新不再回中，保留玩家的平移。 */
@@ -156,6 +205,34 @@ export class IslandScene extends Phaser.Scene {
     if (!this.view.replaying) {
       for (const { image, y } of this.boats) {
         image.y = y + Math.round(1.3 * Math.sin(time / 650 + image.x / 40))
+      }
+      for (const r of this.rockets) {
+        const pose = rocketPose(time, r.offset)
+        const x = r.x + pose.shake
+        const y = r.y - pose.lift
+        r.image.setPosition(x, y).setAlpha(pose.alpha).setDepth(pose.lift ? 4000 : r.depth)
+        r.g.clear().setDepth(pose.lift ? 4000.1 : r.depth + 0.1)
+        if (pose.flame > 0 && pose.alpha > 0) {
+          // 尾焰：外橙内黄，长度随强度并逐帧闪动
+          const len = Math.round(pose.flame * (5 + (Math.floor(time / 70) % 3)))
+          r.g.fillStyle(0xff8a2a, pose.alpha).fillRect(x - 2, y - 1, 4, len)
+          r.g.fillStyle(0xffe27a, pose.alpha).fillRect(x - 1, y - 1, 2, Math.max(1, len - 2))
+        }
+        if (pose.smoke > 0) {
+          // 发射台上的烟：向两侧铺开、慢慢变淡
+          const spread = pose.phase === 'landed' || pose.phase === 'ascent' ? 1 - pose.smoke : pose.smoke
+          const w = Math.round(3 + spread * 7)
+          const puff = Math.floor(time / 140) % 2
+          r.g.fillStyle(0xf3efe6, 0.85 * pose.smoke)
+            .fillRect(r.x - w - 2, r.y - 3 - puff, 4, 3)
+            .fillRect(r.x + w - 2, r.y - 3 + puff - 1, 4, 3)
+          r.g.fillStyle(0xcfc9be, 0.7 * pose.smoke)
+            .fillRect(r.x - w + 1, r.y - 1, 3, 2)
+            .fillRect(r.x + w - 4, r.y - 1, 3, 2)
+        } else if (pose.phase === 'idle' && Math.floor((time + r.offset) / 400) % 9 === 0) {
+          // 待命：底部偶尔冒一点白汽
+          r.g.fillStyle(0xf3efe6, 0.7).fillRect(r.x + 3, r.y - 4, 2, 2)
+        }
       }
       for (const { kind, g } of this.accents) {
         g.clear()
@@ -222,10 +299,14 @@ export class IslandScene extends Phaser.Scene {
     })
     this.accents.forEach(a => a.g.destroy())
     this.accents = []
+    this.rockets.forEach(r => r.g.destroy())
+    this.rockets = []
     const all = [
       ...this.view.buildings.map((b) => ({ b, alpha: 1 })),
       ...this.view.draft.map((b) => ({ b, alpha: 0.5 })),
     ].sort((p, q) => p.b.x + p.b.y - (q.b.x + q.b.y))
+    /** 已建建筑的顶端（名字牌之上），作品牌挂在这里。 */
+    const tops = new Map<string, number>()
     for (const { b, alpha } of all) {
       const { cx, top } = tileTop(b.x, b.y)
       const key = spriteKeyFor(b.kind, this.loadedSprites)
@@ -241,6 +322,16 @@ export class IslandScene extends Phaser.Scene {
         if (tone) img.setTint(tint[tone])
         img.setDepth(10 + b.x + b.y)
         this.sprites.push(img)
+        if (b.kind === 'launchpad' && this.textures.exists('rocket')) {
+          // 箭体是单独一张图，立在发射台中心；回放或草稿时静止不动
+          const rocket = this.add.image(px + 1, py + 1, 'rocket').setOrigin(0.5, 1).setAlpha(alpha).setDepth(img.depth + 0.05)
+          if (tone) rocket.setTint(tint[tone])
+          this.sprites.push(rocket)
+          if (alpha === 1) {
+            const g = this.add.graphics().setDepth(rocket.depth + 0.1)
+            this.rockets.push({ image: rocket, g, x: px + 1, y: py + 1, depth: rocket.depth, offset: rocketOffset(b.x, b.y) })
+          }
+        }
         if (alpha === 1 && (b.kind === 'maple' || b.kind === 'fountain' || b.kind === 'lighthouse')) {
           const g = this.add.graphics().setPosition(px, py).setDepth(img.depth + 0.1)
           this.accents.push({ kind: b.kind, g })
@@ -257,11 +348,53 @@ export class IslandScene extends Phaser.Scene {
           .setDepth(6000)
         this.labels.push(label)
       }
+      if (alpha === 1) tops.set(`${b.x},${b.y}`, b.name ? labelY - 18 : labelY)
     }
+    this.drawSigns(tops)
     this.residents.sync(this.view)
     if (this.view.errorTile) {
       const { x, y } = this.view.errorTile
       pixelCross(g, x, y, 0xd0342c)
+    }
+  }
+
+  /**
+   * 作品牌：带小箭头的圆角牌，类型图标 + 短标题（完整标题在作品卡里）。草稿牌写「待预览」。
+   * 窄屏只留图标。同一栋上的多块牌子往上叠。
+   */
+  private drawSigns(tops: Map<string, number>) {
+    this.signs.forEach((s) => s.destroy())
+    this.signs = []
+    this.signHits = []
+    const live = this.signsLive()
+    const narrow = this.scale.width < 520
+    const stack = new Map<string, number>()
+    for (const s of this.view.artifacts ?? []) {
+      const key = `${s.x},${s.y}`
+      const base = tops.get(key)
+      if (base === undefined) continue
+      const { cx } = tileTop(s.x, s.y)
+      const y = Math.round(base - (stack.get(key) ?? 0))
+      const icon = FORMAT_ICON[s.format]
+      const str = s.draft ? `${icon} ${t('artifacts.pendingSign')}` : narrow ? icon : `${icon} ${s.label}`
+      const fill = s.draft ? 0xffe08a : 0xfff3d6
+      const text = this.add
+        .text(0, -6, str, { fontFamily: '"Fusion Pixel", monospace', fontSize: '12px', color: '#3b2414' })
+        .setOrigin(0.5, 1)
+      const w = Math.ceil(text.width) + 10
+      const h = Math.ceil(text.height) + 4
+      const top = -6 - h + 2
+      const g = this.add.graphics()
+      g.fillStyle(fill, 1).fillRoundedRect(-w / 2, top, w, h, 4)
+      g.lineStyle(1, 0x3b2414, 1).strokeRoundedRect(-w / 2, top, w, h, 4)
+      g.fillStyle(fill, 1).fillTriangle(-4, -5, 4, -5, 0, 0)
+      g.lineStyle(1, 0x3b2414, 1).lineBetween(-4, -4, 0, 0).lineBetween(4, -4, 0, 0)
+      const px = Math.round(cx)
+      const sign = this.add.container(px, y, [g, text]).setDepth(6100 + (s.draft ? 1 : 0)).setAlpha(live ? 1 : 0.6)
+      this.signs.push(sign)
+      // 可点区域放宽几像素，方便触摸
+      this.signHits.push({ x0: px - w / 2 - 3, x1: px + w / 2 + 3, y0: y + top - 3, y1: y + 2, draft: s.draft })
+      stack.set(key, (stack.get(key) ?? 0) + h + 6)
     }
   }
 
