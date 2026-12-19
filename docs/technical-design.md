@@ -46,7 +46,7 @@ town-server ── HTTPS ──> GitHub（可选，仅登录与绑定）
 | login_links | player_id、token_hash（只存 SHA-256）、expires_at（15 分钟）、used_at。只能用一次，由运营命令生成。迁移 0010_accounts.sql |
 | oauth_states_used | state_hash 主键、expires_at。防止 OAuth state 重放，过期行在下一次回调时清理。迁移 0011_oauth_states.sql |
 
-**迁移编号**　0009 有意空着，留给并行的 workshop 分支。sqlx 会补跑编号较小但尚未执行的迁移，所以合并顺序不影响已部署的库；共用的本地开发库在编号不同的分支间切换会报 VersionMissing，见 [GitHub 登录](github-login.md)。
+**迁移编号**　0009 是工作室（workshop），0010、0011 是账号与 OAuth。sqlx 会补跑编号较小但尚未执行的迁移，所以合并顺序不影响已部署的库；共用的本地开发库在迁移不同的分支间切换会报 VersionMissing，见 [GitHub 登录](github-login.md)。
 
 昵称和作品只展示公开字段，世界目录按游标每页 20 岛，事件和留言每页最多 50 项。首版单一世界，每座岛是有访问权限的独立场景。任何写入从会话解析身份，禁止相信客户端提交的 owner_id 或余额。跨岛读取按同一世界校验，私有背包和账本只对本人开放。
 

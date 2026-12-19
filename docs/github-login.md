@@ -109,4 +109,4 @@ DELETE FROM external_identities WHERE provider = 'github' AND login = 'GitHub �
 
 ## 本地开发库的注意事项
 
-多个分支共用 `just db` 的数据库时，如果在迁移编号不同的分支之间切换（例如本分支有 0010/0011，并行的 workshop 分支有 0009），服务启动会报 `VersionMissing`。解决办法：给每个分支用单独的库（改 `TOWN_DATABASE_URL`），或重建本地库。`just test-db` 每次用临时库，不受影响。
+多个分支共用 `just db` 的数据库时，如果在迁移编号不同的分支之间切换（例如一个分支有 0010/0011，另一个分支还没有），服务启动会报 `VersionMissing`。解决办法：给每个分支用单独的库（改 `TOWN_DATABASE_URL`），或重建本地库。`just test-db` 每次用临时库，不受影响。
