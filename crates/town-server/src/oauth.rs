@@ -862,11 +862,13 @@ async fn refresh_grant(s: &AppState, p: &TokenParams) -> sqlx::Result<Response> 
         ));
     }
     // 出示的令牌成为 prev，新令牌成为当前；上一轮发出的访问令牌和刷新令牌随之失效。
+    // 宽限内的再轮换不更新 refresh_rotated_at：60 秒窗口从第一次轮换离开该令牌时算起，
+    // 否则偷到旧令牌的人每 60 秒内重放一次就能无限续命。
     let (access, refresh) = new_tokens();
     let expires_in: i64 = sqlx::query_scalar(
         "UPDATE agent_grants
          SET token_hash = $2, refresh_token_hash = $3, prev_refresh_token_hash = $4,
-             refresh_rotated_at = now(),
+             refresh_rotated_at = CASE WHEN $6 THEN now() ELSE refresh_rotated_at END,
              expires_at = LEAST(now() + make_interval(hours => $5), connection_expires_at)
          WHERE id = $1
          RETURNING floor(extract(epoch FROM expires_at - now()))::bigint",
@@ -876,6 +878,7 @@ async fn refresh_grant(s: &AppState, p: &TokenParams) -> sqlx::Result<Response> 
     .bind(digest(&refresh))
     .bind(&hash)
     .bind(ACCESS_TTL_HOURS)
+    .bind(current)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;

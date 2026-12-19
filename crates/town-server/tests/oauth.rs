@@ -1137,6 +1137,56 @@ async fn refresh_within_grace_rotates_again() {
 
 #[tokio::test]
 #[ignore = "需要 PostgreSQL"]
+async fn grace_window_is_anchored_to_first_rotation() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t1 = connect(&env, &cookie, &client, "propose").await;
+    let old = tok(&t1, "refresh_token");
+    let id = grant_id_of(&env, &tok(&t1, "access_token")).await;
+    let rotated_at = || async {
+        sqlx::query_scalar::<_, f64>(
+            "SELECT extract(epoch FROM refresh_rotated_at)::float8 FROM agent_grants WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap()
+    };
+    let r1 = refresh(&env, &old, &client).await;
+    assert_eq!(r1.status, StatusCode::OK, "{}", r1.body);
+    let first = rotated_at().await;
+    // 宽限内重复出示旧令牌两次：都成功，且不挪动窗口起点。
+    for _ in 0..2 {
+        let r = refresh(&env, &old, &client).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        assert_eq!(
+            rotated_at().await,
+            first,
+            "宽限内再轮换不得更新 refresh_rotated_at"
+        );
+    }
+    sqlx::query(
+        "UPDATE agent_grants SET refresh_rotated_at = now() - interval '61 seconds' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let r = refresh(&env, &old, &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    let revoked: bool =
+        sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM agent_grants WHERE id = $1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert!(revoked, "窗口过后旧令牌视为重放，撤销整条连接");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
 async fn refresh_replay_after_grace_revokes() {
     let env = setup().await;
     let cookie = join(&env, "阿木").await;
