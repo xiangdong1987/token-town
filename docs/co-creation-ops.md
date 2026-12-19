@@ -16,11 +16,17 @@
 工作流 `.github/workflows/contrib.yml` 在 PR 改动 `contrib/**`、`crates/town-assets/**` 或工作流本身时运行：
 
 - 触发器是 `pull_request`（不是 `pull_request_target`），权限只有 `contents: read`，不使用任何 secret，所以 fork 来的 PR 也在无凭据环境里跑。
-- 对整个 `contrib/` 执行 `town-assets check-all`，规则包括：画布与调色板、透明度、像素数量、锚点、文件大小、id 与说明文件字段、重名与冲突、`pr_author`、`frozen`。
-- `pr_author`：相对 PR 目标分支（`--pr-base`）新增的素材，`author` 必须等于 PR 作者（不区分大小写）。
+- 对整个 `contrib/` 执行 `town-assets check-all`，规则包括：画布与调色板、透明度、像素数量、锚点、文件大小、id 与说明文件字段、重名与冲突（含与内置图标、建筑名字以及保留字 `unknown` 重名）、目录里的多余文件（符号链接、`.gitkeep` 以外的隐藏文件、`contrib/` 根目录下 `icons/`、`decor/`、`palette.hex`、`README.md`、`PROMPT.md` 以外的条目）、`pr_author`、`frozen`。
+- `pr_author`：相对 PR 目标分支（`--pr-base`）新增的素材，`author` 必须等于 PR 作者（不区分大小写）；目标分支上已有（已合并、未必已发布）的素材，如果 PNG 或 `author` 被改，原作者和新作者都必须是 PR 作者，只改标题谁都可以。
 - `frozen`：相对最近的发布标签（`--base`）已发布的素材不能改动，只允许改两个标题和加 `retired = true`。仓库还没有 `v` 开头的版本标签时这一条不生效。
-- 再跑 `cargo test -p town-core --locked contrib_ids_do_not_collide_with_builtins`，确认贡献 id 不和内置图标、建筑重名。
+- 再跑 `cargo test -p town-core --locked contrib_ids_do_not_collide_with_builtins`：`check-all` 已检查重名，这一步是双保险，同时确认 `town-assets` 的保留名单与游戏里的内置图标、建筑一一对应。
 - 检查结果写进工作流的运行摘要；预览图作为名为 `previews` 的工作流产物上传（失败时也上传），在运行页面下载。**检查不会在 PR 里评论。**
+
+**改了检查本身的 PR 要人工审。** 工作流跑的是 PR 自己的代码：一个同时改了 `crates/town-assets/` 或 `.github/` 的 PR，即使 `contrib / check` 是绿的也说明不了什么（检查可能已被它改掉）。这类 PR 按普通代码 PR 逐行审，不要只看检查结果。
+
+**第一次贡献的 fork 要你批准才会跑。** GitHub 默认不自动运行首次贡献者从 fork 发来的工作流，PR 页面会显示「Approve and run」；先看一眼改动只涉及 `contrib/` 再点批准。
+
+**构建时还会再查一遍。** `town-core` 的构建脚本（`build.rs`）对 `contrib/` 里每件素材重跑和 `check-all` 相同的目录、说明文件与图片规则（不含 `frozen`、`pr_author`），有任何不合规就构建失败。所以即便检查没拦住就合并了，不合规的图片也进不了发布的镜像——但会让 `main` 构建失败，需要再提 PR 修。
 
 本地可以跑同样的检查：`just assets-check`（等价于 `cargo run -p town-assets --locked -- check-all`，不含 `frozen` 与 `pr_author`，这两条需要 `--base`、`--pr-base`、`--pr-author`，见 `town-assets` 的用法说明）。`just check` 已包含它。
 
@@ -38,10 +44,22 @@ town-server award <PR 编号> <金额> --admin <运营用户名> [--reason <说�
 sudo docker exec $C town-server award 42 50 --admin ops --reason "第一件贡献素材"
 ```
 
+`TOWN_CONTRIB_REPO`、`TOWN_GITHUB_TOKEN` 只对这一条命令生效时，用 `docker exec -e` 传进去。令牌不要写在命令行里（会留在 shell 历史和进程列表），先在当前 shell 里读入变量，再用只写变量名的 `-e NAME` 形式把它原样传进容器：
+
+```bash
+read -rs TOWN_GITHUB_TOKEN && export TOWN_GITHUB_TOKEN   # 粘贴令牌后回车，不回显
+sudo --preserve-env=TOWN_GITHUB_TOKEN docker exec -e TOWN_GITHUB_TOKEN -e TOWN_CONTRIB_REPO=owner/name $C \
+  town-server award 42 50 --admin ops
+unset TOWN_GITHUB_TOKEN
+```
+
+令牌首尾的空白会被去掉，空值等同于没设置。也可以把它们写进部署的环境文件，随容器常驻（见 [部署](deploy.md)）。
+
 - `--admin` 必须是未停用的 `operator` 运营账号；`--reason` 可省略，默认写「合并贡献 PR #编号」，最长 500 字。
 - 命令向 GitHub 读取这个 PR 的公开信息（作者、是否合并）。仓库由环境变量 `TOWN_CONTRIB_REPO` 指定，默认 `xiangdong1987/token-town`；可选 `TOWN_GITHUB_TOKEN` 提高 GitHub 的访问限额（只放进请求头，不打印）；API 地址用 `TOWN_GITHUB_API_BASE`（默认 `https://api.github.com`）。**不需要配置 GitHub 登录。**
 - 按 PR 作者不可变的 GitHub 数字编号找到绑定的玩家，不按会变的用户名。
 - 一个事务里写一条 `award` 处置记录、一行 `pr_award` 账本、增加余额、写发奖记录。同一仓库同一 PR 只发一次，并发两次也只有一次成功。
+- 「同一仓库」按 `TOWN_CONTRIB_REPO` 的名字（小写）认，见下面的「仓库改名」。
 - 奖励可在运营后台的处置记录列表里看到。玩家网页没有账本视图，不会在那里看到「贡献奖励」。
 
 退出码：0 成功，2 参数错误，1 其它失败。常见报错：
@@ -57,8 +75,14 @@ sudo docker exec $C town-server award 42 50 --admin ops --reason "第一件贡�
 | 找不到这个运营账号，或它已停用、不是 operator | 检查 `--admin` |
 | 仓库须写成 owner/name…／说明最多 500 字 | 检查 `TOWN_CONTRIB_REPO` 或 `--reason` |
 | 读取 GitHub 失败：HTTP 401 / 403 / 429 / 5xx / 连接失败 | 令牌无效、被限流或 GitHub 暂时不可用；设置 `TOWN_GITHUB_TOKEN` 或稍后重试 |
-| 读取 GitHub 失败：意外的回复（重定向） | 仓库改名或迁移了，改 `TOWN_CONTRIB_REPO` |
+| 读取 GitHub 失败：意外的回复（重定向） | 仓库改名或迁移了，先读下面的「仓库改名」再改 `TOWN_CONTRIB_REPO` |
 | 读取 GitHub 失败：PR 没有作者信息 | 作者账号已删除，无法确定发给谁 |
+
+### 仓库改名
+
+发奖记录（`pr_awards`）按 `TOWN_CONTRIB_REPO` 的名字记账。**只要还能用，就一直让 `TOWN_CONTRIB_REPO` 指向迄今一直用的名字**，不要因为仓库改了名就跟着改，否则「同一 PR 只发一次」对旧记录失效，同一个 PR 可能被再发一次。
+
+但命令不跟随 GitHub 的重定向：仓库改名或迁移后，用旧名读取 PR 会报「意外的回复（…重定向…）」。这时只能把 `TOWN_CONTRIB_REPO` 改成新名字，并且**此后每次发奖前，先在运营后台的处置记录里按 PR 编号查一遍旧名字下是否已经发过**，发过就不要再发。
 
 ### 发错了怎么办
 
@@ -97,3 +121,4 @@ sudo docker exec $C town-server award 42 50 --admin ops --reason "第一件贡�
 2. **PR 检查不在 PR 里评论。** 预览图是工作流产物，要到运行页面下载。
 3. **发错的奖励不能删除**，只能用调整单抵消。
 4. **真实 GitHub 往返和真实 AI 出图由维护者验收**，没有自动化测试覆盖；自动化测试用本地假 GitHub 服务和固定的 fixture 图片。
+5. **发布流程还没有跑 `frozen`。** `frozen` 只在 PR 检查里对照最近的标签；建议（本次未做）在发版流水线里加一步 `town-assets check-all --base <上一个发布标签>`，防止绕过 PR 检查直接改动已发布素材。

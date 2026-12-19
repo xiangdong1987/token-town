@@ -48,21 +48,23 @@
 - `<id>.png`
 - `<id>.toml`
 
+目录里不要放别的文件：符号链接、`.gitkeep` 以外的隐藏文件（如 `.DS_Store`）都会被检查拒绝。
+
 `<id>` 匹配 `[a-z][a-z0-9-]{2,23}`，在图标和装饰里各自唯一，不能与内置图标名、建筑名相同，`unknown` 是保留字。
 
-说明文件只允许下列字段，不能写任何数值：
+说明文件只允许下列字段，不能写价格、数量上限或其他游戏规则数值（`anchor_y` 是唯一的数值字段）；标题和 `model` 不能含换行、零宽字符等控制字符或不可见字符：
 
 ```toml
 title_zh = "提灯"          # 1–12 个字
 title_en = "Lantern"       # 1–12 个字
 author = "your-github-name" # 你自己的 GitHub 用户名
 license = "CC0-1.0"        # 只能是 CC0-1.0 或 CC-BY-4.0
-model = "所用的 AI 模型"
+model = "所用的 AI 模型"    # 最多 100 个字符
 anchor_y = 38              # 仅装饰建筑，33–41
 # retired = true           # 可选，下架用
 ```
 
-`author` 会永久显示在游戏里。PR 检查会拒绝 `author` 与 PR 作者不一致的新素材（不区分大小写），所以不接受代别人提交。
+`author` 会永久显示在游戏里。PR 检查会拒绝 `author` 与 PR 作者不一致的新素材（不区分大小写），所以不接受代别人提交；已合并但还没发布的素材，只有作者本人能改图片或 `author`，别人只能改标题。
 
 贡献的装饰建筑一律按「装饰」处理：造价 5 币、每岛每种最多 5 件、每岛所有贡献装饰合计最多 20 件、占一格、没有产出、不能开店。这些数值由游戏决定，你不能指定。
 
@@ -116,21 +118,23 @@ Each asset is two files in `contrib/icons/` or `contrib/decor/`:
 - `<id>.png`
 - `<id>.toml`
 
+Do not put anything else there: symbolic links and hidden files other than `.gitkeep` (such as `.DS_Store`) are rejected by the check.
+
 `<id>` matches `[a-z][a-z0-9-]{2,23}`, is unique within icons and within decorations, must not equal a built-in icon or building name, and `unknown` is reserved.
 
-The metadata file allows only these fields and no numbers of any kind:
+The metadata file allows only these fields. It must not carry prices, limits or any other game-rule values (`anchor_y` is the only numeric field). Titles and `model` must not contain line breaks, zero-width characters or other control or invisible characters:
 
 ```toml
 title_zh = "提灯"           # 1–12 characters
 title_en = "Lantern"        # 1–12 characters
 author = "your-github-name" # your own GitHub username
 license = "CC0-1.0"         # CC0-1.0 or CC-BY-4.0 only
-model = "the AI model used"
+model = "the AI model used" # at most 100 characters
 anchor_y = 38               # decorations only, 33–41
 # retired = true            # optional, to retire an asset
 ```
 
-`author` is shown in the game permanently. The PR check rejects a new asset whose `author` differs from the PR author (case-insensitive), so submitting on someone else's behalf is not accepted.
+`author` is shown in the game permanently. The PR check rejects a new asset whose `author` differs from the PR author (case-insensitive), so submitting on someone else's behalf is not accepted. For an asset that is merged but not yet released, only its author may change the image or `author`; anyone else may change only the titles.
 
 Contributed decorations are always plain "decorations": cost 5 coins, at most 5 of each per island, at most 20 contributed decorations per island in total, one tile, no production, cannot be shops. The game decides these numbers; contributors cannot set them.
 
