@@ -7,6 +7,7 @@ mod catalog;
 mod git;
 mod meta;
 mod palette;
+pub mod preview;
 mod rules;
 
 pub use catalog::{

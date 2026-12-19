@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use town_assets::{
-    AssetKind, CheckOptions, Finding, check_all, check_asset, parse_meta, results_to_json,
+    AssetKind, CheckOptions, Finding, check_all, check_asset, load, parse_meta, preview,
+    results_to_json,
 };
 
 const USAGE: &str = "\
@@ -63,19 +64,17 @@ fn check(mut args: impl Iterator<Item = String>) -> ExitCode {
     let Some(png_path) = args.next() else {
         return usage_error("缺少 PNG 文件路径");
     };
-    let (mut meta_path, mut json) = (None, false);
+    let (mut meta_path, mut preview_path, mut json) = (None, None, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--meta" => match value(&mut args, "--meta") {
                 Ok(v) => meta_path = Some(v),
                 Err(e) => return usage_error(&e),
             },
-            // 预览图在后续任务接上，这里只消费参数。
-            "--preview" => {
-                if let Err(e) = value(&mut args, "--preview") {
-                    return usage_error(&e);
-                }
-            }
+            "--preview" => match value(&mut args, "--preview") {
+                Ok(v) => preview_path = Some(v),
+                Err(e) => return usage_error(&e),
+            },
             "--json" => json = true,
             other => return usage_error(&format!("未知参数「{other}」")),
         }
@@ -120,6 +119,22 @@ fn check(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
         );
     }
+    if let Some(out) = &preview_path {
+        let anchor = meta
+            .as_ref()
+            .and_then(|m| m.as_ref().ok())
+            .and_then(|m| m.anchor_y);
+        match preview::render(kind, &png, anchor) {
+            Some(bytes) => match std::fs::write(out, bytes) {
+                Ok(()) => eprintln!("预览图已写入 {out}"),
+                Err(e) => {
+                    eprintln!("无法写入 {out}：{e}");
+                    return ExitCode::from(2);
+                }
+            },
+            None => eprintln!("图片无法解码或画布尺寸不对，未生成预览图"),
+        }
+    }
     if report.passed() {
         ExitCode::SUCCESS
     } else {
@@ -136,8 +151,29 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// 为 `contrib/` 里每件素材写 `<dir>/<icons|decor>-<id>.png`；目录读不出来时不写（检查结果会报错）。
+fn write_previews(root: &Path, dir: &Path) -> Result<(), String> {
+    let Ok(entries) = load(&root.join("contrib")) else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(dir).map_err(|e| format!("无法创建 {}：{e}", dir.display()))?;
+    for e in entries {
+        let Some(bytes) = preview::render(e.kind, &e.png, e.meta.anchor_y) else {
+            continue;
+        };
+        let group = match e.kind {
+            AssetKind::Icon => "icons",
+            AssetKind::Decor => "decor",
+        };
+        let path = dir.join(format!("{group}-{}.png", e.id));
+        std::fs::write(&path, bytes).map_err(|e| format!("无法写入 {}：{e}", path.display()))?;
+    }
+    Ok(())
+}
+
 fn check_all_cmd(mut args: impl Iterator<Item = String>) -> ExitCode {
     let (mut base, mut pr_base, mut pr_author, mut json) = (None, None, None, false);
+    let mut previews_dir = None;
     while let Some(a) = args.next() {
         let slot = match a.as_str() {
             "--base" => &mut base,
@@ -147,10 +183,10 @@ fn check_all_cmd(mut args: impl Iterator<Item = String>) -> ExitCode {
                 json = true;
                 continue;
             }
-            // 预览图在后续任务接上，这里只消费参数。
             "--previews" => {
-                if let Err(e) = value(&mut args, "--previews") {
-                    return usage_error(&e);
+                match value(&mut args, "--previews") {
+                    Ok(v) => previews_dir = Some(v),
+                    Err(e) => return usage_error(&e),
                 }
                 continue;
             }
@@ -167,7 +203,14 @@ fn check_all_cmd(mut args: impl Iterator<Item = String>) -> ExitCode {
         pr_author: pr_author.as_deref(),
         pr_base: pr_base.as_deref(),
     };
-    let results = check_all(&repo_root(), &opts);
+    let root = repo_root();
+    let results = check_all(&root, &opts);
+    if let Some(dir) = &previews_dir
+        && let Err(e) = write_previews(&root, Path::new(dir))
+    {
+        eprintln!("{e}");
+        return ExitCode::from(2);
+    }
     let ok = results.iter().all(|r| r.passed());
 
     if json {
