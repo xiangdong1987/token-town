@@ -117,7 +117,7 @@ sudo docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377 -
 
 ```bash
 sudo cp deploy/swarm/vxlan-firewall.service /etc/systemd/system/token-town-swarm-firewall.service
-sudo sed -i 's/@IFACE@/ens3/' /etc/systemd/system/token-town-swarm-firewall.service
+sudo sed -i 's/@IFACE@/ens3/g' /etc/systemd/system/token-town-swarm-firewall.service
 sudo systemctl daemon-reload && sudo systemctl enable --now token-town-swarm-firewall
 ```
 
