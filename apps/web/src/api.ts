@@ -3,6 +3,7 @@ import type { Target } from './generated/Target'
 import type { Surface } from './generated/Surface'
 import type { Tone } from './generated/Tone'
 import type { Economy, Sale } from './economy'
+import { errorMessage } from './errors'
 // 与 town-server 的契约。动作、建筑、事件类型由 Rust 生成（src/generated）。
 import type { Action } from './generated/Action'
 import type { Building } from './generated/Building'
@@ -228,7 +229,7 @@ async function request<T>(method: string, path: string, body?: unknown, key?: st
   })
   const data = await res.json().catch(() => null)
   if (!res.ok) {
-    throw new ApiError(res.status, data?.code ?? 'NETWORK', data?.message ?? `请求失败（${res.status}）`, data?.index ?? null)
+    throw new ApiError(res.status, data?.code ?? 'NETWORK', errorMessage(data?.code ?? 'NETWORK', data?.message, res.status), data?.index ?? null)
   }
   return data as T
 }

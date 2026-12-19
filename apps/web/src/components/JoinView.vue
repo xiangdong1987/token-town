@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { ApiError, api, newKey } from '../api'
 import { type AuthNotice, githubStartUrl } from '../auth'
+import { t } from '../i18n'
 
 const props = defineProps<{
   code: string
@@ -29,7 +30,7 @@ async function join() {
     const settled = await api.settle(newKey())
     emit('joined', settled.islandId)
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '网络错误，请重试'
+    error.value = e instanceof ApiError ? e.message : t('common.networkRetry')
   } finally {
     busy.value = false
   }
@@ -40,13 +41,13 @@ async function join() {
   <main class="center">
     <form class="pixel-box card" @submit.prevent="join">
       <h1>Token Town</h1>
-      <p>每个人有一座自己的岛。取个昵称，入驻你的小岛。</p>
+      <p>{{ t('auth.tagline') }}</p>
       <label>
-        昵称（公开显示）
+        {{ t('auth.nickname') }}
         <input v-model="nickname" maxlength="16" required autofocus />
       </label>
       <div class="actions">
-        <button class="btn" :disabled="busy || !nickname.trim() || !code">入驻</button>
+        <button class="btn" :disabled="busy || !nickname.trim() || !code">{{ t('auth.join') }}</button>
         <button
           v-if="github"
           type="button"
@@ -55,11 +56,11 @@ async function join() {
           data-testid="join-github"
           @click="joinWithGithub"
         >
-          用 GitHub 入驻
+          {{ t('auth.joinGithub') }}
         </button>
       </div>
-      <p v-if="github" class="muted">用 GitHub 入驻会同时绑定，换电脑或清了浏览器数据也能找回你的岛。</p>
-      <p v-if="!code" class="error">缺少邀请码，请使用完整的邀请链接。</p>
+      <p v-if="github" class="muted">{{ t('auth.joinGithubNote') }}</p>
+      <p v-if="!code" class="error">{{ t('auth.missingCode') }}</p>
       <p v-if="error" class="error">{{ error }}</p>
       <p v-else-if="flash" :class="flash.ok ? 'notice' : 'error'" role="status">{{ flash.text }}</p>
     </form>

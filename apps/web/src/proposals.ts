@@ -2,13 +2,18 @@
 // 提案里的文字（店名、商品名、手记）来自 AI 或其他玩家：只能当作文本显示，不能当 HTML。
 import type { Action, AgentGrant, Building, GrantScope, Proposal } from './api'
 import { kindName } from './events'
+import { locale, t } from './i18n'
+import type { MessageKey } from './locales'
 
 /** 计划里一项动作的说明（网页建造计划与 AI 提案共用）。 */
 export function describeAction(a: Action): string {
-  if (a.type === 'build') return `${kindName(a.kind)}${a.name ? `「${a.name}」` : ''} @ (${a.x}, ${a.y})`
-  if (a.type === 'restock') return `补货 ${a.stock} 件`
-  if (a.type === 'set_price') return `调价为 ${a.price} 币`
-  return `上架「${a.name}」${a.price} 币 × 备货 ${a.stock}`
+  if (a.type === 'build') {
+    const what = a.name ? t('proposals.buildNamed', { kind: kindName(a.kind), name: a.name }) : kindName(a.kind)
+    return `${what} @ (${a.x}, ${a.y})`
+  }
+  if (a.type === 'restock') return t('proposals.restock', { stock: a.stock })
+  if (a.type === 'set_price') return t('proposals.setPrice', { price: a.price })
+  return t('proposals.list', { name: a.name, price: a.price, stock: a.stock })
 }
 
 /** 提案卡里的一行：说明与这一项的花费（不花钱的项为 null）。 */
@@ -21,9 +26,9 @@ export interface ProposalLine {
 export function proposalTitle(p: Proposal): string {
   if (p.kind === 'apply') {
     const building = p.payload.actions.some((a) => a.type === 'build' || a.type === 'list')
-    return building ? '建造 / 上架' : '经营调整'
+    return building ? t('proposals.titleBuild') : t('proposals.titleManage')
   }
-  return p.kind === 'buy' ? '购买' : '写手记'
+  return p.kind === 'buy' ? t('proposals.titleBuy') : t('proposals.titleNote')
 }
 
 /** 手记提案的上下文：正在显示哪座岛、自己的岛，以及查某岛某条岛史说明的函数。 */
@@ -46,16 +51,22 @@ export function proposalLines(p: Proposal, ctx: NoteContext = {}): ProposalLine[
       return p.payload.actions.map((a, i) => ({ text: describeAction(a), cost: p.preview.costs[i] ?? null }))
     case 'buy': {
       const v = p.preview
-      const shop = v.shopName ? `「${v.shopName}」` : '店里'
-      return [{ text: `在 ${v.sellerNickname} 的${shop}买「${v.productName}」× 1`, cost: v.price }]
+      const text = v.shopName
+        ? t('proposals.buyAtShop', { seller: v.sellerNickname, shop: v.shopName, product: v.productName })
+        : t('proposals.buyNoShop', { seller: v.sellerNickname, product: v.productName })
+      return [{ text, cost: v.price }]
     }
     case 'note': {
       const { islandId, aboutSeq: seq } = p.payload
       const shown = ctx.shownIslandId === islandId
       const what = shown ? ctx.about?.(islandId, seq) : null
-      const place = shown ? '' : ctx.ownIslandId === islandId ? '我的岛' : `岛 #${islandId} `
+      const base = shown
+        ? t('proposals.noteHere', { seq })
+        : ctx.ownIslandId === islandId
+          ? t('proposals.noteOwn', { seq })
+          : t('proposals.noteIsland', { island: islandId, seq })
       return [
-        { text: `写给${place}第 ${seq} 条岛史${what ? `：${what}` : ''}`, cost: null },
+        { text: what ? t('proposals.noteAbout', { base, what }) : base, cost: null },
         { text: p.preview.text, cost: null },
       ]
     }
@@ -100,34 +111,24 @@ export function proposalBuildings(items: Proposal[], islandId: number | null): B
 
 /** 确认 / 拒绝失败时给玩家看的原因。 */
 export function proposalErrorText(code: string, message: string): string {
-  switch (code) {
-    case 'PROPOSAL_EXPIRED':
-      return '方案已过期，请让 AI 重新提案'
-    case 'PROPOSAL_NOT_PENDING':
-      return '这个方案已经处理过了'
-    case 'PROPOSAL_NOT_FOUND':
-      return '找不到这个方案'
-    case 'DIGEST_MISMATCH':
-      return '方案内容与你看到的不一致，未执行；已刷新列表'
-    case 'AGENT_TOKEN_INVALID':
-      return '提交这个方案的 AI 凭据已撤销或过期，方案作废'
-    case 'STATE_CHANGED':
-      return '岛上情况变了，方案未执行；请让 AI 重新提案'
-    case 'PRICE_CHANGED':
-      return '价格变了，方案未执行；请让 AI 重新提案'
-    case 'SOLD_OUT':
-      return '已售罄，方案未执行'
-    case 'INSUFFICIENT_FUNDS':
-      return '余额不足，方案未执行'
-    case 'OVER_MAX_SPEND':
-      return `花费超过 AI 申报的上限，方案未执行（${message}）`
-    default:
-      return message
-  }
+  if (code === 'OVER_MAX_SPEND') return t('proposals.errOverMax', { detail: message })
+  return Object.hasOwn(PROPOSAL_ERRORS, code) ? t(PROPOSAL_ERRORS[code]) : message
+}
+
+const PROPOSAL_ERRORS: Record<string, MessageKey> = {
+  PROPOSAL_EXPIRED: 'proposals.errExpired',
+  PROPOSAL_NOT_PENDING: 'proposals.errNotPending',
+  PROPOSAL_NOT_FOUND: 'proposals.errNotFound',
+  DIGEST_MISMATCH: 'proposals.errDigest',
+  AGENT_TOKEN_INVALID: 'proposals.errToken',
+  STATE_CHANGED: 'proposals.errState',
+  PRICE_CHANGED: 'proposals.errPrice',
+  SOLD_OUT: 'proposals.errSoldOut',
+  INSUFFICIENT_FUNDS: 'proposals.errFunds',
 }
 
 export function scopeName(scope: GrantScope): string {
-  return scope === 'read' ? '只读' : '读取＋提案'
+  return scope === 'read' ? t('proposals.scopeRead') : t('proposals.scopePropose')
 }
 
 /** 凭据当前状态。 */
@@ -136,20 +137,32 @@ export function grantState(g: AgentGrant, nowMs: number): 'active' | 'revoked' |
   return Date.parse(g.expiresAt) <= nowMs ? 'expired' : 'active'
 }
 
-/** UTC ISO 时间 → 本地「MM-DD HH:mm」。 */
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** UTC ISO 时间 → 本地「MM-DD HH:mm」（英文为「Dec 19, 08:05」）。 */
 export function formatTime(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+  const hm = `${p(d.getHours())}:${p(d.getMinutes())}`
+  if (locale.value === 'en') return `${MONTHS_EN[d.getMonth()]} ${d.getDate()}, ${hm}`
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
 }
 
-/** 有效期选项（小时）。 */
-export const TTL_OPTIONS: { hours: number; label: string }[] = [
-  { hours: 1, label: '1 小时' },
-  { hours: 24, label: '24 小时' },
-  { hours: 72, label: '3 天' },
-  { hours: 168, label: '7 天' },
+/** 有效期选项（小时）；label 每次读取时按当前语言取词条。 */
+function ttlOption(hours: number, key: MessageKey): { readonly hours: number; readonly label: string } {
+  return {
+    hours,
+    get label() {
+      return t(key)
+    },
+  }
+}
+export const TTL_OPTIONS: { readonly hours: number; readonly label: string }[] = [
+  ttlOption(1, 'proposals.ttl1h'),
+  ttlOption(24, 'proposals.ttl24h'),
+  ttlOption(72, 'proposals.ttl3d'),
+  ttlOption(168, 'proposals.ttl7d'),
 ]
 
 /** 凭据名称规则与服务端一致：去首尾空白后 1–32 个字符。 */

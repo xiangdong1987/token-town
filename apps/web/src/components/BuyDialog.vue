@@ -4,6 +4,7 @@
 // 价格或名称变化时重新取参数并换新键，让玩家再确认一次。
 import { computed, ref } from 'vue'
 import { ApiError, type BuyResult, type Island, api, newKey } from '../api'
+import { t } from '../i18n'
 import { ICON_URL } from '../sprites'
 
 const props = defineProps<{
@@ -36,7 +37,7 @@ const uncertain = ref(false)
 const reason = ref('')
 /** 商品没了或卖完了：不能再确认。 */
 const blocked = ref(offer.value == null || (props.island.shop?.listing?.stock ?? 0) < 1)
-if (blocked.value) reason.value = offer.value ? '已售罄' : '这家店暂时没有在售商品'
+if (blocked.value) reason.value = offer.value ? t('shop.soldOut') : t('shop.noListing')
 
 const shopName = computed(() => props.island.shop?.name ?? '')
 const stock = computed(() => props.island.shop?.listing?.stock ?? 0)
@@ -66,7 +67,7 @@ async function onError(e: unknown, old: Offer) {
   if (!(e instanceof ApiError) || e.code === 'NETWORK') {
     uncertain.value = true
     // 键和参数都不变：服务端若已成交，会原样返回上次的结果，不会重复扣款
-    reason.value = '网络中断，可再次点击确认（同一笔购买，不会重复扣款）'
+    reason.value = t('shop.netBuy')
     return
   }
   switch (e.code) {
@@ -77,26 +78,26 @@ async function onError(e: unknown, old: Offer) {
       if (!next) {
         offer.value = null
         blocked.value = true
-        reason.value = '店主已下架这件商品'
+        reason.value = t('shop.delisted')
         return
       }
       offer.value = next
       key.value = newKey()
-      reason.value = e.code === 'NAME_CHANGED' ? e.message : `价格变了：${old.price} 币 → ${next.price} 币，请按新价再确认一次`
+      reason.value = e.code === 'NAME_CHANGED' ? e.message : t('shop.priceChanged', { old: old.price, new: next.price })
       if ((fresh?.shop?.listing?.stock ?? 0) < 1) {
         blocked.value = true
-        reason.value = '已售罄'
+        reason.value = t('shop.soldOut')
       }
       return
     }
     case 'SOLD_OUT':
       blocked.value = true
-      reason.value = '已售罄：刚刚被买走了最后一件'
+      reason.value = t('shop.soldOutLast')
       await props.reload()
       return
     case 'LISTING_NOT_FOUND':
       blocked.value = true
-      reason.value = '店主已下架这件商品'
+      reason.value = t('shop.delisted')
       await props.reload()
       return
     case 'INSUFFICIENT_FUNDS':
@@ -111,28 +112,28 @@ async function onError(e: unknown, old: Offer) {
 <template>
   <div class="scrim" @click.self="close">
     <div class="pixel-box dialog" role="dialog" aria-modal="true" aria-labelledby="buy-title" data-testid="buy-dialog">
-      <h3 id="buy-title">购买确认</h3>
-      <p class="muted">卖家 {{ island.owner.nickname }} · {{ shopName }}</p>
+      <h3 id="buy-title">{{ t('shop.title') }}</h3>
+      <p class="muted">{{ t('shop.seller', { name: island.owner.nickname, shop: shopName }) }}</p>
       <div v-if="offer" class="goods">
         <img class="pix" :src="ICON_URL(offer.icon)" width="64" height="64" alt="" />
         <div>
           <p class="name">{{ offer.name }}</p>
-          <p class="muted">余 {{ stock }} 件</p>
+          <p class="muted">{{ t('shop.stockLeft', { n: stock }) }}</p>
         </div>
       </div>
       <dl v-if="offer" class="bill">
-        <dt>单价</dt><dd>{{ offer.price }} 币</dd>
-        <dt>数量</dt><dd>1</dd>
-        <dt>总价</dt><dd data-testid="buy-total">{{ offer.price }} 币</dd>
-        <dt>当前余额</dt><dd>{{ balance }} 币</dd>
+        <dt>{{ t('shop.unitPrice') }}</dt><dd>{{ t('shop.coins', { n: offer.price }) }}</dd>
+        <dt>{{ t('shop.qty') }}</dt><dd>1</dd>
+        <dt>{{ t('shop.total') }}</dt><dd data-testid="buy-total">{{ t('shop.coins', { n: offer.price }) }}</dd>
+        <dt>{{ t('shop.balance') }}</dt><dd>{{ t('shop.coins', { n: balance }) }}</dd>
       </dl>
-      <p class="muted">成交后的余额以服务器结果为准。纪念品会放进背包。</p>
+      <p class="muted">{{ t('shop.serverNote') }}</p>
       <p v-if="reason" class="error" data-testid="buy-reason">{{ reason }}</p>
       <div class="actions">
         <button class="btn" :disabled="busy || blocked || !offer" data-testid="buy-confirm" @click="confirm">
-          {{ busy ? '购买中…' : offer ? `确认购买 ${offer.price} 币` : '确认购买' }}
+          {{ busy ? t('shop.buying') : offer ? t('shop.confirmCost', { price: offer.price }) : t('shop.confirm') }}
         </button>
-        <button class="btn ghost" @click="close">关闭</button>
+        <button class="btn ghost" @click="close">{{ t('shop.close') }}</button>
       </div>
     </div>
   </div>

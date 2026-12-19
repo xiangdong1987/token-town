@@ -3,6 +3,7 @@
 // 提案里的文字来自 AI / 其他玩家，一律按文本插值显示。
 import { computed, ref } from 'vue'
 import { ApiError, type Proposal, api } from '../api'
+import { t } from '../i18n'
 import {
   type NoteContext,
   countdown,
@@ -54,9 +55,9 @@ async function confirm() {
   try {
     await api.confirmProposal(p.id, p.digest)
     done.value = true
-    emit('settled', true, `已执行 AI 方案「${proposalTitle(p)}」`, p)
+    emit('settled', true, t('proposals.executed', { title: proposalTitle(p) }), p)
   } catch (e) {
-    emit('settled', false, e instanceof ApiError ? proposalErrorText(e.code, e.message) : '网络中断，请看列表确认方案是否已执行', p)
+    emit('settled', false, e instanceof ApiError ? proposalErrorText(e.code, e.message) : t('proposals.netConfirm'), p)
   } finally {
     busy.value = false
   }
@@ -69,9 +70,9 @@ async function reject() {
   try {
     await api.rejectProposal(p.id)
     done.value = true
-    emit('settled', true, '已拒绝这个方案，没有花费任何东西', p)
+    emit('settled', true, t('proposals.rejected'), p)
   } catch (e) {
-    emit('settled', false, e instanceof ApiError ? proposalErrorText(e.code, e.message) : '网络中断，请看列表确认方案状态', p)
+    emit('settled', false, e instanceof ApiError ? proposalErrorText(e.code, e.message) : t('proposals.netReject'), p)
   } finally {
     busy.value = false
   }
@@ -82,10 +83,10 @@ async function reject() {
   <article class="card" :class="{ gone: !left }" data-testid="proposal-card">
     <header>
       <span class="badge">{{ proposalTitle(proposal) }}</span>
-      <span class="from" :title="proposal.grant.label">来自 {{ proposal.grant.label }}</span>
-      <span class="timer" :class="{ late: !left }" data-testid="proposal-countdown">{{ left ? `剩 ${left}` : '已过期' }}</span>
+      <span class="from" :title="proposal.grant.label">{{ t('proposals.from', { label: proposal.grant.label }) }}</span>
+      <span class="timer" :class="{ late: !left }" data-testid="proposal-countdown">{{ left ? t('proposals.timeLeft', { time: left }) : t('proposals.expired') }}</span>
     </header>
-    <p class="muted">提交于 {{ formatTime(proposal.createdAt) }}</p>
+    <p class="muted">{{ t('proposals.submittedAt', { time: formatTime(proposal.createdAt) }) }}</p>
 
     <ul class="lines">
       <li v-for="(l, i) in lines" :key="i" :class="{ text: proposal.kind === 'note' && i === 1 }">
@@ -94,27 +95,27 @@ async function reject() {
       </li>
     </ul>
     <div class="total">
-      <span>合计 <b data-testid="proposal-total">{{ total }}</b> 币</span>
-      <span v-if="after < 0" class="short">确认后余 <b data-testid="proposal-after">余额不足</b></span>
-      <span v-else>确认后余 <b data-testid="proposal-after">{{ after }}</b></span>
+      <span>{{ t('proposals.totalPre') }} <b data-testid="proposal-total">{{ total }}</b> {{ t('proposals.coinUnit') }}</span>
+      <span v-if="after < 0" class="short">{{ t('proposals.after') }} <b data-testid="proposal-after">{{ t('proposals.short') }}</b></span>
+      <span v-else>{{ t('proposals.after') }} <b data-testid="proposal-after">{{ after }}</b></span>
     </div>
-    <p v-if="proposal.kind === 'apply'" class="muted">AI 申报的花费上限 {{ proposal.payload.maxSpend }} 币；金额按提案时预演，确认时会重新核对。</p>
-    <p v-else-if="proposal.kind === 'buy'" class="muted">价格变了会拒绝执行，不会多扣钱。</p>
+    <p v-if="proposal.kind === 'apply'" class="muted">{{ t('proposals.maxSpendNote', { max: proposal.payload.maxSpend }) }}</p>
+    <p v-else-if="proposal.kind === 'buy'" class="muted">{{ t('proposals.buyNote') }}</p>
 
     <button v-if="targetIsland !== islandId" class="link" @click="emit('visit', targetIsland)">
-      {{ proposal.kind === 'buy' ? '去这家店看看' : proposal.kind === 'apply' ? '回到我的岛查看预览' : '回到我的岛' }}
+      {{ proposal.kind === 'buy' ? t('proposals.visitShop') : proposal.kind === 'apply' ? t('proposals.backPreview') : t('proposals.backHome') }}
     </button>
     <p v-else-if="proposal.kind === 'apply' && proposal.payload.actions.some((a) => a.type === 'build')" class="muted">
-      地图上半透明的建筑就是这个方案要建的。
+      {{ t('proposals.previewHint') }}
     </p>
 
     <div v-if="canWrite" class="actions">
       <button class="btn" :disabled="busy || done || !left" data-testid="proposal-confirm" @click="confirm">
-        {{ busy ? '处理中…' : total > 0 ? `确认 · 花 ${total} 币` : '确认' }}
+        {{ busy ? t('proposals.busy') : total > 0 ? t('proposals.confirmCost', { cost: total }) : t('proposals.confirm') }}
       </button>
-      <button class="btn ghost" :disabled="busy || done" data-testid="proposal-reject" @click="reject">拒绝</button>
+      <button class="btn ghost" :disabled="busy || done" data-testid="proposal-reject" @click="reject">{{ t('proposals.reject') }}</button>
     </div>
-    <p v-else class="muted">回放中只能看，回到现在才能确认或拒绝。</p>
+    <p v-else class="muted">{{ t('proposals.replayOnly') }}</p>
   </article>
 </template>
 

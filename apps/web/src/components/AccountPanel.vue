@@ -2,6 +2,8 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ApiError, type Me, api } from '../api'
 import { githubStartUrl } from '../auth'
+import { t } from '../i18n'
+import LocaleSwitch from './LocaleSwitch.vue'
 
 defineProps<{ me: Me; github: boolean }>()
 const emit = defineEmits<{ close: [] }>()
@@ -18,7 +20,7 @@ async function logout() {
     // 整页回首页，清掉所有内存里的状态
     location.assign('/')
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '网络错误，请重试'
+    error.value = e instanceof ApiError ? e.message : t('common.networkRetry')
     busy.value = false
   }
 }
@@ -33,30 +35,32 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 <template>
   <div class="scrim" @click.self="emit('close')">
     <div class="pixel-box dialog" role="dialog" aria-modal="true" aria-labelledby="account-title" data-testid="account-panel">
-      <button class="close" aria-label="关闭" @click="emit('close')">×</button>
-      <h3 id="account-title">账号</h3>
+      <button class="close" :aria-label="t('account.close')" @click="emit('close')">×</button>
+      <h3 id="account-title">{{ t('account.title') }}</h3>
 
       <dl class="rows">
-        <dt>昵称</dt>
+        <dt>{{ t('account.nickname') }}</dt>
         <dd class="nick">{{ me.player.nickname }}</dd>
         <template v-if="github">
           <dt>GitHub</dt>
-          <dd v-if="me.github" data-testid="github-login">已绑定 <b>@{{ me.github.login }}</b></dd>
-          <dd v-else>未绑定</dd>
+          <dd v-if="me.github" data-testid="github-login">{{ t('account.bound') }} <b>@{{ me.github.login }}</b></dd>
+          <dd v-else>{{ t('account.unbound') }}</dd>
         </template>
+        <dt>{{ t('common.language') }}</dt>
+        <dd><LocaleSwitch /></dd>
       </dl>
 
       <section v-if="github" class="block">
-        <p v-if="me.github" class="muted">换电脑或清了浏览器数据时，在首页点「用 GitHub 登录」就能回到你的岛。</p>
+        <p v-if="me.github" class="muted">{{ t('account.boundHint') }}</p>
         <template v-else>
-          <p class="muted">绑定后，换电脑或清了浏览器数据也能用 GitHub 找回你的岛。只读取 GitHub 用户名，不申请任何权限。</p>
-          <a class="btn" :href="bindUrl" data-testid="bind-github">绑定 GitHub</a>
+          <p class="muted">{{ t('account.bindHint') }}</p>
+          <a class="btn" :href="bindUrl" data-testid="bind-github">{{ t('account.bind') }}</a>
         </template>
       </section>
-      <p v-else class="muted block">换电脑或清了浏览器数据后，请联系运营发一次性登录链接。</p>
+      <p v-else class="muted block">{{ t('account.noGithubHint') }}</p>
 
       <section class="block">
-        <button class="btn ghost" :disabled="busy" data-testid="logout" @click="logout">退出登录</button>
+        <button class="btn ghost" :disabled="busy" data-testid="logout" @click="logout">{{ t('account.logout') }}</button>
         <p v-if="error" class="error">{{ error }}</p>
       </section>
     </div>

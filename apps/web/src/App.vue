@@ -5,6 +5,8 @@ import { authNotice, githubStartUrl, takeParam } from './auth'
 import IslandView from './components/IslandView.vue'
 import JoinView from './components/JoinView.vue'
 import LoginLinkView from './components/LoginLinkView.vue'
+import LocaleSwitch from './components/LocaleSwitch.vue'
+import { t } from './i18n'
 
 // 极简路由：/join?code=…、/island/:id、/login?token=…、/
 const path = ref(location.pathname)
@@ -40,7 +42,7 @@ async function refreshMe() {
     if (e instanceof ApiError && e.status === 401) status.value = 'guest'
     else {
       status.value = 'error'
-      error.value = e instanceof Error ? e.message : '加载失败'
+      error.value = e instanceof Error ? e.message : t('common.loadFailed')
     }
   }
 }
@@ -85,15 +87,15 @@ onMounted(() => {
 <template>
   <LoginLinkView v-if="path === '/login'" @done="loggedIn" />
   <JoinView v-else-if="path === '/join'" :code="inviteCode" :github="github" :flash="flash" @joined="joined" />
-  <main v-else-if="status === 'loading'" class="center"><p>加载中…</p></main>
+  <main v-else-if="status === 'loading'" class="center"><p>{{ t('common.loading') }}</p></main>
   <main v-else-if="status === 'guest'" class="center">
     <div class="pixel-box card">
       <h1>Token Town</h1>
-      <p>目前是邀请制试玩。请使用好友发给你的邀请链接进入。</p>
+      <p>{{ t('app.inviteOnly') }}</p>
       <p v-if="flash" :class="flash.ok ? 'notice' : 'error'" role="status">{{ flash.text }}</p>
       <template v-if="github">
-        <p class="muted">已经绑定过 GitHub？换了电脑也能直接回到你的岛。</p>
-        <a class="btn" :href="githubLogin" data-testid="login-github">用 GitHub 登录</a>
+        <p class="muted">{{ t('app.githubBoundHint') }}</p>
+        <a class="btn" :href="githubLogin" data-testid="login-github">{{ t('app.loginGithub') }}</a>
       </template>
     </div>
   </main>
@@ -102,9 +104,9 @@ onMounted(() => {
   </main>
   <main v-else-if="me && !me.member" class="center">
     <div class="pixel-box card">
-      <h1>欢迎，{{ me.player.nickname }}</h1>
+      <h1>{{ t('app.welcome', { name: me.player.nickname }) }}</h1>
       <p v-if="flash" :class="flash.ok ? 'notice' : 'error'" role="status">{{ flash.text }}</p>
-      <button class="btn" @click="settle">入驻我的小岛</button>
+      <button class="btn" @click="settle">{{ t('app.settle') }}</button>
     </div>
   </main>
   <IslandView
@@ -116,4 +118,9 @@ onMounted(() => {
     @navigate="(id) => go(`/island/${id}`)"
     @refresh-me="refreshMe"
   />
+  <LocaleSwitch v-if="!(me && me.member) || path === '/login' || path === '/join'" class="page-locale" />
 </template>
+
+<style scoped>
+.page-locale { position: fixed; right: 16px; bottom: 16px; z-index: 2; }
+</style>

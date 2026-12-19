@@ -1,5 +1,6 @@
 import type { Building } from './api'
 import { placeResidents, type Resident } from './residents'
+import { t } from './i18n'
 
 type Point = { x: number; y: number }
 type Venue = Building & { kind: 'shop' | 'bench' | 'planter' | 'desk' | 'fishstall' }
@@ -10,19 +11,6 @@ export const approachMs = 600
 const same = (a: Point, b: Point) => a.x === b.x && a.y === b.y
 const distance = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]]
-const lines: Record<Resident, [string, string]> = {
-  fisher: ['刚上岸的鲜鱼！', '今天的海风真好。'],
-  programmer: ['测试全过啦！', '喝口咖啡再写两行。'],
-  resident: ['来我家喝杯茶吧！', '今天的风好舒服！'],
-  baker: ['面包刚出炉！', '尝尝蜂蜜松饼？'],
-  farmer: ['南瓜又长大啦！', '今年是个丰收年！'],
-  florist: ['送你一朵小黄花！', '你喜欢什么花？'],
-  clockmaker: ['听见钟声了吗？', '慢慢逛，别着急。'],
-  reader: ['读到精彩的地方啦！', '树下真适合读书。'],
-  postman: ['有你的明信片！', '下次寄信找我呀！'],
-  gardener: ['小苗发新芽啦！', '刚给花浇了水。'],
-  traveler: ['这里的夕阳真美！', '一起去看海吗？'],
-}
 
 export function walker(role: Resident, start: Point & { flip: boolean }, delay: number) {
   return {
@@ -34,7 +22,8 @@ export function walker(role: Resident, start: Point & { flip: boolean }, delay: 
 export type Walker = ReturnType<typeof walker>
 
 export function greet(w: Walker) {
-  w.speech = lines[w.role][w.visits++ % 2]
+  // 台词在说话那一刻取当前语言（两句轮换）
+  w.speech = t(`scene.${w.role}${(w.visits++ % 2) as 0 | 1}`)
   w.talk = 2400
   w.cooldown = 12000
 }
@@ -158,7 +147,7 @@ export class Walks {
         if (friend && w.cooldown <= 0 && random() < 0.4) {
           w.flip = friend.from.x - w.from.x < friend.from.y - w.from.y
           friend.flip = !w.flip
-          w.speech = '你好呀！'
+          w.speech = t('scene.hello')
           w.talk = friend.wait = 1400
           w.cooldown = friend.cooldown = 15000
         }

@@ -1,14 +1,17 @@
 import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { api, ApiError, newKey, type Kind } from './api'
+import { t } from './i18n'
+import type { MessageKey } from './locales'
 
+/** 资源：[名称词条, 产地词条, 图标用的建筑]。显示时用 t() 取词条。 */
 export const resources = {
-  fruit: ['水果', '树', 'tree'],
-  wheat: ['小麦', '谷仓', 'barn'],
-  flour: ['面粉', '风车加工小麦', 'windmill'],
-  vegetables: ['蔬菜', '温室', 'greenhouse'],
-  fish: ['鲜鱼', '渔屋', 'boathouse'],
-  software: ['软件', '工作室或电脑桌', 'studio'],
-} as const satisfies Record<string, readonly [string, string, Kind]>
+  fruit: ['economy.res_fruit', 'economy.src_fruit', 'tree'],
+  wheat: ['economy.res_wheat', 'economy.src_wheat', 'barn'],
+  flour: ['economy.res_flour', 'economy.src_flour', 'windmill'],
+  vegetables: ['economy.res_vegetables', 'economy.src_vegetables', 'greenhouse'],
+  fish: ['economy.res_fish', 'economy.src_fish', 'boathouse'],
+  software: ['economy.res_software', 'economy.src_software', 'studio'],
+} as const satisfies Record<string, readonly [MessageKey, MessageKey, Kind]>
 export type Resource = keyof typeof resources
 export type Sale = { resource: Resource; quantity: number }
 type Goods = Partial<Record<Resource, number>>
@@ -22,13 +25,13 @@ export type Economy = {
 export function receipt(result: Economy) {
   const { report, rounds, capped, proceeds } = result
   const lines: string[] = []
-  if (rounds) lines.push(`结算 ${rounds * 2} 分钟${capped ? '（已达 8 小时上限）' : ''}`)
-  for (const [k, n] of Object.entries(report.produced)) lines.push(`${resources[k as Resource][0]} +${n}`)
-  if (report.milled) lines.push(`加工消耗小麦 ${report.milled}`)
-  if (report.shop) lines.push(`店铺售出 ${report.shop} 件`)
-  for (const [k, n] of Object.entries(report.stalls)) lines.push(`摊位售出${resources[k as Resource][0]} ${n} 份`)
-  if (report.income) lines.push(`居民消费 +${report.income} 币`)
-  if (proceeds) lines.push(`出货 +${proceeds} 币`)
+  if (rounds) lines.push(t(capped ? 'economy.settledCapped' : 'economy.settled', { minutes: rounds * 2 }))
+  for (const [k, n] of Object.entries(report.produced)) lines.push(t('economy.produced', { name: t(resources[k as Resource][0]), n: n ?? 0 }))
+  if (report.milled) lines.push(t('economy.milled', { n: report.milled }))
+  if (report.shop) lines.push(t('economy.shopSold', { n: report.shop }))
+  for (const [k, n] of Object.entries(report.stalls)) lines.push(t('economy.stallSold', { name: t(resources[k as Resource][0]), n: n ?? 0 }))
+  if (report.income) lines.push(t('economy.income', { n: report.income }))
+  if (proceeds) lines.push(t('economy.proceeds', { n: proceeds }))
   return lines.join(' · ')
 }
 
@@ -75,7 +78,7 @@ export function useEconomy(id: Ref<number | null>, updated: (result: Economy) =>
         else window.clearTimeout(timer)
       } else {
         if (request.sale) retry.value = { key: request.key, sale: request.sale }
-        error.value = '暂时无法确认结算，请重试。'
+        error.value = t('economy.syncFailed')
         schedule(15000)
       }
     } finally {

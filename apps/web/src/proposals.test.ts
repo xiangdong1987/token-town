@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentGrant, Proposal } from './api'
+import { setLocale } from './i18n'
 import {
   countdown,
   describeAction,
@@ -13,6 +14,7 @@ import {
   proposalTotal,
   scopeName,
   unexpired,
+  TTL_OPTIONS,
 } from './proposals'
 
 const base = {
@@ -181,5 +183,25 @@ describe('错误与凭据', () => {
     const d = new Date(2026, 11, 19, 8, 5)
     expect(formatTime(d.toISOString())).toBe('12-19 08:05')
     expect(formatTime('坏')).toBe('坏')
+  })
+})
+
+describe('英文', () => {
+  it('提案说明、错误、有效期与时间随语言切换', () => {
+    setLocale('en', false)
+    try {
+      expect(proposalTitle(buy)).toBe('Purchase')
+      expect(proposalLines(buy)[0].text).toBe('Buy "拿铁" × 1 at 阿福\'s "猫咖"')
+      expect(proposalLines(note, { shownIslandId: 9, ownIslandId: 3 })[0].text).toBe('On island #7, history entry #4')
+      expect(describeAction({ type: 'set_price', price: 9 })).toBe('Set price to 9 coins')
+      expect(proposalErrorText('SOLD_OUT', 'x')).toBe("Sold out. The plan didn't run.")
+      expect(proposalErrorText('WHATEVER', 'server text')).toBe('server text')
+      expect(scopeName('read')).toBe('Read only')
+      expect(TTL_OPTIONS[0].label).toBe('1 hour')
+      expect(formatTime(new Date(2026, 11, 19, 8, 5).toISOString())).toBe('Dec 19, 08:05')
+    } finally {
+      setLocale('zh', false)
+    }
+    expect(TTL_OPTIONS[0].label).toBe('1 小时')
   })
 })

@@ -3,6 +3,7 @@
 import { computed } from 'vue'
 import type { Summary } from '../api'
 import { describeEvent, summaryLines } from '../events'
+import { t } from '../i18n'
 
 const props = defineProps<{ summary: Summary }>()
 const emit = defineEmits<{ close: [] }>()
@@ -15,18 +16,18 @@ function when(at: string): string {
 </script>
 
 <template>
-  <div class="pixel-box summary" role="dialog" aria-label="离线摘要" data-testid="summary">
-    <button class="close" aria-label="关闭摘要" @click="emit('close')">×</button>
-    <h3>你不在的时候</h3>
+  <div class="pixel-box summary" role="dialog" :aria-label="t('panels.summaryAria')" data-testid="summary">
+    <button class="close" :aria-label="t('panels.summaryClose')" @click="emit('close')">×</button>
+    <h3>{{ t('panels.summaryTitle') }}</h3>
     <p v-if="lines.length" class="counts">{{ lines.join(' · ') }}</p>
     <ol class="list">
       <li v-for="e in summary.recent" :key="e.seq">
         <span class="muted">#{{ e.seq }} {{ when(e.occurredAt) }} · {{ e.actor }}</span><br />
         {{ describeEvent(e.payload) }}
-        <span v-if="e.content" class="quote" :class="{ hidden: e.content.hidden }">「{{ e.content.text }}」</span>
+        <span v-if="e.content" class="quote" :class="{ hidden: e.content.hidden }">{{ t('history.quote', { name: e.content.text }) }}</span>
       </li>
     </ol>
-    <button class="btn" data-testid="summary-close" @click="emit('close')">知道了</button>
+    <button class="btn" data-testid="summary-close" @click="emit('close')">{{ t('panels.summaryOk') }}</button>
   </div>
 </template>
 

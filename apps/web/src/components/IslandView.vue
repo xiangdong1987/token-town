@@ -41,6 +41,8 @@ import ProposalCard from './ProposalCard.vue'
 import ReplayBar from './ReplayBar.vue'
 import SummaryCard from './SummaryCard.vue'
 import { VersionTracker, connectStream } from '../stream'
+import { t } from '../i18n'
+import type { MessageKey } from '../locales'
 
 const props = defineProps<{
   me: Me
@@ -73,29 +75,29 @@ const busy = ref(false)
 const notice = ref('')
 
 // 上架表单
-const ICONS: { value: Icon; label: string }[] = [
-  { value: 'coffee', label: '咖啡' },
-  { value: 'tea', label: '茶' },
-  { value: 'cake', label: '蛋糕' },
-  { value: 'bread', label: '面包' },
-  { value: 'flower', label: '花' },
-  { value: 'gift', label: '礼物' },
-  { value: 'apple', label: '苹果' },
-  { value: 'pumpkin', label: '南瓜' },
-  { value: 'cherries', label: '樱桃' },
-  { value: 'mushroom', label: '蘑菇' },
-  { value: 'croissant', label: '牛角包' },
-  { value: 'donut', label: '甜甜圈' },
-  { value: 'cookie', label: '曲奇' },
-  { value: 'pancakes', label: '松饼' },
-  { value: 'honey', label: '蜂蜜' },
-  { value: 'jam', label: '果酱' },
-  { value: 'milk', label: '牛奶' },
-  { value: 'juice', label: '橙汁' },
-  { value: 'lantern', label: '提灯' },
-  { value: 'letter', label: '书信' },
-  { value: 'book', label: '书本' },
-  { value: 'sprout', label: '盆栽' },
+const ICONS: { value: Icon; label: MessageKey }[] = [
+  { value: 'coffee', label: 'island.iconCoffee' },
+  { value: 'tea', label: 'island.iconTea' },
+  { value: 'cake', label: 'island.iconCake' },
+  { value: 'bread', label: 'island.iconBread' },
+  { value: 'flower', label: 'island.iconFlower' },
+  { value: 'gift', label: 'island.iconGift' },
+  { value: 'apple', label: 'island.iconApple' },
+  { value: 'pumpkin', label: 'island.iconPumpkin' },
+  { value: 'cherries', label: 'island.iconCherries' },
+  { value: 'mushroom', label: 'island.iconMushroom' },
+  { value: 'croissant', label: 'island.iconCroissant' },
+  { value: 'donut', label: 'island.iconDonut' },
+  { value: 'cookie', label: 'island.iconCookie' },
+  { value: 'pancakes', label: 'island.iconPancakes' },
+  { value: 'honey', label: 'island.iconHoney' },
+  { value: 'jam', label: 'island.iconJam' },
+  { value: 'milk', label: 'island.iconMilk' },
+  { value: 'juice', label: 'island.iconJuice' },
+  { value: 'lantern', label: 'island.iconLantern' },
+  { value: 'letter', label: 'island.iconLetter' },
+  { value: 'book', label: 'island.iconBook' },
+  { value: 'sprout', label: 'island.iconSprout' },
 ]
 const product = ref({ name: '', description: '', icon: 'coffee' as Icon, price: 5, stock: 5 })
 
@@ -181,9 +183,9 @@ async function load(mode: 'full' | 'incremental' = 'full') {
     events.value = after ? [...base, ...e.events.filter((x) => x.seq > after)] : e.events
     eventsIsland.value = id
     versions.hold(i.id, i.version)
-    if (e.truncated) notice.value = `岛史太长，这次只读到第 ${events.value[events.value.length - 1]?.seq ?? 0} 条`
+    if (e.truncated) notice.value = t('island.historyTruncated', { n: events.value[events.value.length - 1]?.seq ?? 0 })
   } catch (e) {
-    if (gen === loadGen) loadError.value = e instanceof ApiError ? e.message : '加载失败'
+    if (gen === loadGen) loadError.value = e instanceof ApiError ? e.message : t('common.loadFailed')
     return
   }
   await locateFocus()
@@ -248,8 +250,8 @@ const { data: economy, due, message: receipt, busy: trading, error: tradeError, 
     void load('incremental').then(() => draft.value.length ? runPreview() : undefined)
   }
   if (result.report.income || result.proceeds || result.rounds > 1) {
-    const prefix = result.rounds ? `经营 ${result.rounds * 2} 分钟` : '仓库出货'
-    notice.value = `${prefix} · 收入 +${result.report.income + result.proceeds} 币 · 仓库已更新`
+    const prefix = result.rounds ? t('island.econRounds', { min: result.rounds * 2 }) : t('island.econShipped')
+    notice.value = t('island.econNotice', { prefix, income: result.report.income + result.proceeds })
   }
 })
 const listing = computed(() => island.value?.shop?.listing ?? null)
@@ -260,12 +262,12 @@ const replayLabel = computed(() => nodes.value.find((n) => n.seq === replaySeq.v
 const replayBuildings = computed(() => {
   const counts = new Map<Kind, number>()
   for (const b of view.value?.buildings ?? []) counts.set(b.kind, (counts.get(b.kind) ?? 0) + 1)
-  return [...counts].map(([k, n]) => `${kindName(k)} ${n}`).join(' · ') || '还没有建筑'
+  return [...counts].map(([k, n]) => `${kindName(k)} ${n}`).join(' · ') || t('island.noBuildings')
 })
 const dailyClaimable = computed(() => props.me.member?.dailyClaimable ?? false)
 /** 计划里只有补货 / 调价时，确认按钮不叫「确认建造」。 */
 const confirmLabel = computed(() =>
-  draft.value.every((a) => a.type === 'restock' || a.type === 'set_price') ? '确认修改' : '确认建造',
+  draft.value.every((a) => a.type === 'restock' || a.type === 'set_price') ? t('island.confirmEdit') : t('island.confirmBuild'),
 )
 const balance = computed(() => props.me.member?.balance ?? 0)
 const hasShop = computed(() => !!island.value?.shop || draft.value.some((a) => a.type === 'build' && a.kind === 'shop'))
@@ -345,7 +347,7 @@ function onTile(x: number, y: number) {
   // 方案面板打开时地图上是 AI 的预览，不接受玩家放置
   if (drawerOpen.value && panel.value === 'ai') return
   if (tool.value === 'shop' && !shopName.value.trim()) {
-    notice.value = '先在建造面板填写店名，再点地块放店铺'
+    notice.value = t('island.shopNameFirst')
     return
   }
   const action: Action =
@@ -381,7 +383,7 @@ async function confirm() {
   busy.value = true
   try {
     await api.apply(draftKey.value, island.value.id, preview.value.expectedVersion, draft.value)
-    notice.value = `已完成，花费 ${preview.value.spent} 币`
+    notice.value = t('island.done', { n: preview.value.spent })
     clearDraft()
     tool.value = null
     emit('refreshMe')
@@ -394,7 +396,7 @@ async function confirm() {
     } else if (e instanceof ApiError) {
       previewError.value = e
     } else {
-      notice.value = '网络中断，可再次点击确认（不会重复扣款）'
+      notice.value = t('island.confirmNetwork')
     }
   } finally {
     busy.value = false
@@ -410,7 +412,7 @@ function addShopAction(a: Action) {
 
 function onBought(_result: BuyResult, name: string) {
   buyOpen.value = false
-  notice.value = `买到了「${name}」，已放进背包`
+  notice.value = t('island.bought', { name })
   // 余额、库存都以服务端为准：重读 /me、岛屿和背包，不用返回值改本地数字
   refreshAfterBuy()
 }
@@ -428,7 +430,7 @@ async function claimDaily() {
   try {
     await api.claimDaily(dailyKey.value)
     dailyKey.value = newKey()
-    notice.value = '领到每日委托 5 币'
+    notice.value = t('island.dailyClaimed')
     emit('refreshMe')
   } catch (e) {
     if (e instanceof ApiError && e.code !== 'NETWORK') {
@@ -436,7 +438,7 @@ async function claimDaily() {
       dailyKey.value = newKey()
       emit('refreshMe')
     } else {
-      notice.value = '网络中断，可再次点击领取（不会重复发放）'
+      notice.value = t('island.dailyNetwork')
     }
   } finally {
     dailyBusy.value = false
@@ -487,7 +489,7 @@ async function enterReplay(seq: number) {
     if (panel.value === 'build') panel.value = 'history'
   } catch (e) {
     replayError.value =
-      e instanceof ApiError && e.code === 'SEQ_OUT_OF_RANGE' ? '没有这个时间点' : e instanceof ApiError ? e.message : '回放加载失败'
+      e instanceof ApiError && e.code === 'SEQ_OUT_OF_RANGE' ? t('island.noSuchPoint') : e instanceof ApiError ? e.message : t('island.replayFailed')
   }
 }
 
@@ -523,14 +525,14 @@ async function saveNote() {
     await api.writeNote(noteKey.value, island.value.id, about, noteText.value)
     noteFor.value = null
     noteText.value = ''
-    notice.value = '手记已写进岛史'
+    notice.value = t('island.noteSaved')
     await load()
   } catch (e) {
     if (e instanceof ApiError) {
       noteError.value = e.message
       noteKey.value = newKey()
     } else {
-      noteError.value = '网络中断，可再次点击保存（不会重复写入）'
+      noteError.value = t('island.noteNetwork')
     }
   } finally {
     noteBusy.value = false
@@ -558,7 +560,7 @@ async function locateFocus() {
   focusPurchase.value = null
   const seq = findSoldSeq(events.value, purchaseId)
   if (seq === null) {
-    notice.value = '没在岛史里找到这笔成交'
+    notice.value = t('island.saleNotFound')
     return
   }
   highlightSeq.value = seq
@@ -633,7 +635,7 @@ function onProposalSettled(ok: boolean, text: string, p: Proposal) {
 }
 
 function onProposalChanged(_id: number, status: string) {
-  if (status === 'pending') notice.value = 'AI 提交了新方案，点右上角「AI 方案」查看'
+  if (status === 'pending') notice.value = t('island.newProposal')
   void loadProposals()
 }
 
@@ -702,7 +704,7 @@ function paintIcon(el: Element | ComponentPublicInstance | null, kind: Kind) {
 const visitLink = computed(() => `${location.origin}/island/${props.islandId}`)
 async function copyLink() {
   await navigator.clipboard.writeText(visitLink.value)
-  notice.value = '访问链接已复制'
+  notice.value = t('island.linkCopied')
 }
 </script>
 
@@ -716,35 +718,35 @@ async function copyLink() {
     <div class="hud-top">
       <button
         class="pixel-box hud-title"
-        :aria-label="`账号：${me.player.nickname}`"
-        title="账号"
+        :aria-label="t('island.accountLabel', { name: me.player.nickname })"
+        :title="t('island.account')"
         data-testid="open-account"
         @click="accountOpen = true"
       >
-        <span class="owner">{{ view ? view.townName ?? `${view.owner.nickname} 的岛` : '加载中…' }}</span>
-        <span v-if="island && !isOwner" class="tag">访客</span>
-        <small>世界第 {{ me.worldDay }} 天 · <span class="me">👤 {{ me.player.nickname }}</span></small>
+        <span class="owner">{{ view ? view.townName ?? t('island.islandOf', { name: view.owner.nickname }) : t('common.loading') }}</span>
+        <span v-if="island && !isOwner" class="tag">{{ t('island.visitor') }}</span>
+        <small>{{ t('island.worldDay', { n: me.worldDay }) }} · <span class="me">👤 {{ me.player.nickname }}</span></small>
       </button>
-      <div class="pixel-box hud-coins" :title="`${me.player.nickname} 的余额`">
+      <div class="pixel-box hud-coins" :title="t('island.balanceOf', { name: me.player.nickname })">
         <span class="coin" /><b data-testid="balance">{{ balance }}</b>
         <button
           v-if="dailyClaimable && canWrite"
           class="btn daily"
           :disabled="dailyBusy"
-          title="余额不足 10 币时，每个世界日可领一次"
+          :title="t('island.dailyHint')"
           data-testid="claim-daily"
           @click="claimDaily"
         >
-          <span class="full">领委托 +5</span><span class="short">委托</span>
+          <span class="full">{{ t('island.dailyFull') }}</span><span class="short">{{ t('island.dailyShort') }}</span>
         </button>
         <button
           v-if="pending.length"
           class="btn ai-badge"
-          :title="`有 ${pending.length} 个 AI 方案等你确认`"
+          :title="t('island.pendingTitle', { n: pending.length })"
           data-testid="proposals-badge"
           @click="openProposals"
         >
-          <span class="full">AI 方案 {{ pending.length }}</span><span class="short">AI {{ pending.length }}</span>
+          <span class="full">{{ t('island.aiPlansCount', { n: pending.length }) }}</span><span class="short">AI {{ pending.length }}</span>
         </button>
       </div>
     </div>
@@ -752,7 +754,7 @@ async function copyLink() {
     <ReplayBar v-if="replaySeq !== null" class="replay-pos" :seq="replaySeq" :label="replayLabel" @exit="exitReplay" />
 
     <aside v-if="view && drawerOpen" ref="drawerEl" class="pixel-box drawer">
-      <button class="close" aria-label="收起面板" @click="drawerOpen = false">×</button>
+      <button class="close" :aria-label="t('island.closePanel')" @click="drawerOpen = false">×</button>
 
       <DesignPanel v-if="panel === 'design' && economyId && island" ref="designer" :island="island" :day="me.worldDay"
         @back="openPanel('build')" @refresh="refreshDesign()" @saved="refreshDesign" />
@@ -761,60 +763,60 @@ async function copyLink() {
         :seconds="Math.max(0, Math.ceil((due - nowMs) / 1000))" @sync="sync" />
       <div v-if="view.shop && panel !== 'economy' && panel !== 'design'" class="shop" :class="{ past: replaying }">
         <h3 class="shop-name" :title="view.shop.name ?? ''">{{ view.shop.name }}</h3>
-        <p class="muted">主人 {{ view.owner.nickname }}<template v-if="replaying"> · 第 {{ replaySeq }} 条时</template></p>
+        <p class="muted">{{ t('island.ownerIs', { name: view.owner.nickname }) }}<template v-if="replaying"> · {{ t('island.atSeq', { n: replaySeq ?? 0 }) }}</template></p>
         <div v-if="view.shop.listing" class="listing">
           <img class="pix" :src="ICON_URL(view.shop.listing.icon)" width="64" height="64" alt="" />
           <p>
-            {{ view.shop.listing.name }} · {{ view.shop.listing.price }} 币<br />
-            <span class="muted">余 {{ view.shop.listing.stock }} 件</span>
+            {{ view.shop.listing.name }} · {{ t('island.coins', { n: view.shop.listing.price }) }}<br />
+            <span class="muted">{{ t('island.stockLeft', { n: view.shop.listing.stock }) }}</span>
           </p>
         </div>
         <p v-if="view.shop.listing?.description" class="muted">{{ view.shop.listing.description }}</p>
-        <p v-else-if="!view.shop.listing" class="muted">还没有上架商品</p>
+        <p v-else-if="!view.shop.listing" class="muted">{{ t('island.noListing') }}</p>
 
         <template v-if="canWrite">
           <div v-if="listing && !isOwner && me.member" class="shop-actions">
-            <button v-if="listing.stock > 0" class="btn" data-testid="buy" @click="buyOpen = true">购买 {{ listing.price }} 币</button>
-            <button v-else class="btn off" disabled>已售罄</button>
+            <button v-if="listing.stock > 0" class="btn" data-testid="buy" @click="buyOpen = true">{{ t('island.buyFor', { n: listing.price }) }}</button>
+            <button v-else class="btn off" disabled>{{ t('island.soldOut') }}</button>
           </div>
 
           <template v-if="listing && isOwner">
             <div class="pair tight">
-              <label>补货（1–10）<input v-model.number="restockQty" type="number" min="1" max="10" /></label>
-              <button class="btn ghost" data-testid="restock" @click="addShopAction({ type: 'restock', stock: Number(restockQty) })">补货</button>
+              <label>{{ t('island.restockLabel') }}<input v-model.number="restockQty" type="number" min="1" max="10" /></label>
+              <button class="btn ghost" data-testid="restock" @click="addShopAction({ type: 'restock', stock: Number(restockQty) })">{{ t('island.restock') }}</button>
             </div>
             <div class="pair tight">
-              <label>新单价（1–20）<input v-model.number="newPrice" type="number" min="1" max="20" /></label>
-              <button class="btn ghost" data-testid="set-price" @click="addShopAction({ type: 'set_price', price: Number(newPrice) })">调价</button>
+              <label>{{ t('island.newPriceLabel') }}<input v-model.number="newPrice" type="number" min="1" max="20" /></label>
+              <button class="btn ghost" data-testid="set-price" @click="addShopAction({ type: 'set_price', price: Number(newPrice) })">{{ t('island.setPrice') }}</button>
             </div>
-            <p class="muted">补货、调价会先加入计划，看过花费再确认。</p>
+            <p class="muted">{{ t('island.shopEditHint') }}</p>
             <div class="shop-actions">
-              <button class="btn ghost" data-testid="rehearse" @click="startRehearsal">演练一次购买</button>
+              <button class="btn ghost" data-testid="rehearse" @click="startRehearsal">{{ t('island.rehearse') }}</button>
             </div>
           </template>
 
           <div v-if="rehearsal" class="rehearsal" data-testid="rehearsal" aria-live="polite">
             <span class="badge">{{ rehearsal[rehearsalStep].label }}</span>
-            <span class="muted">第 {{ rehearsalStep + 1 }} / {{ rehearsal.length }} 步</span>
+            <span class="muted">{{ t('island.stepOf', { n: rehearsalStep + 1, total: rehearsal.length }) }}</span>
             <p>{{ rehearsal[rehearsalStep].text }}</p>
             <div class="actions">
-              <button class="btn" @click="nextRehearsalStep">{{ rehearsalStep + 1 < rehearsal.length ? '下一步' : '结束演练' }}</button>
-              <button class="btn ghost" @click="rehearsal = null">退出</button>
+              <button class="btn" @click="nextRehearsalStep">{{ rehearsalStep + 1 < rehearsal.length ? t('island.next') : t('island.endRehearsal') }}</button>
+              <button class="btn ghost" @click="rehearsal = null">{{ t('island.exit') }}</button>
             </div>
           </div>
         </template>
 
-        <button v-if="isOwner" class="link" @click="copyLink">复制访问链接</button>
+        <button v-if="isOwner" class="link" @click="copyLink">{{ t('island.copyLink') }}</button>
       </div>
-      <p v-else-if="replaying" class="shop muted">第 {{ replaySeq }} 条时还没有店铺</p>
+      <p v-else-if="replaying" class="shop muted">{{ t('island.noShopAt', { n: replaySeq ?? 0 }) }}</p>
 
-      <p v-if="!view.shop && !isOwner && panel === 'build'" class="muted">这座岛还没开店</p>
+      <p v-if="!view.shop && !isOwner && panel === 'build'" class="muted">{{ t('island.noShopHere') }}</p>
 
-      <p v-if="panel === 'build' && isOwner && !canWrite" class="muted">回放中只能看，回到现在才能建造。</p>
+      <p v-if="panel === 'build' && isOwner && !canWrite" class="muted">{{ t('island.replayReadOnly') }}</p>
       <section v-if="panel === 'build' && isOwner && canWrite">
-        <h3>建造</h3>
-        <button class="btn ghost redesign" :disabled="!!draft.length" @click="openPanel('design')">改造建筑 · 铺地 · 河道 · 改名</button>
-        <p v-if="draft.length" class="muted">确认或清空建造计划后可以改造。</p>
+        <h3>{{ t('island.build') }}</h3>
+        <button class="btn ghost redesign" :disabled="!!draft.length" @click="openPanel('design')">{{ t('island.redesign') }}</button>
+        <p v-if="draft.length" class="muted">{{ t('island.redesignBlocked') }}</p>
         <div class="items">
           <button
             v-for="k in BUILD_KINDS"
@@ -830,17 +832,17 @@ async function copyLink() {
           </button>
         </div>
         <label v-if="tool === 'shop'">
-          店名
-          <input v-model="shopName" maxlength="24" placeholder="例如 Fufu Coffee" />
+          {{ t('island.shopName') }}
+          <input v-model="shopName" maxlength="24" :placeholder="t('island.shopNamePlaceholder')" />
         </label>
 
         <template v-if="hasShop && !hasListing">
-          <h4>上架第一款商品</h4>
-          <label>商品名 <input v-model="product.name" maxlength="24" placeholder="例如 橘猫拿铁" /></label>
-          <label>一句介绍 <input v-model="product.description" maxlength="80" /></label>
+          <h4>{{ t('island.firstProduct') }}</h4>
+          <label>{{ t('island.productName') }} <input v-model="product.name" maxlength="24" :placeholder="t('island.productNamePlaceholder')" /></label>
+          <label>{{ t('island.tagline') }} <input v-model="product.description" maxlength="80" /></label>
           <div class="field">
-            图标
-            <div class="icons" role="group" aria-label="图标">
+            {{ t('island.icon') }}
+            <div class="icons" role="group" :aria-label="t('island.icon')">
               <button
                 v-for="i in ICONS"
                 :key="i.value"
@@ -851,41 +853,41 @@ async function copyLink() {
                 @click="product.icon = i.value"
               >
                 <img class="pix" :src="ICON_URL(i.value)" width="32" height="32" alt="" />
-                {{ i.label }}
+                {{ t(i.label) }}
               </button>
             </div>
           </div>
           <div class="pair">
-            <label>单价（1–20）<input v-model.number="product.price" type="number" min="1" max="20" /></label>
-            <label>备货（1–10）<input v-model.number="product.stock" type="number" min="1" max="10" /></label>
+            <label>{{ t('island.priceLabel') }}<input v-model.number="product.price" type="number" min="1" max="20" /></label>
+            <label>{{ t('island.stockLabel') }}<input v-model.number="product.stock" type="number" min="1" max="10" /></label>
           </div>
-          <button class="btn" :disabled="!product.name.trim()" @click="addListing">加入计划</button>
+          <button class="btn" :disabled="!product.name.trim()" @click="addListing">{{ t('island.addToPlan') }}</button>
         </template>
 
         <div v-if="draft.length" class="plan" data-testid="plan">
           <div v-for="(a, i) in draft" :key="i" class="row" :class="{ bad: previewError?.index === i }">
             <span class="what">{{ describeAction(a) }}</span>
             <span>{{ preview ? preview.costs[i] : '' }}</span>
-            <button class="remove" :aria-label="`移除第 ${i + 1} 项`" @click="removeAction(i)">×</button>
+            <button class="remove" :aria-label="t('island.removeItem', { n: i + 1 })" @click="removeAction(i)">×</button>
           </div>
           <div v-if="preview" class="row total">
-            <span>合计 {{ preview.spent }}</span><span>余 <span data-testid="balance-after">{{ preview.balanceAfter }}</span></span>
+            <span>{{ t('island.total', { n: preview.spent }) }}</span><span>{{ t('island.left') }} <span data-testid="balance-after">{{ preview.balanceAfter }}</span></span>
           </div>
           <p v-if="previewError" class="error" data-testid="preview-error">
-            {{ previewError.index != null ? `第 ${previewError.index + 1} 项：` : '' }}{{ previewError.message }}
+            {{ previewError.index != null ? t('island.itemPrefix', { n: previewError.index + 1 }) : '' }}{{ previewError.message }}
           </p>
           <div class="actions">
             <button class="btn" :disabled="!preview || busy" @click="confirm">{{ confirmLabel }}</button>
-            <button class="btn ghost" @click="clearDraft">清空</button>
+            <button class="btn ghost" @click="clearDraft">{{ t('island.clear') }}</button>
           </div>
         </div>
       </section>
 
       <section v-if="panel === 'ai'" data-testid="proposals">
-        <h3>AI 提的方案</h3>
+        <h3>{{ t('island.aiPlans') }}</h3>
         <p v-if="!pending.length" class="muted">
-          没有待确认的方案。AI 提交方案后会出现在这里，5 分钟内有效。
-          <button class="link" @click="agentOpen = true">连接 AI…</button>
+          {{ t('island.noProposals') }}
+          <button class="link" @click="agentOpen = true">{{ t('island.connectAiMore') }}</button>
         </p>
         <ProposalCard
           v-for="p in pending"
@@ -909,20 +911,20 @@ async function copyLink() {
         :has-shop="!!island.shop"
         :read-only="replaying"
         :refresh="guestbookRefresh"
-        @notice="(t) => (notice = t)"
+        @notice="(msg) => (notice = msg)"
       />
 
       <section v-if="panel === 'history'" data-testid="history">
-        <h3>岛史</h3>
+        <h3>{{ t('island.history') }}</h3>
         <label v-if="nodes.length" class="pick">
-          回看某个时间点
+          {{ t('island.replayPick') }}
           <select data-testid="replay-pick" :value="replaySeq ?? ''" @change="onPickNode(($event.target as HTMLSelectElement).value)">
-            <option value="">现在</option>
+            <option value="">{{ t('island.now') }}</option>
             <option v-for="n in nodes" :key="n.seq" :value="n.seq">#{{ n.seq }} {{ n.label }}</option>
           </select>
         </label>
         <p v-if="replayError" class="error">{{ replayError }}</p>
-        <p v-if="replaying" class="muted">当时的建筑：{{ replayBuildings }}</p>
+        <p v-if="replaying" class="muted">{{ t('island.replayBuildings', { list: replayBuildings }) }}</p>
         <ol class="list history">
           <li
             v-for="r in rows"
@@ -932,30 +934,30 @@ async function copyLink() {
           >
             <span class="muted">#{{ r.event.seq }} {{ r.event.occurredAt.replace('T', ' ').replace('Z', '') }}</span><br />
             {{ describeEvent(r.event.payload) }}
-            <span v-if="r.event.seq === highlightSeq" class="badge mark">你买的这件</span>
+            <span v-if="r.event.seq === highlightSeq" class="badge mark">{{ t('island.youBought') }}</span>
             <div v-if="r.event.content" class="creation" :class="{ hidden: r.event.content.hidden }">
-              <span class="badge">玩家创作</span>{{ r.event.content.kind === 'note' ? '手记' : '留言' }} · {{ r.event.content.author }}<br />
+              <span class="badge">{{ t('island.playerMade') }}</span>{{ r.event.content.kind === 'note' ? t('island.note') : t('island.message') }} · {{ r.event.content.author }}<br />
               {{ r.event.content.text }}
             </div>
             <div v-for="n in r.notes" :key="n.seq" class="creation note" :class="{ hidden: n.content?.hidden }">
-              <span class="badge">玩家创作</span>手记 · {{ n.content?.author ?? '' }}
+              <span class="badge">{{ t('island.playerMade') }}</span>{{ t('island.note') }} · {{ n.content?.author ?? '' }}
               <span class="muted">#{{ n.seq }}</span><br />
               {{ n.content?.text ?? '' }}
             </div>
             <template v-if="isOwner && canWrite && r.event.payload.type !== 'note_written'">
-              <button class="link note-btn" @click="openNote(r.event.seq)">{{ noteFor === r.event.seq ? '取消' : '写手记' }}</button>
+              <button class="link note-btn" @click="openNote(r.event.seq)">{{ noteFor === r.event.seq ? t('island.cancel') : t('island.writeNote') }}</button>
               <form v-if="noteFor === r.event.seq" class="note-form" @submit.prevent="saveNote">
                 <textarea
                   v-model="noteText"
                   rows="3"
                   :maxlength="NOTE_MAX + 20"
-                  placeholder="记下这件事背后的故事（1–280 字，不换行）"
+                  :placeholder="t('island.notePlaceholder')"
                   data-testid="note-input"
                   @keydown.enter.prevent
                 />
                 <div class="row">
                   <span class="muted" :class="{ over: textLength(noteText) > NOTE_MAX }">{{ textLength(noteText) }} / {{ NOTE_MAX }}</span>
-                  <button class="btn" :disabled="noteBusy || textLength(noteText) < 1 || textLength(noteText) > NOTE_MAX">保存手记</button>
+                  <button class="btn" :disabled="noteBusy || textLength(noteText) < 1 || textLength(noteText) > NOTE_MAX">{{ t('island.saveNote') }}</button>
                 </div>
                 <p v-if="noteError" class="error">{{ noteError }}</p>
               </form>
@@ -967,15 +969,15 @@ async function copyLink() {
       <InventoryPanel v-if="panel === 'bag'" :refresh="bagRefresh" @visit="visitSouvenir" />
 
       <section v-if="panel === 'world'">
-        <h3>世界地图</h3>
+        <h3>{{ t('island.worldMap') }}</h3>
         <div class="tabs" role="tablist">
-          <button role="tab" class="btn ghost" :class="{ on: worldTab === 'islands' }" :aria-selected="worldTab === 'islands'" @click="worldTab = 'islands'">岛屿</button>
-          <button role="tab" class="btn ghost" :class="{ on: worldTab === 'chronicle' }" :aria-selected="worldTab === 'chronicle'" data-testid="tab-chronicle" @click="worldTab = 'chronicle'">镇志</button>
+          <button role="tab" class="btn ghost" :class="{ on: worldTab === 'islands' }" :aria-selected="worldTab === 'islands'" @click="worldTab = 'islands'">{{ t('island.islands') }}</button>
+          <button role="tab" class="btn ghost" :class="{ on: worldTab === 'chronicle' }" :aria-selected="worldTab === 'chronicle'" data-testid="tab-chronicle" @click="worldTab = 'chronicle'">{{ t('island.chronicle') }}</button>
         </div>
         <ul v-if="worldTab === 'islands'" class="list">
           <li v-for="s in directory" :key="s.id">
-            <button class="link" @click="emit('navigate', s.id)">{{ s.townName ?? (s.ownerNickname + ' 的岛') }}</button><br />
-            <span class="muted">{{ s.townName ? s.ownerNickname + ' · ' : '' }}{{ s.shopName ?? '还没开店' }}</span>
+            <button class="link" @click="emit('navigate', s.id)">{{ s.townName ?? t('island.islandOf', { name: s.ownerNickname }) }}</button><br />
+            <span class="muted">{{ s.townName ? s.ownerNickname + ' · ' : '' }}{{ s.shopName ?? t('island.noShop') }}</span>
           </li>
         </ul>
         <ChroniclePanel v-else @navigate="(id) => emit('navigate', id)" />
@@ -984,7 +986,7 @@ async function copyLink() {
 
     <div v-if="loadError" class="pixel-box toast error" :class="{ lifted: replaying }">{{ loadError }}</div>
     <div v-else-if="notice" class="pixel-box toast" :class="{ lifted: replaying }">{{ notice }}</div>
-    <div v-else-if="isOwner && tool && canWrite" class="pixel-box toast">点草地放置。实线框可建，虚线加叉不可建。</div>
+    <div v-else-if="isOwner && tool && canWrite" class="pixel-box toast">{{ t('island.placeHint') }}</div>
 
     <BuyDialog
       v-if="buyOpen && island && canWrite"
@@ -1003,15 +1005,15 @@ async function copyLink() {
     <SummaryCard v-if="summary" class="summary-pos" :summary="summary" @close="closeSummary" />
 
     <nav class="pixel-box toolbar">
-      <button v-if="isOwner" class="btn on" @click="goHome"><span aria-hidden="true">🏝</span>我的岛</button>
-      <button v-else class="btn ghost" @click="goHome"><span aria-hidden="true">🏠</span>回家</button>
-      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span><span class="full">世界地图</span><span class="short">地图</span></button>
-      <button v-if="isOwner && canWrite" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span aria-hidden="true">🔨</span>建造</button>
-      <button v-if="economyId" class="btn ghost" :class="{ on: drawerOpen && panel === 'economy' }" data-testid="open-economy" @click="openPanel('economy')"><span aria-hidden="true">📦</span>经营</button>
-      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'bag' }" data-testid="open-bag" @click="openPanel('bag')"><span aria-hidden="true">🎒</span>背包</button>
-      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'guestbook' }" data-testid="open-guestbook" @click="openPanel('guestbook')"><span aria-hidden="true">📖</span>签名簿</button>
-      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" data-testid="open-history" @click="openPanel('history')"><span aria-hidden="true">📜</span>岛史</button>
-      <button class="btn ghost" :class="{ on: agentOpen }" data-testid="open-agent" @click="agentOpen = true"><span aria-hidden="true">🤖</span><span class="full">连接 AI</span><span class="short">AI</span></button>
+      <button v-if="isOwner" class="btn on" @click="goHome"><span aria-hidden="true">🏝</span>{{ t('island.myIsland') }}</button>
+      <button v-else class="btn ghost" @click="goHome"><span aria-hidden="true">🏠</span>{{ t('island.goHome') }}</button>
+      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span><span class="full">{{ t('island.worldMap') }}</span><span class="short">{{ t('island.map') }}</span></button>
+      <button v-if="isOwner && canWrite" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span aria-hidden="true">🔨</span>{{ t('island.build') }}</button>
+      <button v-if="economyId" class="btn ghost" :class="{ on: drawerOpen && panel === 'economy' }" data-testid="open-economy" @click="openPanel('economy')"><span aria-hidden="true">📦</span>{{ t('island.economy') }}</button>
+      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'bag' }" data-testid="open-bag" @click="openPanel('bag')"><span aria-hidden="true">🎒</span>{{ t('island.bag') }}</button>
+      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'guestbook' }" data-testid="open-guestbook" @click="openPanel('guestbook')"><span aria-hidden="true">📖</span>{{ t('island.guestbook') }}</button>
+      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" data-testid="open-history" @click="openPanel('history')"><span aria-hidden="true">📜</span>{{ t('island.history') }}</button>
+      <button class="btn ghost" :class="{ on: agentOpen }" data-testid="open-agent" @click="agentOpen = true"><span aria-hidden="true">🤖</span><span class="full">{{ t('island.connectAi') }}</span><span class="short">AI</span></button>
     </nav>
   </div>
 </template>

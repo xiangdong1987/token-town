@@ -2,6 +2,7 @@ import Phaser from 'phaser'
 import { IslandScene } from './IslandScene'
 import type { Building, Kind } from './api'
 import { tileToScreen } from './iso'
+import { t } from './i18n'
 
 const at = (kind: Kind, x: number, y: number): Building => ({ kind, x, y, name: null })
 const buildings = [
@@ -67,7 +68,7 @@ new Phaser.Game({
 })
 function restart() {
   scene.scene.resume()
-  pause.textContent = '暂停'
+  pause.textContent = t('scene.pause')
   play()
   center()
 }
@@ -82,6 +83,6 @@ pause.onclick = () => {
   const paused = scene.scene.isPaused()
   if (paused) scene.scene.resume()
   else scene.scene.pause()
-  pause.textContent = paused ? '暂停' : '继续'
+  pause.textContent = t(paused ? 'scene.pause' : 'scene.resume')
 }
 document.querySelector<HTMLButtonElement>('#reset')!.onclick = restart

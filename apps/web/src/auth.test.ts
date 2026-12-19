@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { setLocale } from './i18n'
 import { AUTH_CODES, authMessage, authNotice, githubStartUrl, redeemFromAddress, stripParam, takeParam } from './auth'
 
 // 服务端 auth_github.rs / accounts.rs 会带回网页的全部结果码
@@ -46,6 +47,20 @@ describe('authMessage', () => {
     expect(ok.sort()).toEqual(['github_bind_ok', 'github_join_ok', 'github_login_ok'])
     expect(authNotice('github_not_bound').ok).toBe(false)
     expect(authNotice('???').ok).toBe(false)
+  })
+})
+
+describe('authMessage 英文', () => {
+  it('每个结果码都有英文提示，切回中文恢复', () => {
+    setLocale('en', false)
+    try {
+      for (const code of SERVER_CODES) expect(authMessage(code), code).not.toMatch(/[\u4e00-\u9fff]/)
+      expect(authMessage('github_login_ok')).toBe('Signed in with GitHub')
+      expect(authMessage('???')).toBe("Sign-in didn't finish. Please try again.")
+    } finally {
+      setLocale('zh', false)
+    }
+    expect(authMessage('github_login_ok')).toBe('已用 GitHub 登录')
   })
 })
 
