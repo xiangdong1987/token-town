@@ -147,6 +147,14 @@ impl Canvas {
     }
 }
 
+// 参照用的四张内置原画。为了让本 crate 自给自足（Docker 的服务端构建阶段不含 apps/web），
+// 这里嵌入的是 `crates/town-assets/assets/` 下的副本，原件在 `apps/web/public/assets/`；
+// 测试 `embedded_copies_match_web_originals` 保证两边一致。
+const HOME_PNG: &[u8] = include_bytes!("../assets/home.png");
+const TREE_PNG: &[u8] = include_bytes!("../assets/tree.png");
+const COFFEE_PNG: &[u8] = include_bytes!("../assets/coffee.png");
+const BREAD_PNG: &[u8] = include_bytes!("../assets/bread.png");
+
 /// 内置的游戏原画，用作参照物。解码失败说明仓库里的资源坏了，直接 panic。
 fn builtin(cell: &'static OnceLock<Image>, bytes: &'static [u8]) -> &'static Image {
     cell.get_or_init(|| decode(bytes).expect("内置参照素材必须是 8 位 RGBA PNG"))
@@ -154,34 +162,22 @@ fn builtin(cell: &'static OnceLock<Image>, bytes: &'static [u8]) -> &'static Ima
 
 fn home() -> &'static Image {
     static C: OnceLock<Image> = OnceLock::new();
-    builtin(
-        &C,
-        include_bytes!("../../../apps/web/public/assets/sprites/home.png"),
-    )
+    builtin(&C, HOME_PNG)
 }
 
 fn tree() -> &'static Image {
     static C: OnceLock<Image> = OnceLock::new();
-    builtin(
-        &C,
-        include_bytes!("../../../apps/web/public/assets/sprites/tree.png"),
-    )
+    builtin(&C, TREE_PNG)
 }
 
 fn coffee() -> &'static Image {
     static C: OnceLock<Image> = OnceLock::new();
-    builtin(
-        &C,
-        include_bytes!("../../../apps/web/public/assets/icons/coffee.png"),
-    )
+    builtin(&C, COFFEE_PNG)
 }
 
 fn bread() -> &'static Image {
     static C: OnceLock<Image> = OnceLock::new();
-    builtin(
-        &C,
-        include_bytes!("../../../apps/web/public/assets/icons/bread.png"),
-    )
+    builtin(&C, BREAD_PNG)
 }
 
 /// 渲染校验预览图，返回 384×288 的 PNG 字节。
@@ -262,4 +258,30 @@ fn icon_cards(image: &Image) -> Canvas {
         c.blit(icon, x + (card_w - 32) / 2, top + 16 + big + 24, 1);
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 嵌入的副本必须与网页原件逐字节相同；原件不存在（例如 Docker 构建）时跳过。
+    #[test]
+    fn embedded_copies_match_web_originals() {
+        let web =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web/public/assets");
+        for (rel, embedded) in [
+            ("sprites/home.png", HOME_PNG),
+            ("sprites/tree.png", TREE_PNG),
+            ("icons/coffee.png", COFFEE_PNG),
+            ("icons/bread.png", BREAD_PNG),
+        ] {
+            let Ok(original) = std::fs::read(web.join(rel)) else {
+                continue;
+            };
+            assert!(
+                original == embedded,
+                "crates/town-assets/assets/ 里的副本与 apps/web/public/assets/{rel} 不一致，请重新拷贝"
+            );
+        }
+    }
 }

@@ -111,11 +111,11 @@ OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为透明 PNG。路径
 
 玩家贡献的图标与装饰建筑放在 `contrib/icons/` 与 `contrib/decor/`，每件由 `<id>.png` 和 `<id>.toml` 组成。它们的作者、授权（`CC0-1.0` 或 `CC-BY-4.0`）和所用 AI 模型以各自的说明文件为准，不在本表逐件登记；规范见 [contrib/README.md](../contrib/README.md)。
 
-`town-assets` 为生成预览图，把下列四张内置素材编进了程序（`include_bytes!`），它们的来源和许可已在上文登记：
+`town-assets` 为生成预览图，把下列四张内置素材编进了程序（`include_bytes!`）。编进去的是 `crates/town-assets/assets/` 下的**副本**（让该 crate 不依赖 `apps/web/`，Docker 服务端构建阶段只有 `crates/` 与 `contrib/`），原件与来源、许可已在上文登记；测试 `embedded_copies_match_web_originals` 保证副本与原件逐字节一致，改原件时请同步重新拷贝：
 
-| 文件 | 用途 |
-|---|---|
-| apps/web/public/assets/sprites/home.png | 预览里的住宅，作为尺寸参照 |
-| apps/web/public/assets/sprites/tree.png | 预览里的树，作为尺寸参照 |
-| apps/web/public/assets/icons/coffee.png | 预览里的商品图标参照 |
-| apps/web/public/assets/icons/bread.png | 预览里的商品图标参照 |
+| 副本 | 原件 | 用途 |
+|---|---|---|
+| crates/town-assets/assets/home.png | apps/web/public/assets/sprites/home.png | 预览里的住宅，作为尺寸参照 |
+| crates/town-assets/assets/tree.png | apps/web/public/assets/sprites/tree.png | 预览里的树，作为尺寸参照 |
+| crates/town-assets/assets/coffee.png | apps/web/public/assets/icons/coffee.png | 预览里的商品图标参照 |
+| crates/town-assets/assets/bread.png | apps/web/public/assets/icons/bread.png | 预览里的商品图标参照 |
