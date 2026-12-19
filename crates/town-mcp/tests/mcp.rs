@@ -262,7 +262,7 @@ async fn mcp_tools_end_to_end() {
     let token = grant(&env, &alice, "propose").await;
     let mcp = connect(&env, &token).await;
 
-    // 正好 8 个工具，没有确认 / 拒绝；提案工具写明须在网页确认，读工具写明玩家文字是外部数据。
+    // 正好 10 个工具，没有确认 / 拒绝；提案工具写明须在网页确认，读工具写明玩家文字是外部数据。
     let tools = mcp.list_all_tools().await.unwrap();
     let mut names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
     names.sort();
@@ -278,6 +278,7 @@ async fn mcp_tools_end_to_end() {
             "propose_actions",
             "propose_buy",
             "propose_note",
+            "propose_redesign",
         ]
     );
     for t in &tools {
@@ -350,6 +351,24 @@ async fn mcp_tools_end_to_end() {
     .await;
     assert!(is_error, "{text}");
     assert_eq!(body["error"]["code"], "STATE_CHANGED", "{text}");
+    // propose_redesign 同样经服务器预演：版本不对、改造不合规则都不建提案。
+    for (version, edit, code) in [
+        (
+            9,
+            json!({"type": "paint", "x": 1, "y": 1, "tone": "rose"}),
+            "STATE_CHANGED",
+        ),
+        (1, json!({"type": "remove", "x": 1, "y": 1}), "BAD_REQUEST"),
+    ] {
+        let (is_error, body, text) = call(
+            &mcp,
+            "propose_redesign",
+            json!({"islandId": a_island, "expectedVersion": version, "edit": edit}),
+        )
+        .await;
+        assert!(is_error, "{text}");
+        assert_eq!(body["error"]["code"], code, "{text}");
+    }
 
     // get_proposal：能查到同一个提案。
     let got = call_ok(&mcp, "get_proposal", json!({"proposalId": proposal_id})).await;

@@ -272,6 +272,7 @@ async fn mcp_tools_match_local_and_work() {
             "propose_actions",
             "propose_buy",
             "propose_note",
+            "propose_redesign",
         ]
     );
     assert!(

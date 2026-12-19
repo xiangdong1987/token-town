@@ -1,7 +1,8 @@
 //! AI 提案：AI 只能提交，只有登录本人能在网页确认或拒绝。
 //!
 //! - 提交（只限 propose 范围的 Bearer）：服务器按规则预演，保存 payload、摘要与预览；不扣钱、不占库存。
-//!   种类：apply（建造 / 经营批次，带 maxSpend）、buy（一次购买）、note（岛主手记）。
+//!   种类：apply（建造 / 经营批次，带 maxSpend）、buy（一次购买）、note（岛主手记）、
+//!   redesign（一次布局改造：搬迁、拆除、铺装、换色、改河道、改名）。
 //!   预演失败返回规则错误码且不建提案。5 分钟到期，每人最多 3 个待确认。
 //! - 确认（只限会话）：锁提案行，依次检查 待确认 → 未过期 → 凭据仍有效 → 摘要一致（存的 payload 重算
 //!   的摘要等于存的摘要，也等于网页提交的摘要），然后在保存点里以幂等键 `proposal:<id>` 走与 /commands
@@ -16,6 +17,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Acquire;
+use town_core::design::Edit;
 use town_core::island::Action;
 
 use crate::agent::{self, Proposer, Reader, Session};
@@ -52,6 +54,12 @@ enum Body {
         about_seq: i64,
         text: String,
     },
+    /// 一次布局改造，确认后走与网页改造相同的路径（拆除先结算产出、改名受每日额度限制）。
+    Redesign {
+        island_id: i64,
+        expected_version: i64,
+        edit: Edit,
+    },
 }
 
 impl Body {
@@ -60,6 +68,7 @@ impl Body {
             Body::Apply { .. } => "apply",
             Body::Buy { .. } => "buy",
             Body::Note { .. } => "note",
+            Body::Redesign { .. } => "redesign",
         }
     }
 
@@ -105,6 +114,16 @@ impl Body {
                 "islandId": island_id,
                 "aboutSeq": about_seq,
                 "text": text,
+            }),
+            Body::Redesign {
+                island_id,
+                expected_version,
+                edit,
+            } => json!({
+                "type": "redesign",
+                "islandId": island_id,
+                "expectedVersion": expected_version,
+                "edit": edit,
             }),
         }
     }
@@ -248,6 +267,22 @@ pub async fn create(
                 *island_id,
                 *about_seq,
                 text,
+            )
+            .await?;
+            (*island_id, preview)
+        }
+        Body::Redesign {
+            island_id,
+            expected_version,
+            edit,
+        } => {
+            let preview = commands::preview_redesign(
+                &mut tx,
+                state.world_id,
+                &player,
+                *island_id,
+                *expected_version,
+                edit.clone(),
             )
             .await?;
             (*island_id, preview)

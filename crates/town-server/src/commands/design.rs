@@ -1,6 +1,96 @@
 use super::*;
 use town_core::design::{Edit, Target};
 
+/// 去掉改名两端空白（提交与提案共用，存进岛史的是清理后的名称）。
+pub(super) fn normalize(edit: &mut Edit) {
+    if let Edit::Rename { name, .. } = edit {
+        *name = name.trim().to_owned();
+    }
+}
+
+/// 在 `state` 上按规则改造，并检查「有变化」与每日改名额度（改名成功时记下当天）。
+/// 只改内存里的状态，不写库：提交和提案预演共用。
+async fn rehearse(
+    conn: &mut PgConnection,
+    world_id: i64,
+    player: &Player,
+    state: &mut IslandState,
+    edit: &Edit,
+) -> ApiResult<()> {
+    let before = state.clone();
+    state.redesign(edit).map_err(ApiError::bad_request)?;
+    if before == *state {
+        return Err(ApiError::bad_request("改造前后没有变化"));
+    }
+    if let Edit::Rename { target, name } = edit {
+        let (epoch, now): (i64, i64) = sqlx::query_as(
+            "SELECT floor(extract(epoch from epoch))::bigint, floor(extract(epoch from clock_timestamp()))::bigint FROM worlds WHERE id=$1",
+        )
+        .bind(world_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        let today = town_core::world_day(epoch, now);
+        let key = match target {
+            Target::Town => "town",
+            Target::Shop => "shop",
+            Target::Product => "product",
+        };
+        if state.design.renamed.get(key) == Some(&today) {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "RENAME_LIMIT",
+                "这个名称今天已修改，请下个世界日再试",
+            ));
+        }
+        if *target == Target::Town
+            && before.design.town_name.is_none()
+            && name == &format!("{} 的岛", player.nickname)
+        {
+            return Err(ApiError::bad_request("名称没有变化"));
+        }
+        state.design.renamed.insert(key.into(), today);
+    }
+    Ok(())
+}
+
+/// 预演一次改造（不加锁、不写库），规则与提交相同。返回预览：清理后的改造，
+/// 以及搬迁 / 换色 / 拆除所指的建筑。
+pub async fn preview_redesign(
+    conn: &mut PgConnection,
+    world_id: i64,
+    player: &Player,
+    island_id: i64,
+    expected_version: i64,
+    mut edit: Edit,
+) -> ApiResult<Value> {
+    let island = load_island(conn, world_id, island_id, false).await?;
+    if island.owner_id != player.id {
+        return Err(ApiError::not_owner());
+    }
+    if island.version != expected_version {
+        return Err(state_changed());
+    }
+    ensure_not_frozen(conn, world_id, player.id, false).await?;
+    normalize(&mut edit);
+    let building = match &edit {
+        Edit::Move { x, y, .. } | Edit::Paint { x, y, .. } | Edit::Remove { x, y } => island
+            .state
+            .buildings
+            .iter()
+            .find(|b| (b.x, b.y) == (*x, *y))
+            .map(|b| json!({ "kind": b.kind, "name": b.name })),
+        _ => None,
+    };
+    let mut state = island.state.clone();
+    rehearse(conn, world_id, player, &mut state, &edit).await?;
+    Ok(json!({
+        "spent": 0,
+        "expectedVersion": island.version,
+        "edit": edit,
+        "building": building,
+    }))
+}
+
 pub(super) async fn execute(
     tx: &mut PgConnection,
     state: &AppState,
@@ -23,42 +113,10 @@ pub(super) async fn execute(
         // 先按拆除前的生产能力结清已过轮次。
         economy::sync(tx, state, player, command_id, &mut island, None).await?;
     }
-    if let Edit::Rename { name, .. } = &mut edit {
-        *name = name.trim().to_owned();
-    }
-    let before = island.state.clone();
-    island
-        .state
-        .redesign(&edit)
-        .map_err(ApiError::bad_request)?;
-    if before == island.state {
-        return Err(ApiError::bad_request("改造前后没有变化"));
-    }
+    normalize(&mut edit);
+    rehearse(tx, state.world_id, player, &mut island.state, &edit).await?;
     match &edit {
         Edit::Rename { target, name } => {
-            let (epoch,now):(i64,i64)=sqlx::query_as(
-                "SELECT floor(extract(epoch from epoch))::bigint, floor(extract(epoch from clock_timestamp()))::bigint FROM worlds WHERE id=$1"
-            ).bind(state.world_id).fetch_one(&mut *tx).await?;
-            let today = town_core::world_day(epoch, now);
-            let key = match target {
-                Target::Town => "town",
-                Target::Shop => "shop",
-                Target::Product => "product",
-            };
-            if island.state.design.renamed.get(key) == Some(&today) {
-                return Err(ApiError::new(
-                    StatusCode::CONFLICT,
-                    "RENAME_LIMIT",
-                    "这个名称今天已修改，请下个世界日再试",
-                ));
-            }
-            if *target == Target::Town
-                && before.design.town_name.is_none()
-                && name == &format!("{} 的岛", player.nickname)
-            {
-                return Err(ApiError::bad_request("名称没有变化"));
-            }
-            island.state.design.renamed.insert(key.into(), today);
             if *target == Target::Shop {
                 sqlx::query("UPDATE buildings SET name=$1 WHERE island_id=$2 AND kind='shop'")
                     .bind(name)
