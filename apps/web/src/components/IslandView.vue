@@ -7,7 +7,6 @@ import {
   type Icon,
   type Island,
   type IslandEvent,
-  type IslandSummary,
   type Kind,
   type Me,
   type Preview,
@@ -34,12 +33,12 @@ import { useEconomy } from '../economy'
 import AgentPanel from './AgentPanel.vue'
 import BuyDialog from './BuyDialog.vue'
 import InventoryPanel from './InventoryPanel.vue'
-import ChroniclePanel from './ChroniclePanel.vue'
 import GuestbookPanel from './GuestbookPanel.vue'
 import IslandMap from './IslandMap.vue'
 import ProposalCard from './ProposalCard.vue'
 import ReplayBar from './ReplayBar.vue'
 import SummaryCard from './SummaryCard.vue'
+import WorldMapOverlay from './WorldMapOverlay.vue'
 import { VersionTracker, connectStream } from '../stream'
 import { t } from '../i18n'
 import type { MessageKey } from '../locales'
@@ -56,10 +55,10 @@ const emit = defineEmits<{ navigate: [islandId: number]; refreshMe: [] }>()
 
 const island = ref<Island | null>(null)
 const events = ref<IslandEvent[]>([])
-const directory = ref<IslandSummary[]>([])
-type Panel = 'design' | 'economy' | 'build' | 'history' | 'world' | 'bag' | 'guestbook' | 'ai'
+type Panel = 'design' | 'economy' | 'build' | 'history' | 'bag' | 'guestbook' | 'ai'
+/** 全屏大世界地图是否打开。 */
+const worldOpen = ref(false)
 const panel = ref<Panel>('build')
-const worldTab = ref<'islands' | 'chronicle'>('islands')
 // 窄屏默认收起抽屉，点工具栏再展开
 const drawerOpen = ref(!window.matchMedia('(max-width: 860px)').matches)
 const loadError = ref('')
@@ -197,10 +196,6 @@ async function reloadIsland(): Promise<Island | null> {
   return island.value
 }
 
-async function loadDirectory() {
-  directory.value = (await api.islands()).islands
-}
-
 watch(
   () => props.islandId,
   () => {
@@ -225,9 +220,6 @@ watch(
     if (has && !had) drawerOpen.value = true
   },
 )
-watch(panel, (p) => {
-  if (p === 'world') void loadDirectory()
-})
 
 // 调价输入框默认显示当前单价
 watch(
@@ -968,20 +960,6 @@ async function copyLink() {
 
       <InventoryPanel v-if="panel === 'bag'" :refresh="bagRefresh" @visit="visitSouvenir" />
 
-      <section v-if="panel === 'world'">
-        <h3>{{ t('island.worldMap') }}</h3>
-        <div class="tabs" role="tablist">
-          <button role="tab" class="btn ghost" :class="{ on: worldTab === 'islands' }" :aria-selected="worldTab === 'islands'" @click="worldTab = 'islands'">{{ t('island.islands') }}</button>
-          <button role="tab" class="btn ghost" :class="{ on: worldTab === 'chronicle' }" :aria-selected="worldTab === 'chronicle'" data-testid="tab-chronicle" @click="worldTab = 'chronicle'">{{ t('island.chronicle') }}</button>
-        </div>
-        <ul v-if="worldTab === 'islands'" class="list">
-          <li v-for="s in directory" :key="s.id">
-            <button class="link" @click="emit('navigate', s.id)">{{ s.townName ?? t('island.islandOf', { name: s.ownerNickname }) }}</button><br />
-            <span class="muted">{{ s.townName ? s.ownerNickname + ' · ' : '' }}{{ s.shopName ?? t('island.noShop') }}</span>
-          </li>
-        </ul>
-        <ChroniclePanel v-else @navigate="(id) => emit('navigate', id)" />
-      </section>
     </aside>
 
     <div v-if="loadError" class="pixel-box toast error" :class="{ lifted: replaying }">{{ loadError }}</div>
@@ -1004,10 +982,18 @@ async function copyLink() {
 
     <SummaryCard v-if="summary" class="summary-pos" :summary="summary" @close="closeSummary" />
 
+    <WorldMapOverlay
+      v-if="worldOpen"
+      :current-id="view?.id ?? null"
+      :my-island-id="me.member?.islandId ?? null"
+      @navigate="(id) => emit('navigate', id)"
+      @close="worldOpen = false"
+    />
+
     <nav class="pixel-box toolbar">
       <button v-if="isOwner" class="btn on" @click="goHome"><span aria-hidden="true">🏝</span>{{ t('island.myIsland') }}</button>
       <button v-else class="btn ghost" @click="goHome"><span aria-hidden="true">🏠</span>{{ t('island.goHome') }}</button>
-      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span><span class="full">{{ t('island.worldMap') }}</span><span class="short">{{ t('island.map') }}</span></button>
+      <button class="btn ghost" :class="{ on: worldOpen }" data-testid="open-world" @click="worldOpen = true"><span aria-hidden="true">🗺</span><span class="full">{{ t('island.worldMap') }}</span><span class="short">{{ t('island.map') }}</span></button>
       <button v-if="isOwner && canWrite" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span aria-hidden="true">🔨</span>{{ t('island.build') }}</button>
       <button v-if="economyId" class="btn ghost" :class="{ on: drawerOpen && panel === 'economy' }" data-testid="open-economy" @click="openPanel('economy')"><span aria-hidden="true">📦</span>{{ t('island.economy') }}</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'bag' }" data-testid="open-bag" @click="openPanel('bag')"><span aria-hidden="true">🎒</span>{{ t('island.bag') }}</button>

@@ -74,7 +74,7 @@ export class IslandScene extends Phaser.Scene {
     this.objects.setDepth(1)
     this.hoverLayer.setDepth(5000)
     const cam = this.cameras.main
-    cam.setBackgroundColor(0x2f6f98)
+    cam.setBackgroundColor(0x0e6cbb)
     cam.roundPixels = true
     cam.setBounds(0, 0, WORLD_W, WORLD_H)
     cam.setZoom(pickZoom(this.scale.width, this.scale.height))

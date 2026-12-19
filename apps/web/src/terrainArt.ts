@@ -44,7 +44,7 @@ function rng(seed: number): () => number {
 }
 
 const C = {
-  sea: 0x2f6f98, spark: 0x7fc4e8,
+  sea: 0x0e6cbb, spark: 0x7fc4e8,
   dirt: 0x8b5a3c, dirtDark: 0x6e4430,
   river: 0x4fa6d4, riverLight: 0xb8e4f5,
   beachA: 0xecd8a0, beachB: 0xe4cd92,

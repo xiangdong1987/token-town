@@ -15,7 +15,7 @@ onMounted(() => {
   game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: host.value,
-    backgroundColor: '#2f6f98',
+    backgroundColor: '#0e6cbb',
     pixelArt: true,
     roundPixels: true,
     scale: { mode: Phaser.Scale.RESIZE, width: '100%', height: '100%' },
