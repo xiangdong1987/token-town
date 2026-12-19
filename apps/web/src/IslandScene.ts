@@ -14,6 +14,7 @@ import { drawTerrain, rowWidth, tileTop } from './terrainArt'
 export interface SceneView {
   replaying: boolean
   inStock: boolean
+  npcSaleSeq?: number
   terrain: string[]
   buildings: Building[]
   /** 计划中、尚未确认的建筑，半透明显示 */

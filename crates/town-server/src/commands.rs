@@ -12,6 +12,8 @@ use crate::auth::{Player, digest};
 use crate::error::{ApiError, ApiResult};
 use crate::{AppState, IslandChanged, Notice};
 
+mod economy;
+
 const MAX_KEY_LEN: usize = 128;
 /// 提案确认专用的幂等键前缀（`proposal:<编号>`），玩家自己的请求不能用。
 pub const PROPOSAL_KEY_PREFIX: &str = "proposal:";
@@ -20,6 +22,11 @@ pub const PROPOSAL_KEY_PREFIX: &str = "proposal:";
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Command {
     Settle,
+    Economy {
+        #[serde(rename = "islandId")]
+        island_id: i64,
+        sale: Option<economy::Sale>,
+    },
     #[serde(rename = "claim_daily")]
     ClaimDaily,
     Apply {
@@ -150,6 +157,20 @@ pub async fn run(
     let command: Command = serde_json::from_value(body)
         .map_err(|e| ApiError::bad_request(format!("命令格式错误：{e}")))?;
     let (result, changed) = match command {
+        Command::Economy { island_id, sale } => {
+            let mut island = load_island(tx, state.world_id, island_id, true).await?;
+            if island.owner_id != player.id {
+                return Err(ApiError::not_owner());
+            }
+            let version = island.version;
+            let response = economy::sync(tx, state, player, command_id, &mut island, sale).await?;
+            let changed = if island.version != version {
+                vec![(island.id, island.version)]
+            } else {
+                vec![]
+            };
+            (response, changed)
+        }
         Command::Settle => settle(tx, state, player, command_id).await?,
         Command::ClaimDaily => (
             claim_daily_command(tx, state, player, command_id).await?,
@@ -488,13 +509,15 @@ async fn apply(
     expected_version: i64,
     actions: &[Action],
 ) -> ApiResult<(Value, Changed)> {
-    let island = load_island(tx, state.world_id, island_id, true).await?;
+    let mut island = load_island(tx, state.world_id, island_id, true).await?;
     if island.owner_id != player.id {
         return Err(ApiError::not_owner());
     }
     if island.version != expected_version {
         return Err(state_changed());
     }
+    // 先按旧建筑与旧售价结算，避免补货、调价或新建筑追溯获利。
+    economy::sync(tx, state, player, command_id, &mut island, None).await?;
     let balance = member_balance(tx, state.world_id, player.id, true).await?;
     // 商品行最后锁（岛 → 成员 → 商品）。这是锁住商品后的防御性重读（买家必须先持有卖家岛锁，已提交的购买会推进岛版本并触发 STATE_CHANGED）。
     let island = if island.listing_row.is_some() {

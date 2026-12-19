@@ -760,3 +760,95 @@ async fn check_scenery(kinds: &[&str], landmarks: usize) {
     assert_eq!(snapshot.body["buildings"], view["buildings"]);
     cleanup(env).await;
 }
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn economy_offline_sale_and_replay() {
+    let env = setup().await;
+    let (a, id) = open_shop(&env, "经营者").await;
+    let (b, _) = settled(&env, "访客").await;
+    let sync = json!({"type":"economy","islandId":id});
+    assert_eq!(
+        cmd(&env, &b, "denied", sync.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("UPDATE islands SET economy_at=now()-interval '245 seconds'")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let (one, two) = tokio::join!(
+        cmd(&env, &a, "tick1", sync.clone()),
+        cmd(&env, &a, "tick2", sync.clone())
+    );
+    let (first, next) = if one.body["rounds"] == 2 {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(first.body["report"]["shop"], 2);
+    assert_eq!(first.body["balance"], 50);
+    assert_eq!(next.body["rounds"], 0);
+    assert_eq!(next.body["warehouse"]["goods"]["fruit"], 2);
+    assert_eq!(
+        count(&env, "SELECT count(*) FROM ledger WHERE reason='npc'").await,
+        1
+    );
+    let seq = first.body["version"].as_i64().unwrap();
+    let snapshot = at_seq(&env, &a, &id, seq).await;
+    assert_eq!(snapshot.body["shop"]["listing"]["stock"], 3);
+    let sale = json!({"type":"economy","islandId":id,"sale":{"resource":"fruit","quantity":2}});
+    let sold = cmd(&env, &a, "sale", sale.clone()).await;
+    assert_eq!(sold.body["balance"], 52);
+    assert_eq!(sold.body["warehouse"]["goods"]["fruit"], 0);
+    assert_eq!(cmd(&env, &a, "sale", sale.clone()).await.body, sold.body);
+    assert_eq!(
+        cmd(&env, &a, "oversell", sale).await.status,
+        StatusCode::CONFLICT
+    );
+    sqlx::query("UPDATE islands SET economy_at=now()-interval '10 hours'")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let capped = cmd(&env, &a, "offline", sync.clone()).await;
+    assert_eq!(capped.body["rounds"], 240);
+    assert_eq!(capped.body["capped"], true);
+    assert_eq!(capped.body["warehouse"]["goods"]["fruit"], 40);
+    assert_eq!(capped.body["balance"], 67);
+    assert_eq!(cmd(&env, &a, "again", sync).await.body["rounds"], 0);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn economy_uses_old_price_and_buildings_before_apply() {
+    let env = setup().await;
+    let (a, id) = open_shop(&env, "试营").await;
+    let version = island(&env, &a, &id).await["version"].as_i64().unwrap();
+    sqlx::query("UPDATE islands SET economy_at=now()-interval '245 seconds'")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let r = apply(
+        &env,
+        &a,
+        "edit",
+        &id,
+        version,
+        json!([
+            {"type":"set_price","price":20},
+            {"type":"restock","stock":2},
+            {"type":"build","kind":"greenhouse","x":9,"y":9}
+        ]),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["balance"], 38);
+    let shop = island(&env, &a, &id).await;
+    assert_eq!(shop["shop"]["listing"]["price"], 20);
+    assert_eq!(shop["shop"]["listing"]["stock"], 5);
+    let sync = cmd(&env, &a, "read", json!({"type":"economy","islandId":id})).await;
+    assert_eq!(sync.body["warehouse"]["goods"]["fruit"], 2);
+    assert!(sync.body["warehouse"]["goods"]["vegetables"].is_null());
+    cleanup(env).await;
+}

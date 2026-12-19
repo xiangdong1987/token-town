@@ -19,6 +19,7 @@ export class ResidentLayer {
   private background?: Phaser.GameObjects.Graphics
   private speaker?: Walker
   private paused = false
+  private lastSale?: number
 
   constructor(private scene: Phaser.Scene) {}
 
@@ -29,7 +30,10 @@ export class ResidentLayer {
     const layout = JSON.stringify([islandId, replaying, terrain, ...[buildings, draft].map(
       list => list.map(b => [b.kind, b.x, b.y]))])
     if (this.walks && layout === this.layout) {
-      this.walks.inStock = view.inStock
+      // 正式游戏只为服务端确认的成交播放一次取货，演示岛保留模拟购物。
+      if (view.npcSaleSeq && view.npcSaleSeq !== this.lastSale) this.walks.pickup = true
+      this.lastSale = view.npcSaleSeq
+      this.walks.inStock = view.npcSaleSeq == null && view.inStock
       return
     }
     this.layout = layout
@@ -43,7 +47,8 @@ export class ResidentLayer {
       a.shadow.destroy()
     }
     this.walks = new Walks(terrain, buildings, draft)
-    this.walks.inStock = view.inStock
+    this.lastSale = view.npcSaleSeq
+    this.walks.inStock = view.npcSaleSeq == null && view.inStock
     this.actors = []
     for (const w of this.walks.people) {
       if (!this.scene.textures.exists('person-' + w.role)) continue

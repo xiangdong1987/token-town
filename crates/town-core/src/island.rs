@@ -166,6 +166,11 @@ pub enum EventPayload {
         from: u32,
         to: u32,
     },
+    NpcSale {
+        quantity: u32,
+        price: u32,
+        stock: u32,
+    },
     /// 卖家岛：商品被买走。
     Sold {
         #[ts(type = "number")]
@@ -206,6 +211,7 @@ impl EventPayload {
             EventPayload::Listed { .. } => "listed",
             EventPayload::Restocked { .. } => "restocked",
             EventPayload::PriceChanged { .. } => "price_changed",
+            EventPayload::NpcSale { .. } => "npc_sale",
             EventPayload::Sold { .. } => "sold",
             EventPayload::Bought { .. } => "bought",
             EventPayload::NoteWritten { .. } => "note_written",
