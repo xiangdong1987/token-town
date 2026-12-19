@@ -34,7 +34,7 @@ impl ClientError {
     /// 稳定的错误码：服务器错误用服务器的 code。
     pub fn code(&self) -> &str {
         match self {
-            ClientError::Token(TokenError::Missing) => "NOT_LOGGED_IN",
+            ClientError::Token(TokenError::Missing | TokenError::MissingBearer) => "NOT_LOGGED_IN",
             ClientError::Token(TokenError::Store(_)) => "KEYCHAIN_UNAVAILABLE",
             ClientError::Api { code, .. } => code,
             ClientError::Transport(_) => "SERVER_UNREACHABLE",
@@ -59,6 +59,7 @@ impl std::error::Error for ClientError {}
 pub type ClientResult<T> = Result<T, ClientError>;
 
 /// 一个游戏服务器的客户端。
+#[derive(Clone)]
 pub struct TownClient {
     http: reqwest::Client,
     base: String,
@@ -70,14 +71,33 @@ impl TownClient {
     pub fn new(server: &str, token: Arc<dyn TokenSource>) -> ClientResult<Self> {
         let base = check_server(server).map_err(ClientError::Config)?;
         install_tls_provider();
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .timeout(TIMEOUT)
             // 不跟随重定向：Bearer 令牌只发给配置的服务器。
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("town-mcp/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("town-mcp/", env!("CARGO_PKG_VERSION")));
+        // 本机回环地址不走系统代理（HTTP_PROXY / ALL_PROXY）：http 明文令牌只能留在本机。
+        // 远程 MCP 回调 127.0.0.1 时尤其要紧（T10）。
+        let host = reqwest::Url::parse(&base)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        if is_loopback(&host) {
+            builder = builder.no_proxy();
+        }
+        let http = builder
             .build()
             .map_err(|e| ClientError::Config(format!("HTTP 客户端初始化失败：{e}")))?;
         Ok(TownClient { http, base, token })
+    }
+
+    /// 换一个令牌来源，共用同一个 `reqwest::Client` 与服务器地址（远程 MCP 按请求取令牌用）。
+    pub fn with_token(&self, token: Arc<dyn TokenSource>) -> TownClient {
+        TownClient {
+            http: self.http.clone(),
+            base: self.base.clone(),
+            token,
+        }
     }
 
     pub fn server(&self) -> &str {

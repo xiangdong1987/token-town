@@ -4,6 +4,7 @@ import { setLocale } from './i18n'
 import {
   countdown,
   describeAction,
+  formatDate,
   formatTime,
   grantState,
   proposalBalanceAfter,
@@ -170,6 +171,8 @@ describe('错误与凭据', () => {
       expiresAt: '2026-12-20T10:00:00Z',
       revokedAt: null,
       lastUsedAt: null,
+      kind: 'manual',
+      connectionExpiresAt: null,
     }
     const now = Date.parse('2026-12-19T12:00:00Z')
     expect(scopeName('read')).toBe('只读')
@@ -177,12 +180,22 @@ describe('错误与凭据', () => {
     expect(grantState(g, now)).toBe('active')
     expect(grantState(g, Date.parse('2026-12-20T10:00:00Z'))).toBe('expired')
     expect(grantState({ ...g, revokedAt: '2026-12-19T11:00:00Z' }, now)).toBe('revoked')
+    // 授权连接：访问令牌 24 小时轮换，是否有效看连接到期时间
+    const o: AgentGrant = { ...g, kind: 'oauth', connectionExpiresAt: '2027-01-18T10:00:00Z' }
+    expect(grantState(o, Date.parse('2026-12-20T10:00:00Z'))).toBe('active')
+    expect(grantState(o, Date.parse('2027-01-19T10:00:00Z'))).toBe('expired')
   })
 
   it('formatTime 转成本地时间', () => {
     const d = new Date(2026, 11, 19, 8, 5)
     expect(formatTime(d.toISOString())).toBe('12-19 08:05')
     expect(formatTime('坏')).toBe('坏')
+  })
+
+  it('formatDate 只取本地月日', () => {
+    expect(formatDate(new Date(2027, 0, 18, 23, 59).toISOString())).toBe('01-18')
+    expect(formatDate(new Date(2026, 11, 9, 0, 0).toISOString())).toBe('12-09')
+    expect(formatDate('坏')).toBe('坏')
   })
 })
 
@@ -199,6 +212,7 @@ describe('英文', () => {
       expect(scopeName('read')).toBe('Read only')
       expect(TTL_OPTIONS[0].label).toBe('1 hour')
       expect(formatTime(new Date(2026, 11, 19, 8, 5).toISOString())).toBe('Dec 19, 08:05')
+      expect(formatDate(new Date(2027, 0, 18, 23, 59).toISOString())).toBe('Jan 18')
     } finally {
       setLocale('zh', false)
     }

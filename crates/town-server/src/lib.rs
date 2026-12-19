@@ -9,6 +9,8 @@ mod auth_github;
 mod commands;
 mod content;
 mod error;
+mod mcp;
+mod oauth;
 mod proposals;
 
 use std::path::PathBuf;
@@ -30,6 +32,8 @@ pub const BUILD_VERSION: &str = match option_env!("TOWN_BUILD_SHA") {
     Some(sha) => sha,
     None => "dev",
 };
+/// `prepare` 给的默认对外地址；`main` 用 `TOWN_PUBLIC_URL` 覆盖。
+pub const DEFAULT_PUBLIC_URL: &str = "http://127.0.0.1:8080";
 /// 首版只有一个世界。
 const WORLD_NAME: &str = "default";
 
@@ -69,6 +73,11 @@ pub struct AppState {
     pub events: broadcast::Sender<Notice>,
     /// GitHub 登录配置；None 表示未启用，所有 GitHub 入口隐藏。由 main 从环境变量设置。
     pub github: Option<GithubConfig>,
+    /// 对外地址（`TOWN_PUBLIC_URL`，不带末尾 `/`）：OAuth 元数据、`/mcp` 的资源标识都由它推出。
+    pub public_url: String,
+    /// 远程 MCP 回调本机用的地址（`/mcp` 把工具调用转回自己的 `/api/v1`）。由 `main` 按实际监听端口设为
+    /// `http://127.0.0.1:<端口>`；None（只在测试里不监听端口时）则 `/mcp` 返回 503。
+    pub self_url: Option<String>,
 }
 
 pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
@@ -96,6 +105,8 @@ pub async fn prepare(pool: PgPool, map_seed: i64) -> Result<AppState, sqlx::Erro
         map_seed,
         events: broadcast::channel(EVENTS_CAPACITY).0,
         github: None,
+        public_url: DEFAULT_PUBLIC_URL.to_owned(),
+        self_url: None,
     })
 }
 
@@ -111,7 +122,7 @@ pub fn app_with_admin(
     web_dir: Option<PathBuf>,
     admin_dir: Option<PathBuf>,
 ) -> Router {
-    let mut router = api::routes().merge(admin::routes());
+    let mut router = api::routes(&state).merge(admin::routes());
     router = match admin_dir {
         Some(dir) => {
             let index = dir.join("index.html");
@@ -135,13 +146,38 @@ pub fn app_with_admin(
     match web_dir {
         Some(dir) => {
             let index = dir.join("index.html");
-            router.fallback_service(
-                tower_http::services::ServeDir::new(dir)
-                    .fallback(tower_http::services::ServeFile::new(index)),
-            )
+            router
+                .fallback_service(
+                    tower_http::services::ServeDir::new(dir)
+                        .fallback(tower_http::services::ServeFile::new(index)),
+                )
+                .layer(axum::middleware::from_fn(consent_page_headers))
         }
         None => router,
     }
+}
+
+/// 授权同意页（SPA 的 `/oauth/authorize`）禁止被嵌进别的页面，也不外泄来源地址。
+async fn consent_page_headers(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let is_consent = req.uri().path().starts_with("/oauth/authorize");
+    let mut res = next.run(req).await;
+    if is_consent {
+        use axum::http::{HeaderValue, header};
+        let h = res.headers_mut();
+        h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'none'"),
+        );
+        h.insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        );
+    }
+    res
 }
 
 async fn admin_not_deployed() -> axum::http::StatusCode {
@@ -167,6 +203,8 @@ mod tests {
             map_seed: 1,
             events: broadcast::channel(1).0,
             github: None,
+            public_url: DEFAULT_PUBLIC_URL.to_owned(),
+            self_url: None,
         };
         let response = app(state, None)
             .oneshot(Request::get("/api/v1/health").body(Body::empty()).unwrap())
@@ -205,7 +243,40 @@ mod tests {
             map_seed: 1,
             events: broadcast::channel(1).0,
             github: None,
+            public_url: DEFAULT_PUBLIC_URL.to_owned(),
+            self_url: None,
         }
+    }
+
+    #[tokio::test]
+    async fn unknown_well_known_paths_are_404_not_spa() {
+        let web = std::env::temp_dir().join(format!("town-wk-{}", std::process::id()));
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::write(web.join("index.html"), "PLAYER INDEX").unwrap();
+        let router = app(lazy_state(), Some(web.clone()));
+        for uri in [
+            "/.well-known/openid-configuration",
+            "/.well-known/oauth-authorization-server/mcp",
+            "/.well-known/a/b",
+            "/.well-known/",
+        ] {
+            let (status, body) = get(&router, uri).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+            assert!(!body.contains("PLAYER INDEX"), "{uri}");
+        }
+        // 两个 OAuth 元数据路由照常返回 JSON。
+        for uri in [
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/mcp",
+            "/.well-known/oauth-authorization-server",
+        ] {
+            let (status, body) = get(&router, uri).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert!(body.starts_with('{'), "{uri}: {body}");
+        }
+        // 普通页面仍落到网页。
+        assert_eq!(get(&router, "/island/1").await.1, "PLAYER INDEX");
+        std::fs::remove_dir_all(web).unwrap();
     }
 
     #[tokio::test]

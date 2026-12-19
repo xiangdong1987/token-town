@@ -32,6 +32,17 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 /// GitHub 入驻时在同一事务里执行 settle 用的幂等键（新玩家的第一条命令）。
 const JOIN_SETTLE_KEY: &str = "github-join";
 const COOKIE_VERSION: &str = "v1";
+/// 登录后回跳地址的最大长度（字节）；cookie 里按十六进制存，所以体积有上限。
+const RETURN_TO_MAX: usize = 1024;
+
+/// 登录后可以回跳的站内路径：只有授权同意页，不含 `//`、`\`、空白与控制字符。
+fn valid_return_to(p: &str) -> bool {
+    p.len() <= RETURN_TO_MAX
+        && p.starts_with("/oauth/authorize?")
+        && !p.contains("//")
+        && !p.contains('\\')
+        && p.bytes().all(|b| b.is_ascii_graphic())
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Intent {
@@ -70,13 +81,16 @@ struct Pending {
     /// `join` 的邀请码与昵称。
     code: Option<String>,
     nickname: Option<String>,
+    /// `login` 成功后回跳的站内路径（见 [`valid_return_to`]）。
+    return_to: Option<String>,
 }
 
 impl Pending {
-    /// `v1.<摘要>.<意图>.<到期秒>.<玩家>.<邀请码 hex>.<昵称 hex>`，cookie 值里只有 `[0-9a-z.]`。
+    /// `v1.<摘要>.<意图>.<到期秒>.<玩家>.<邀请码 hex>.<昵称 hex>[.<回跳路径 hex>]`，cookie 值里只有 `[0-9a-z.]`。
+    /// 没有回跳路径时省略最后一段，与旧格式一致。
     fn encode(&self) -> String {
         let text = |v: &Option<String>| v.as_deref().map(hex::encode).unwrap_or_default();
-        format!(
+        let mut out = format!(
             "{COOKIE_VERSION}.{}.{}.{}.{}.{}.{}",
             hex::encode(&self.state_hash),
             self.intent.as_str(),
@@ -84,13 +98,21 @@ impl Pending {
             self.player_id.map(|p| p.to_string()).unwrap_or_default(),
             text(&self.code),
             text(&self.nickname),
-        )
+        );
+        if self.return_to.is_some() {
+            out.push('.');
+            out.push_str(&text(&self.return_to));
+        }
+        out
     }
 
     fn decode(raw: &str) -> Option<Self> {
         let parts: Vec<&str> = raw.split('.').collect();
-        let [version, hash, intent, exp, player, code, nickname] = parts.as_slice() else {
-            return None;
+        let (version, hash, intent, exp, player, code, nickname, return_to) = match parts.as_slice()
+        {
+            [a, b, c, d, e, f, g] => (a, b, c, d, e, f, g, &""),
+            [a, b, c, d, e, f, g, h] => (a, b, c, d, e, f, g, h),
+            _ => return None,
         };
         if *version != COOKIE_VERSION {
             return None;
@@ -115,12 +137,18 @@ impl Pending {
             player_id,
             code: text(code)?,
             nickname: text(nickname)?,
+            return_to: text(return_to)?,
         };
-        let consistent = match intent {
-            Intent::Login => pending.player_id.is_none() && pending.code.is_none(),
-            Intent::Bind => pending.player_id.is_some() && pending.code.is_none(),
-            Intent::Join => pending.player_id.is_none() && pending.code.is_some(),
+        let return_ok = match &pending.return_to {
+            None => true,
+            Some(r) => intent == Intent::Login && valid_return_to(r),
         };
+        let consistent = return_ok
+            && match intent {
+                Intent::Login => pending.player_id.is_none() && pending.code.is_none(),
+                Intent::Bind => pending.player_id.is_some() && pending.code.is_none(),
+                Intent::Join => pending.player_id.is_none() && pending.code.is_some(),
+            };
         consistent.then_some(pending)
     }
 
@@ -192,9 +220,10 @@ pub struct StartQuery {
     intent: Option<String>,
     code: Option<String>,
     nickname: Option<String>,
+    return_to: Option<String>,
 }
 
-/// `GET /auth/github/start?intent=login|bind|join[&code&nickname]`。未启用 GitHub 时 404。
+/// `GET /auth/github/start?intent=login|bind|join[&code&nickname][&return_to]`。未启用 GitHub 时 404。
 pub async fn start(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -240,9 +269,11 @@ async fn begin(
         player_id: None,
         code: None,
         nickname: None,
+        return_to: None,
     };
     match intent {
-        Intent::Login => {}
+        // 不合法的回跳路径直接忽略，登录后照旧去自己的岛。
+        Intent::Login => pending.return_to = q.return_to.filter(|r| valid_return_to(r)),
         Intent::Bind => match session_player(state, jar).await? {
             Some(id) => pending.player_id = Some(id),
             None => return Ok(Begin::Back(with_auth("/", "UNAUTHORIZED"))),
@@ -376,7 +407,7 @@ async fn finish(
         return back("GITHUB_FAILED");
     };
     match pending.intent {
-        Intent::Login => login(state, &user).await,
+        Intent::Login => login(state, &user, pending.return_to.as_deref()).await,
         Intent::Bind => {
             let player_id = pending.player_id.unwrap_or_default();
             Ok((None, bind(state, player_id, &user, &home).await?))
@@ -414,7 +445,7 @@ async fn refresh_login(state: &AppState, user: &GithubUser) -> Result<(), sqlx::
     Ok(())
 }
 
-async fn login(state: &AppState, user: &GithubUser) -> ApiResult<Outcome> {
+async fn login(state: &AppState, user: &GithubUser, return_to: Option<&str>) -> ApiResult<Outcome> {
     let Some(player_id) = accounts::find_player(&state.pool, GITHUB, &user.subject()).await? else {
         return Ok((None, with_auth("/", "github_not_bound")));
     };
@@ -422,6 +453,9 @@ async fn login(state: &AppState, user: &GithubUser) -> ApiResult<Outcome> {
     let mut tx = state.pool.begin().await?;
     let cookie = auth::issue_session(&mut tx, player_id).await?;
     tx.commit().await?;
+    if let Some(back) = return_to {
+        return Ok((Some(cookie), back.to_owned()));
+    }
     let target = island_path(state, player_id).await?;
     Ok((Some(cookie), with_auth(&target, "github_login_ok")))
 }
@@ -597,7 +631,51 @@ mod tests {
             player_id: (intent == Intent::Bind).then_some(7),
             code: (intent == Intent::Join).then(|| "abc123".to_owned()),
             nickname: (intent == Intent::Join).then(|| "阿木.x".to_owned()),
+            return_to: None,
         }
+    }
+
+    #[test]
+    fn return_to_only_accepts_consent_page_paths() {
+        assert!(valid_return_to("/oauth/authorize?client_id=a&state=b"));
+        for bad in [
+            "https://evil",
+            "//evil",
+            "/island/1",
+            "/oauth/authorize",
+            "/oauth/authorize?\\evil",
+            "/oauth/authorize?x=//evil",
+            "/oauth/authorize?a b",
+            "/oauth/authorize?a\r\nb",
+        ] {
+            assert!(!valid_return_to(bad), "{bad}");
+        }
+        assert!(!valid_return_to(&format!(
+            "/oauth/authorize?x={}",
+            "a".repeat(RETURN_TO_MAX)
+        )));
+    }
+
+    #[test]
+    fn return_to_survives_cookie_round_trip_for_login_only() {
+        let mut p = sample(Intent::Login);
+        p.return_to = Some("/oauth/authorize?client_id=a&state=b".to_owned());
+        let back = Pending::decode(&p.encode()).unwrap();
+        assert_eq!(back.return_to, p.return_to);
+        // 旧格式（7 段）仍可解码。
+        assert!(
+            Pending::decode(&sample(Intent::Login).encode())
+                .unwrap()
+                .return_to
+                .is_none()
+        );
+        // 非 login 意图不得带回跳；不合法的回跳路径被拒。
+        let mut bind = sample(Intent::Bind);
+        bind.return_to = p.return_to.clone();
+        assert!(Pending::decode(&bind.encode()).is_none());
+        let mut evil = sample(Intent::Login);
+        evil.return_to = Some("//evil".to_owned());
+        assert!(Pending::decode(&evil.encode()).is_none());
     }
 
     #[test]

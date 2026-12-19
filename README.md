@@ -40,7 +40,7 @@
    just moderate show <内容编号>   # 只恢复被运营屏蔽的内容，岛主自己隐藏的不受影响
    ```
 
-4. M4 · 自带 AI：用自己的 AI 客户端（如 Claude Code）读取世界、为你提出建造或购买方案，你在网页上确认后才执行。本地适配器 `town-mcp` 用 `just mcp-build` 构建，凭据只存在系统钥匙串里；游戏服务器不调用任何模型。安装、登录、在 Claude Code 里配置与撤销见 [连接你自己的 AI](docs/connect-ai.md)。
+4. M4 · 自带 AI：用自己的 AI 客户端（如 Claude Code）读取世界、为你提出建造或购买方案，你在网页上确认后才执行。推荐远程连接：在 Claude Code 里运行 `claude mcp add --transport http town <站点>/mcp`，再在浏览器里点「允许」；也可以用本地适配器 `town-mcp`（`just mcp-build` 构建，凭据存在系统钥匙串）。游戏服务器不调用任何模型。连接、授权与撤销见 [连接你自己的 AI](docs/connect-ai.md)。
 
 5. 找回登录 / GitHub 登录（可选）：注册 OAuth App、配置环境变量、运营发登录链接见 [GitHub 登录与找回](docs/github-login.md)。
 

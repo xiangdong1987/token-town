@@ -5,7 +5,8 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { type AgentGrant, ApiError, type GrantScope, type NewAgentGrant, api } from '../api'
 import { t } from '../i18n'
-import { LABEL_MAX, TTL_OPTIONS, formatTime, grantState, scopeName } from '../proposals'
+import { grantKindLabel, mcpCommand, mcpUrl } from '../oauth'
+import { LABEL_MAX, TTL_OPTIONS, formatDate, formatTime, grantState, scopeName } from '../proposals'
 
 const emit = defineEmits<{ close: []; revoked: [] }>()
 
@@ -17,6 +18,11 @@ const createError = ref('')
 /** 刚创建的凭据（含明文令牌）。 */
 const created = ref<NewAgentGrant | null>(null)
 const copied = ref(false)
+const origin = location.origin
+const command = mcpCommand(origin)
+const url = mcpUrl(origin)
+/** 刚复制的是哪一项（命令 / 地址）。 */
+const copiedItem = ref<'command' | 'url' | null>(null)
 
 const grants = ref<AgentGrant[]>([])
 const listError = ref('')
@@ -66,6 +72,16 @@ async function copyToken() {
   }
 }
 
+async function copyText(item: 'command' | 'url') {
+  try {
+    await navigator.clipboard.writeText(item === 'command' ? command : url)
+    copiedItem.value = item
+  } catch {
+    copiedItem.value = null
+    listError.value = t('agent.copyTextFailed')
+  }
+}
+
 /** 丢弃明文令牌。 */
 function forgetToken() {
   created.value = null
@@ -112,44 +128,59 @@ onBeforeUnmount(forgetToken)
       <h3 id="agent-title">{{ t('agent.title') }}</h3>
       <p class="muted">{{ t('agent.intro') }}</p>
 
-      <section v-if="created" class="token-box" data-testid="new-token" aria-live="polite">
-        <h4>{{ t('agent.created', { label: created.label }) }}</h4>
-        <p class="warn">{{ t('agent.onceWarn') }}</p>
-        <div class="token-row">
-          <input class="token" readonly :value="created.token" :aria-label="t('agent.newToken')" spellcheck="false" autocomplete="off" @focus="selectAll" />
-          <button class="btn" data-testid="copy-token" @click="copyToken">{{ copied ? t('agent.copied') : t('agent.copy') }}</button>
+      <section class="connect" data-testid="remote-connect">
+        <h4>{{ t('agent.remoteClaude') }}</h4>
+        <div class="copy-row">
+          <code class="cmd" data-testid="mcp-command">{{ command }}</code>
+          <button class="btn" data-testid="copy-command" @click="copyText('command')">{{ copiedItem === 'command' ? t('agent.copied') : t('agent.copy') }}</button>
         </div>
-        <ol class="steps">
-          <li>{{ t('agent.step1') }} <code>just mcp-build</code></li>
-          <li>{{ t('agent.step2Pre') }} <code>town-mcp login</code>{{ t('agent.step2Post') }}</li>
-          <li>{{ t('agent.step3') }}<code>claude mcp add town -- {{ t('agent.step3Path') }}</code></li>
-        </ol>
-        <p class="muted">{{ t('agent.docsNote') }}</p>
-        <button class="btn ghost" @click="forgetToken">{{ t('agent.saved') }}</button>
+        <p class="muted" data-testid="remove-old-town">{{ t('agent.removeOldTown') }} <code>claude mcp remove town</code></p>
+        <p>{{ t('agent.thenMcpPre') }} <code>/mcp</code>{{ t('agent.thenMcpPost') }}</p>
+        <h4>{{ t('agent.otherClients') }}</h4>
+        <p>{{ t('agent.remoteUrl') }}</p>
+        <div class="copy-row">
+          <code class="cmd" data-testid="mcp-url">{{ url }}</code>
+          <button class="btn" data-testid="copy-url" @click="copyText('url')">{{ copiedItem === 'url' ? t('agent.copied') : t('agent.copy') }}</button>
+        </div>
       </section>
 
-      <form v-else class="create" @submit.prevent="create">
-        <h4>{{ t('agent.newGrant') }}</h4>
-        <div class="field" role="radiogroup" :aria-label="t('agent.scope')">
-          <label class="radio"><input v-model="scope" type="radio" value="read" /> {{ t('agent.scopeReadDesc') }}</label>
-          <label class="radio"><input v-model="scope" type="radio" value="propose" /> {{ t('agent.scopeProposeDesc') }}</label>
-        </div>
-        <label>
-          {{ t('agent.name') }}
-          <input v-model="label" :maxlength="LABEL_MAX + 8" :placeholder="t('agent.namePlaceholder')" data-testid="grant-label" />
-        </label>
-        <label>
-          {{ t('agent.ttl') }}
-          <select v-model.number="ttl">
-            <option v-for="o in TTL_OPTIONS" :key="o.hours" :value="o.hours">{{ o.label }}</option>
-          </select>
-        </label>
-        <p v-if="labelLength() > LABEL_MAX" class="error">{{ t('agent.nameTooLong', { max: LABEL_MAX }) }}</p>
-        <button class="btn" :disabled="creating || labelLength() < 1 || labelLength() > LABEL_MAX" data-testid="create-grant">
-          {{ creating ? t('agent.creating') : t('agent.create') }}
-        </button>
-      </form>
-      <p v-if="createError" class="error">{{ createError }}</p>
+      <details class="advanced" :open="!!created">
+        <summary>{{ t('agent.advanced') }}</summary>
+        <section v-if="created" class="token-box" data-testid="new-token" aria-live="polite">
+          <h4>{{ t('agent.created', { label: created.label }) }}</h4>
+          <p class="warn">{{ t('agent.onceWarn') }}</p>
+          <div class="token-row">
+            <input class="token" readonly :value="created.token" :aria-label="t('agent.newToken')" spellcheck="false" autocomplete="off" @focus="selectAll" />
+            <button class="btn" data-testid="copy-token" @click="copyToken">{{ copied ? t('agent.copied') : t('agent.copy') }}</button>
+          </div>
+          <p>{{ t('agent.localUsePre') }} <code>town-mcp</code>{{ t('agent.localUsePost') }}</p>
+          <p class="muted">{{ t('agent.keepSecret') }}</p>
+          <button class="btn ghost" @click="forgetToken">{{ t('agent.saved') }}</button>
+        </section>
+
+        <form v-else class="create" @submit.prevent="create">
+          <h4>{{ t('agent.newGrant') }}</h4>
+          <div class="field" role="radiogroup" :aria-label="t('agent.scope')">
+            <label class="radio"><input v-model="scope" type="radio" value="read" /> {{ t('agent.scopeReadDesc') }}</label>
+            <label class="radio"><input v-model="scope" type="radio" value="propose" /> {{ t('agent.scopeProposeDesc') }}</label>
+          </div>
+          <label>
+            {{ t('agent.name') }}
+            <input v-model="label" :maxlength="LABEL_MAX + 8" :placeholder="t('agent.namePlaceholder')" data-testid="grant-label" />
+          </label>
+          <label>
+            {{ t('agent.ttl') }}
+            <select v-model.number="ttl">
+              <option v-for="o in TTL_OPTIONS" :key="o.hours" :value="o.hours">{{ o.label }}</option>
+            </select>
+          </label>
+          <p v-if="labelLength() > LABEL_MAX" class="error">{{ t('agent.nameTooLong', { max: LABEL_MAX }) }}</p>
+          <button class="btn" :disabled="creating || labelLength() < 1 || labelLength() > LABEL_MAX" data-testid="create-grant">
+            {{ creating ? t('agent.creating') : t('agent.create') }}
+          </button>
+        </form>
+        <p v-if="createError" class="error">{{ createError }}</p>
+      </details>
 
       <section class="grants">
         <h4>{{ t('agent.mine') }}</h4>
@@ -163,8 +194,9 @@ onBeforeUnmount(forgetToken)
             </div>
             <span class="muted">
               <template v-if="grantState(g, now) === 'revoked'">{{ t('agent.revokedAt', { time: formatTime(g.revokedAt ?? '') }) }}</template>
-              <template v-else-if="grantState(g, now) === 'expired'">{{ t('agent.expiredAt', { time: formatTime(g.expiresAt) }) }}</template>
-              <template v-else>{{ t('agent.expiresAt', { time: formatTime(g.expiresAt) }) }}</template>
+              <template v-else-if="grantState(g, now) === 'expired'">{{ t('agent.expiredAt', { time: formatTime(g.connectionExpiresAt ?? g.expiresAt) }) }}</template>
+              <template v-else-if="g.kind === 'oauth'">{{ grantKindLabel(g.kind) }} · {{ t('agent.expiresAt', { time: formatDate(g.connectionExpiresAt ?? g.expiresAt) }) }}</template>
+              <template v-else>{{ grantKindLabel(g.kind) }} · {{ t('agent.expiresAt', { time: formatTime(g.expiresAt) }) }}</template>
               · {{ g.lastUsedAt ? t('agent.lastUsed', { time: formatTime(g.lastUsedAt) }) : t('agent.neverUsed') }}
             </span>
             <div v-if="grantState(g, now) === 'active'" class="revoke">
@@ -193,14 +225,18 @@ onBeforeUnmount(forgetToken)
 .dialog h3 { font-size: 24px; color: var(--btn); margin-right: 40px; }
 .close { position: absolute; right: 8px; top: 6px; background: none; color: var(--ink); font-size: 24px; line-height: 1; padding: 2px 6px; }
 h4 { margin: 12px 0 6px; }
+.connect { border-top: 3px dashed var(--slot-line); margin-top: 12px; }
+.copy-row { display: flex; gap: 10px; align-items: center; }
+.cmd { flex: 1; min-width: 0; padding: 6px 8px; user-select: all; }
+.advanced { border-top: 3px dashed var(--slot-line); margin-top: 12px; padding-top: 8px; }
+.advanced summary { cursor: pointer; }
+.advanced > .create, .advanced > .token-box { border-top: 0; margin-top: 0; }
 .create, .token-box, .grants { border-top: 3px dashed var(--slot-line); margin-top: 12px; }
 .radio { display: flex; gap: 6px; align-items: baseline; margin: 4px 0; }
 .radio input { width: auto; margin: 0; box-shadow: none; }
 .warn { color: var(--bad); }
 .token-row { display: flex; gap: 10px; align-items: center; }
 .token { flex: 1; min-width: 0; margin-top: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.steps { padding-left: 18px; margin: 8px 0; }
-.steps li { margin: 4px 0; overflow-wrap: anywhere; }
 code { background: var(--slot); padding: 0 4px; overflow-wrap: anywhere; }
 .list { list-style: none; padding: 0; margin: 0; }
 .list li { padding: 6px 0; border-bottom: 2px dashed var(--slot-line); overflow-wrap: anywhere; }

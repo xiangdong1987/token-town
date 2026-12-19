@@ -134,7 +134,8 @@ export function scopeName(scope: GrantScope): string {
 /** 凭据当前状态。 */
 export function grantState(g: AgentGrant, nowMs: number): 'active' | 'revoked' | 'expired' {
   if (g.revokedAt) return 'revoked'
-  return Date.parse(g.expiresAt) <= nowMs ? 'expired' : 'active'
+  // 授权连接的访问令牌每 24 小时轮换，有效期看整条连接的到期时间
+  return Date.parse(g.connectionExpiresAt ?? g.expiresAt) <= nowMs ? 'expired' : 'active'
 }
 
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -147,6 +148,15 @@ export function formatTime(iso: string): string {
   const hm = `${p(d.getHours())}:${p(d.getMinutes())}`
   if (locale.value === 'en') return `${MONTHS_EN[d.getMonth()]} ${d.getDate()}, ${hm}`
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
+}
+
+/** UTC ISO 时间 → 本地「MM-DD」（英文为「Jan 18」）。 */
+export function formatDate(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  if (locale.value === 'en') return `${MONTHS_EN[d.getMonth()]} ${d.getDate()}`
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
 /** 有效期选项（小时）；label 每次读取时按当前语言取词条。 */

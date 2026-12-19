@@ -805,3 +805,67 @@ async fn tampered_nickname_in_state_cookie_is_rechecked() {
     assert!(identities(&env).await.is_empty());
     cleanup(env).await;
 }
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn github_login_returns_to_authorize_page() {
+    let gh = FakeGithub::start().await;
+    let env = setup_github(&gh).await;
+    let a = join(&env, "阿木").await;
+    let a_id = player_id(&env, &a).await;
+    let mut tx = env.pool.begin().await.unwrap();
+    accounts::bind(&mut tx, a_id, "github", "1001", "amu")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let q = format!(
+        "intent=login&return_to={}",
+        enc("/oauth/authorize?client_id=a&state=b")
+    );
+    let (_, oc) = start(&env, &gh, &q, None).await;
+    // cookie 体积有界。
+    assert!(oc.len() < 400, "{}", oc.len());
+    let nav = oauth(&env, &gh, &q, None, "c1", (1001, "amu")).await;
+    assert_eq!(nav.location(), "/oauth/authorize?client_id=a&state=b");
+    assert!(nav.cookie("town_session").is_some());
+    // 登录失败（没绑定）不回跳。
+    let nav = oauth(&env, &gh, &q, None, "c2", (2002, "stranger")).await;
+    assert_eq!(nav.location(), "/?auth=github_not_bound");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn github_return_to_rejects_offsite() {
+    let gh = FakeGithub::start().await;
+    let env = setup_github(&gh).await;
+    let a = join(&env, "阿木").await;
+    let a_id = player_id(&env, &a).await;
+    let island = island_of(&env, &a).await;
+    let mut tx = env.pool.begin().await.unwrap();
+    accounts::bind(&mut tx, a_id, "github", "1001", "amu")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let want = format!("/island/{island}?auth=github_login_ok");
+    let too_long = format!("/oauth/authorize?x={}", "a".repeat(1100));
+    for (i, bad) in [
+        "https://evil",
+        "//evil",
+        "/island/1",
+        "/oauth/authorize?\\evil",
+        "/oauth/authorize?x=//evil",
+        "/oauth/authorize?a=b\r\nSet-Cookie: x=1",
+        too_long.as_str(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let q = format!("intent=login&return_to={}", enc(bad));
+        let nav = oauth(&env, &gh, &q, None, &format!("r{i}"), (1001, "amu")).await;
+        assert_eq!(nav.location(), want, "{bad}");
+    }
+    cleanup(env).await;
+}

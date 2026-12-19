@@ -33,6 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = town_server::prepare(pool, map_seed).await?;
     let base = env_or("TOWN_PUBLIC_URL", &format!("http://{addr}"));
     let base = base.trim_end_matches('/');
+    state.public_url = base.to_owned();
     state.github = town_server::GithubConfig::from_env(base);
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -99,6 +100,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("运营后台前端挂在 /admin/");
     }
     let listener = tokio::net::TcpListener::bind(&addr).await?;
+    // 远程 MCP 的工具带着玩家的 Bearer 回调本机 /api/v1：走回环地址与实际监听端口，不出本机。
+    state.self_url = Some(format!(
+        "http://127.0.0.1:{}",
+        listener.local_addr()?.port()
+    ));
     println!("town-server listening on http://{addr}");
     axum::serve(
         listener,

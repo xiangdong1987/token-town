@@ -16,17 +16,18 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::PgConnection;
 
 use crate::AppState;
 use crate::auth::{self, Player};
 use crate::error::{ApiError, ApiResult};
 
-const TOKEN_PREFIX: &str = "tt_";
+pub(crate) const TOKEN_PREFIX: &str = "tt_";
 /// 令牌随机部分：32 字节的十六进制。
 const TOKEN_HEX_LEN: usize = 64;
 const DEFAULT_TTL_HOURS: i64 = 24;
 const MAX_TTL_HOURS: i64 = 7 * 24;
-const LABEL_MAX_CHARS: usize = 32;
+pub(crate) const LABEL_MAX_CHARS: usize = 32;
 const PAGE_GRANTS: i64 = 50;
 
 /// 凭据范围：read 只能读；propose 还能提交提案（提案仍须本人确认）。
@@ -239,12 +240,14 @@ fn clean_label(raw: &str) -> ApiResult<String> {
     Ok(l.to_owned())
 }
 
-/// 凭据列：编号、范围、名称、创建、过期、撤销、最后使用（UTC 文本）。不含摘要。
+/// 凭据列：编号、范围、名称、创建、过期、撤销、最后使用（UTC 文本）、类型、连接到期。不含摘要。
 const GRANT_COLUMNS: &str = "id, scope, label,
     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),
     to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),
     to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),
-    to_char(last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
+    to_char(last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),
+    kind,
+    to_char(connection_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
 
 type GrantRow = (
     i64,
@@ -254,9 +257,13 @@ type GrantRow = (
     String,
     Option<String>,
     Option<String>,
+    String,
+    Option<String>,
 );
 
-fn grant_json((id, scope, label, created, expires, revoked, used): GrantRow) -> Value {
+fn grant_json(
+    (id, scope, label, created, expires, revoked, used, kind, connection_expires): GrantRow,
+) -> Value {
     json!({
         "id": id,
         "scope": scope,
@@ -265,6 +272,8 @@ fn grant_json((id, scope, label, created, expires, revoked, used): GrantRow) -> 
         "expiresAt": expires,
         "revokedAt": revoked,
         "lastUsedAt": used,
+        "kind": kind,
+        "connectionExpiresAt": connection_expires,
     })
 }
 
@@ -307,6 +316,7 @@ pub async fn create_grant(
 }
 
 /// 本人在本世界的凭据，最新的在前：全部有效的，加上最近的 50 个（含已撤销 / 已过期）。不含令牌。
+/// 授权连接的访问令牌每天轮换，按连接到期算有效。
 pub async fn list_grants(
     State(state): State<AppState>,
     Session(player): Session,
@@ -314,7 +324,7 @@ pub async fn list_grants(
     let rows: Vec<GrantRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {GRANT_COLUMNS} FROM agent_grants
          WHERE world_id = $1 AND player_id = $2
-           AND ((revoked_at IS NULL AND expires_at > now())
+           AND ((revoked_at IS NULL AND COALESCE(connection_expires_at, expires_at) > now())
                 OR id IN (SELECT id FROM agent_grants WHERE world_id = $1 AND player_id = $2
                           ORDER BY id DESC LIMIT $3))
          ORDER BY id DESC"
@@ -328,33 +338,49 @@ pub async fn list_grants(
     Ok(Json(json!({ "items": items })))
 }
 
-/// 撤销本人的凭据，立即生效；同一事务内把它提交的待确认提案全部置为 revoked。
-/// 重复撤销保留第一次的时间。别人的凭据一律 404。
+/// 撤销整条凭据（连接），立即生效；同一事务内把它提交的待确认提案全部置为 revoked。
+/// 返回被作废的提案编号，调用方提交事务后逐个 `proposals::notify`。重复撤销保留第一次的时间。
 ///
 /// 锁顺序：凭据行 → 提案行（提案确认只读凭据、不锁它，所以不会与此成环）。
+pub(crate) async fn revoke_connection(
+    tx: &mut PgConnection,
+    grant_id: i64,
+) -> sqlx::Result<Vec<i64>> {
+    sqlx::query("UPDATE agent_grants SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1")
+        .bind(grant_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query_scalar(
+        "UPDATE proposals SET status = 'revoked', decided_at = now()
+         WHERE grant_id = $1 AND status = 'pending' RETURNING id",
+    )
+    .bind(grant_id)
+    .fetch_all(&mut *tx)
+    .await
+}
+
+/// 撤销本人的凭据（见 [`revoke_connection`]）。别人的凭据一律 404。
 pub async fn revoke_grant(
     State(state): State<AppState>,
     Session(player): Session,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     let mut tx = state.pool.begin().await?;
-    let row: Option<GrantRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "UPDATE agent_grants SET revoked_at = COALESCE(revoked_at, now())
-         WHERE id = $1 AND world_id = $2 AND player_id = $3
-         RETURNING {GRANT_COLUMNS}"
-    )))
+    let owned: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM agent_grants WHERE id = $1 AND world_id = $2 AND player_id = $3 FOR UPDATE",
+    )
     .bind(id)
     .bind(state.world_id)
     .bind(player.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let row = row.ok_or_else(grant_not_found)?;
-    let revoked: Vec<i64> = sqlx::query_scalar(
-        "UPDATE proposals SET status = 'revoked', decided_at = now()
-         WHERE grant_id = $1 AND status = 'pending' RETURNING id",
-    )
+    owned.ok_or_else(grant_not_found)?;
+    let revoked = revoke_connection(&mut tx, id).await?;
+    let row: GrantRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {GRANT_COLUMNS} FROM agent_grants WHERE id = $1"
+    )))
     .bind(id)
-    .fetch_all(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
     for proposal_id in revoked {

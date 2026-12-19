@@ -27,9 +27,21 @@ pub async fn boot_with(
     db_url: &str,
     github: Option<town_server::GithubConfig>,
 ) -> (PgPool, Router) {
+    boot_full(db_url, github, None).await
+}
+
+/// 同 [`boot_with`]，可覆盖对外地址 `public_url`（默认 `http://127.0.0.1:8080`）。
+pub async fn boot_full(
+    db_url: &str,
+    github: Option<town_server::GithubConfig>,
+    public_url: Option<&str>,
+) -> (PgPool, Router) {
     let pool = town_server::connect(db_url).await.unwrap();
     let mut state = town_server::prepare(pool.clone(), 20261218).await.unwrap();
     state.github = github;
+    if let Some(u) = public_url {
+        state.public_url = u.to_owned();
+    }
     (pool, town_server::app(state, None))
 }
 
@@ -57,6 +69,22 @@ pub async fn setup_github(github: &FakeGithub) -> Env {
 }
 
 pub async fn setup_with(github: Option<town_server::GithubConfig>) -> Env {
+    setup_full(github, None).await
+}
+
+/// 新建临时库并启动服务，对外地址设为 `public_url`。
+pub async fn setup_public(public_url: &str) -> Env {
+    setup_full(None, Some(public_url)).await
+}
+
+async fn setup_full(github: Option<town_server::GithubConfig>, public_url: Option<&str>) -> Env {
+    let db_url = create_db().await;
+    let (pool, app) = boot_full(&db_url, github, public_url).await;
+    Env { db_url, pool, app }
+}
+
+/// 新建独立的临时库，返回它的连接地址。
+async fn create_db() -> String {
     let admin_url = std::env::var("TOWN_TEST_DATABASE_URL").expect(NEEDS_DB);
     let admin = PgPool::connect(&admin_url).await.unwrap();
     let mut buf = [0u8; 6];
@@ -67,15 +95,49 @@ pub async fn setup_with(github: Option<town_server::GithubConfig>) -> Env {
         .await
         .unwrap();
     let (base, _) = admin_url.rsplit_once('/').unwrap();
-    let db_url = format!("{base}/{name}");
-    let (pool, app) = boot_with(&db_url, github).await;
-    Env { db_url, pool, app }
+    format!("{base}/{name}")
+}
+
+/// 真正监听端口的服务（远程 MCP 要回调本机，必须走真实 HTTP）。
+pub struct Served {
+    pub env: Env,
+    /// 实际监听地址 `http://127.0.0.1:<端口>`。
+    pub base: String,
+    server: tokio::task::JoinHandle<()>,
+}
+
+/// 新建临时库，在 127.0.0.1 随机端口启动服务；`self_url` 为实际监听地址，
+/// `public_url` 给出时用它，否则也是实际监听地址。`env.app` 是同一份状态的路由，可直接 oneshot。
+pub async fn setup_served(public_url: Option<&str>) -> Served {
+    let db_url = create_db().await;
+    let pool = town_server::connect(&db_url).await.unwrap();
+    let mut state = town_server::prepare(pool.clone(), 20261218).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    state.public_url = public_url.unwrap_or(&base).to_owned();
+    state.self_url = Some(base.clone());
+    let app = town_server::app(state, None);
+    let serving = app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, serving).await.unwrap();
+    });
+    Served {
+        env: Env { db_url, pool, app },
+        base,
+        server,
+    }
+}
+
+pub async fn cleanup_served(served: Served) {
+    served.server.abort();
+    cleanup(served.env).await;
 }
 
 pub struct Reply {
     pub status: StatusCode,
     pub body: Value,
     pub cookie: Option<String>,
+    pub headers: axum::http::HeaderMap,
 }
 
 pub async fn call(
@@ -138,6 +200,7 @@ async fn send(
     .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
+    let headers = res.headers().clone();
     let cookie = res
         .headers()
         .get(header::SET_COOKIE)
@@ -152,6 +215,7 @@ async fn send(
         status,
         body,
         cookie,
+        headers,
     }
 }
 
@@ -172,6 +236,66 @@ pub async fn join(env: &Env, nickname: &str) -> String {
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     r.cookie.expect("set-cookie")
+}
+
+/// `application/x-www-form-urlencoded` POST（OAuth 令牌端点等）。
+pub async fn form(env: &Env, uri: &str, pairs: &[(&str, &str)]) -> Reply {
+    let encoded = pairs
+        .iter()
+        .map(|(k, v)| format!("{}={}", pct(k), pct(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(encoded))
+        .unwrap();
+    let res = env.app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let cookie = res
+        .headers()
+        .get(header::SET_COOKIE)
+        .map(|v| v.to_str().unwrap().split(';').next().unwrap().to_owned());
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    Reply {
+        status,
+        body,
+        cookie,
+        headers,
+    }
+}
+
+pub fn pct(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// 动态注册一个公共客户端，返回 client_id。
+pub async fn register_client(env: &Env, redirect: &str) -> String {
+    let r = call(
+        &env.app,
+        Method::POST,
+        "/oauth/register",
+        None,
+        None,
+        Some(json!({"redirect_uris": [redirect], "client_name": "测试客户端"})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    r.body["client_id"].as_str().unwrap().to_owned()
 }
 
 pub async fn settle(env: &Env, cookie: &str, key: &str) -> Reply {
@@ -297,6 +421,162 @@ pub async fn next_event(
             buf.push_str(std::str::from_utf8(&bytes).unwrap());
         }
     }
+}
+
+// ---------- OAuth 授权流程 ----------
+
+pub const CHALLENGE: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+pub const REDIRECT: &str = "http://localhost:1234/callback";
+
+pub fn authorize_query(client: &str, redirect: &str, extra: &[(&str, &str)]) -> String {
+    let mut pairs = vec![
+        ("response_type", "code"),
+        ("client_id", client),
+        ("redirect_uri", redirect),
+        ("code_challenge", CHALLENGE),
+        ("code_challenge_method", "S256"),
+    ];
+    for (k, v) in extra {
+        pairs.retain(|(pk, _)| pk != k);
+        pairs.push((k, v));
+    }
+    pairs
+        .iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| format!("{k}={}", pct(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+pub async fn authorize(env: &Env, cookie: Option<&str>, query: &str) -> Reply {
+    call(
+        &env.app,
+        Method::GET,
+        &format!("/api/v1/oauth/authorize?{query}"),
+        cookie,
+        None,
+        None,
+    )
+    .await
+}
+
+pub async fn consent(
+    env: &Env,
+    cookie: &str,
+    params: serde_json::Value,
+    scope: &str,
+    decision: &str,
+) -> Reply {
+    call(
+        &env.app,
+        Method::POST,
+        "/api/v1/oauth/authorize",
+        Some(cookie),
+        None,
+        Some(json!({"params": params, "scope": scope, "decision": decision})),
+    )
+    .await
+}
+
+pub fn params(client: &str, redirect: &str, state: Option<&str>) -> serde_json::Value {
+    let mut p = json!({
+        "response_type": "code",
+        "client_id": client,
+        "redirect_uri": redirect,
+        "code_challenge": CHALLENGE,
+        "code_challenge_method": "S256",
+    });
+    if let Some(st) = state {
+        p["state"] = json!(st);
+    }
+    p
+}
+
+pub fn url_param(url: &str, name: &str) -> Option<String> {
+    reqwest::Url::parse(url)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.into_owned())
+}
+
+/// 一对 verifier 与它的 S256 challenge（`BASE64URL-无填充(SHA256(verifier))`）。
+pub const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r-wW1gFWFbEjXk";
+pub const VERIFIER_CHALLENGE: &str = "QPAXzUvXt1M6PoSPvd3zVqWIFgAkexF2Go_rBSZvfmg";
+
+/// 走授权确认接口拿一个授权码，返回（授权码, verifier）。`extra` 合并进请求参数。
+pub async fn authorize_with(
+    env: &Env,
+    cookie: &str,
+    client: &str,
+    scope: &str,
+    extra: serde_json::Value,
+) -> (String, String) {
+    let mut p = params(client, REDIRECT, None);
+    p["code_challenge"] = json!(VERIFIER_CHALLENGE);
+    for (k, v) in extra.as_object().unwrap() {
+        p[k] = v.clone();
+    }
+    let r = consent(env, cookie, p, scope, "allow").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let to = r.body["redirect"].as_str().unwrap();
+    (url_param(to, "code").unwrap(), VERIFIER.to_owned())
+}
+
+pub async fn authorize_code(
+    env: &Env,
+    cookie: &str,
+    client: &str,
+    scope: &str,
+) -> (String, String) {
+    authorize_with(env, cookie, client, scope, json!({})).await
+}
+
+pub async fn exchange_with(env: &Env, pairs: &[(&str, &str)]) -> Reply {
+    let mut all = vec![("grant_type", "authorization_code")];
+    all.extend_from_slice(pairs);
+    form(env, "/oauth/token", &all).await
+}
+
+pub async fn exchange(env: &Env, code: &str, client: &str, verifier: &str) -> Reply {
+    exchange_with(
+        env,
+        &[
+            ("code", code),
+            ("redirect_uri", REDIRECT),
+            ("client_id", client),
+            ("code_verifier", verifier),
+        ],
+    )
+    .await
+}
+
+pub async fn refresh(env: &Env, token: &str, client: &str) -> Reply {
+    form(
+        env,
+        "/oauth/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", token),
+            ("client_id", client),
+        ],
+    )
+    .await
+}
+
+/// 授权并换到令牌，返回令牌响应体。
+pub async fn connect(env: &Env, cookie: &str, client: &str, scope: &str) -> serde_json::Value {
+    let (code, verifier) = authorize_code(env, cookie, client, scope).await;
+    let r = exchange(env, &code, client, &verifier).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body
+}
+
+pub fn tok(body: &serde_json::Value, key: &str) -> String {
+    body[key]
+        .as_str()
+        .unwrap_or_else(|| panic!("{key}: {body}"))
+        .to_owned()
 }
 
 // ---------- 假 GitHub ----------

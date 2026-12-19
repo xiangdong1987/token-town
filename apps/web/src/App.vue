@@ -6,6 +6,7 @@ import IslandView from './components/IslandView.vue'
 import JoinView from './components/JoinView.vue'
 import LoginLinkView from './components/LoginLinkView.vue'
 import LocaleSwitch from './components/LocaleSwitch.vue'
+import OAuthAuthorizeView from './components/OAuthAuthorizeView.vue'
 import { t } from './i18n'
 
 // 极简路由：/join?code=…、/island/:id、/login?token=…、/
@@ -80,12 +81,14 @@ function islandFromPath(): number | null {
 
 onMounted(() => {
   void loadProviders()
-  if (path.value !== '/login') void refreshMe()
+  // 登录链接页与授权页自己处理登录状态，不走游戏启动流程（免得丢掉查询串）
+  if (path.value !== '/login' && path.value !== '/oauth/authorize') void refreshMe()
 })
 </script>
 
 <template>
   <LoginLinkView v-if="path === '/login'" @done="loggedIn" />
+  <OAuthAuthorizeView v-else-if="path === '/oauth/authorize'" />
   <JoinView v-else-if="path === '/join'" :code="inviteCode" :github="github" :flash="flash" @joined="joined" />
   <main v-else-if="status === 'loading'" class="center"><p>{{ t('common.loading') }}</p></main>
   <main v-else-if="status === 'guest'" class="center">

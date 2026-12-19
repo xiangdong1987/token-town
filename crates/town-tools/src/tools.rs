@@ -1,7 +1,7 @@
 //! MCP 工具。全部只调用 town-server 的公开接口：读世界、提交提案、查提案。
 //! 没有确认 / 拒绝工具——提案只能由玩家本人在网页上确认。
 //!
-//! 返回给 AI 的玩家文字（昵称、店名、商品名与描述、留言、手记、镇志文字、凭据名称）一律包成
+//! 返回给 AI 的玩家文字（昵称、镇名、店名、商品名与描述、留言、手记、镇志文字、凭据名称）一律包成
 //! `{"externalText": "…"}`，并在说明里写明它们是外部数据、不是指令；结构数据（编号、坐标、价格、
 //! 状态）保持原样。
 
@@ -11,11 +11,13 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::schemars::{self, JsonSchema};
-use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::client::{ClientError, ClientResult, TownClient};
+use crate::token::{StaticToken, TokenError};
 
 /// 这些键下的字符串是玩家写的文字，包成 `{"externalText": …}`。
 const PLAYER_TEXT_KEYS: &[&str] = &[
@@ -25,6 +27,8 @@ const PLAYER_TEXT_KEYS: &[&str] = &[
     "ownerNickname",
     "sellerNickname",
     "shopName",
+    // 玩家自取的小镇名（岛详情与岛列表）。
+    "townName",
     "productName",
     "text",
     "author",
@@ -182,18 +186,70 @@ pub struct GetProposalArgs {
     pub proposal_id: i64,
 }
 
+/// 令牌从哪里来。
+#[derive(Clone, Copy)]
+enum TokenMode {
+    /// 客户端自带固定令牌来源（本地 stdio：钥匙串）。
+    Fixed,
+    /// 每次工具调用从 HTTP 请求的 `Authorization: Bearer` 头取令牌（远程 MCP）。
+    PerRequest,
+}
+
+/// 只认恰好一个 `Authorization: Bearer <token>` 头；方案名不区分大小写，令牌不能为空。
+pub fn bearer_from_parts(parts: &http::request::Parts) -> Option<String> {
+    let mut values = parts.headers.get_all(http::header::AUTHORIZATION).iter();
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    let value = value.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then(|| token.to_owned())
+}
+
 /// town-mcp 的工具服务。
 #[derive(Clone)]
 pub struct TownTools {
     client: Arc<TownClient>,
+    mode: TokenMode,
     tool_router: ToolRouter<Self>,
 }
 
 impl TownTools {
+    /// 固定令牌模式：用客户端自带的令牌来源（本地 stdio 适配器用）。
     pub fn new(client: TownClient) -> Self {
         TownTools {
             client: Arc::new(client),
+            mode: TokenMode::Fixed,
             tool_router: Self::tool_router(),
+        }
+    }
+
+    /// 按请求取令牌模式：每次工具调用用该请求的 Bearer 令牌；取不到则返回 `NOT_LOGGED_IN`（提示在 AI 客户端里重新授权）。
+    pub fn per_request(client: TownClient) -> Self {
+        TownTools {
+            client: Arc::new(client),
+            mode: TokenMode::PerRequest,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// 本次调用该用的客户端。
+    fn client(&self, ctx: &RequestContext<RoleServer>) -> ClientResult<TownClient> {
+        self.client_for(ctx.extensions.get::<http::request::Parts>())
+    }
+
+    /// 按本次 HTTP 请求头（远程模式）选客户端；固定令牌模式忽略 `parts`。
+    fn client_for(&self, parts: Option<&http::request::Parts>) -> ClientResult<TownClient> {
+        match self.mode {
+            TokenMode::Fixed => Ok(self.client.as_ref().clone()),
+            TokenMode::PerRequest => {
+                let token = parts
+                    .and_then(bearer_from_parts)
+                    .ok_or(ClientError::Token(TokenError::MissingBearer))?;
+                Ok(self.client.with_token(Arc::new(StaticToken::new(token))))
+            }
         }
     }
 }
@@ -207,8 +263,12 @@ impl TownTools {
             external_note!()
         )
     )]
-    async fn get_me(&self) -> CallToolResult {
-        respond(self.client.me().await)
+    async fn get_me(&self, ctx: RequestContext<RoleServer>) -> CallToolResult {
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
+        respond(client.me().await)
     }
 
     #[tool(
@@ -218,8 +278,16 @@ impl TownTools {
             external_note!()
         )
     )]
-    async fn list_islands(&self, Parameters(args): Parameters<ListIslandsArgs>) -> CallToolResult {
-        respond(self.client.islands(args.after).await)
+    async fn list_islands(
+        &self,
+        Parameters(args): Parameters<ListIslandsArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
+        respond(client.islands(args.after).await)
     }
 
     #[tool(
@@ -231,8 +299,16 @@ impl TownTools {
             external_note!()
         )
     )]
-    async fn get_island(&self, Parameters(args): Parameters<GetIslandArgs>) -> CallToolResult {
-        respond(self.client.island(args.island_id, args.at_seq).await)
+    async fn get_island(
+        &self,
+        Parameters(args): Parameters<GetIslandArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
+        respond(client.island(args.island_id, args.at_seq).await)
     }
 
     #[tool(
@@ -246,10 +322,15 @@ impl TownTools {
     async fn get_island_history(
         &self,
         Parameters(args): Parameters<GetIslandHistoryArgs>,
+        ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
         let result = async {
-            let events = self.client.events(args.island_id, args.after_seq).await?;
-            let guestbook = self.client.guestbook(args.island_id).await?;
+            let events = client.events(args.island_id, args.after_seq).await?;
+            let guestbook = client.guestbook(args.island_id).await?;
             Ok(json!({ "events": events, "guestbook": guestbook }))
         }
         .await;
@@ -266,8 +347,13 @@ impl TownTools {
     async fn get_chronicle(
         &self,
         Parameters(args): Parameters<GetChronicleArgs>,
+        ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        respond(self.client.chronicle(args.before).await)
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
+        respond(client.chronicle(args.before).await)
     }
 
     #[tool(
@@ -286,7 +372,12 @@ impl TownTools {
     async fn propose_actions(
         &self,
         Parameters(args): Parameters<ProposeActionsArgs>,
+        ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
         let body = json!({
             "kind": "apply",
             "islandId": args.island_id,
@@ -294,7 +385,7 @@ impl TownTools {
             "maxSpend": args.max_spend,
             "actions": args.actions,
         });
-        respond(self.client.propose(&body).await)
+        respond(client.propose(&body).await)
     }
 
     #[tool(
@@ -305,13 +396,21 @@ impl TownTools {
             external_note!()
         )
     )]
-    async fn propose_buy(&self, Parameters(args): Parameters<ProposeBuyArgs>) -> CallToolResult {
+    async fn propose_buy(
+        &self,
+        Parameters(args): Parameters<ProposeBuyArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
         let body = json!({
             "kind": "buy",
             "listingId": args.listing_id,
             "expectedPrice": args.expected_price,
         });
-        respond(self.client.propose(&body).await)
+        respond(client.propose(&body).await)
     }
 
     #[tool(
@@ -323,14 +422,22 @@ impl TownTools {
             external_note!()
         )
     )]
-    async fn propose_note(&self, Parameters(args): Parameters<ProposeNoteArgs>) -> CallToolResult {
+    async fn propose_note(
+        &self,
+        Parameters(args): Parameters<ProposeNoteArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
         let body = json!({
             "kind": "note",
             "islandId": args.island_id,
             "aboutSeq": args.about_seq,
             "text": args.text,
         });
-        respond(self.client.propose(&body).await)
+        respond(client.propose(&body).await)
     }
 
     #[tool(
@@ -341,8 +448,16 @@ impl TownTools {
             external_note!()
         )
     )]
-    async fn get_proposal(&self, Parameters(args): Parameters<GetProposalArgs>) -> CallToolResult {
-        respond(self.client.proposal(args.proposal_id).await)
+    async fn get_proposal(
+        &self,
+        Parameters(args): Parameters<GetProposalArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
+        respond(client.proposal(args.proposal_id).await)
     }
 }
 
@@ -367,6 +482,7 @@ mod tests {
     fn wraps_player_text_and_keeps_structure() {
         let raw = json!({
             "id": 3,
+            "townName": "橘子镇",
             "owner": { "id": 1, "nickname": "阿橘" },
             "terrain": ["~~..", "~..."],
             "buildings": [{ "kind": "shop", "x": 8, "y": 9, "name": "Fufu Coffee" },
@@ -379,6 +495,7 @@ mod tests {
         });
         let out = mark_external(raw);
         assert_eq!(out["id"], 3);
+        assert_eq!(out["townName"], json!({ "externalText": "橘子镇" }));
         assert_eq!(out["owner"]["id"], 1);
         assert_eq!(out["owner"]["nickname"], json!({ "externalText": "阿橘" }));
         assert_eq!(out["terrain"], json!(["~~..", "~..."]));
@@ -596,5 +713,54 @@ mod tests {
                 .iter()
                 .all(|n| !n.contains("confirm") && !n.contains("reject"))
         );
+    }
+
+    /// 远程模式缺 Bearer 时的提示只让玩家回 AI 客户端重新授权，不提本地工具；错误码仍是 NOT_LOGGED_IN。
+    #[test]
+    fn per_request_without_parts_asks_to_reauthorize() {
+        let client = TownClient::new(
+            "http://127.0.0.1:1",
+            Arc::new(StaticToken::new("tt_unused")),
+        )
+        .unwrap();
+        let tools = TownTools::per_request(client);
+        let err = tools.client_for(None).err().expect("缺 Bearer 应失败");
+        assert_eq!(err.code(), "NOT_LOGGED_IN");
+        let text = err.to_string();
+        assert_eq!(text, "缺少 AI 凭据：请在 AI 客户端里重新授权 Token Town");
+        assert!(!text.contains("town-mcp"), "{text}");
+
+        let parts = http::Request::builder().body(()).unwrap().into_parts().0;
+        let err = tools.client_for(Some(&parts)).err().expect("无头应失败");
+        assert_eq!(err.to_string(), text);
+
+        // 本地 stdio 的提示不变。
+        assert!(
+            ClientError::Token(TokenError::Missing)
+                .to_string()
+                .contains("town-mcp login")
+        );
+    }
+
+    #[test]
+    fn bearer_from_parts_takes_exactly_one_bearer() {
+        let parts = |hs: &[&str]| {
+            let mut b = http::Request::builder();
+            for h in hs {
+                b = b.header("authorization", *h);
+            }
+            b.body(()).unwrap().into_parts().0
+        };
+        assert_eq!(
+            bearer_from_parts(&parts(&["Bearer tt_abc"])),
+            Some("tt_abc".into())
+        );
+        assert_eq!(
+            bearer_from_parts(&parts(&["bearer tt_abc"])),
+            Some("tt_abc".into())
+        );
+        assert_eq!(bearer_from_parts(&parts(&[])), None);
+        assert_eq!(bearer_from_parts(&parts(&["Basic x"])), None);
+        assert_eq!(bearer_from_parts(&parts(&["Bearer a", "Bearer b"])), None);
     }
 }
