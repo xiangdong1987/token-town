@@ -227,6 +227,10 @@ docker exec -it town-db psql -U town -d town
 SELECT id, nickname FROM players ORDER BY id;
 ```
 
+## 远程 MCP
+
+反向代理整站转发即可，`/mcp`、`/oauth/*`、`/.well-known/*` 无需额外配置；`TOWN_PUBLIC_URL` 必须是玩家访问的公开地址（授权页、令牌端点和 `/mcp` 的来源校验都以它为准）。玩家的连接方式见 [connect-ai.md](connect-ai.md)。
+
 ## 运营后台
 
 经济管理后台给运营看全服币量与流水、冻结账号、开调整单。玩家看不到，AI 也调用不到：

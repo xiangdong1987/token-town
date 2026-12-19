@@ -170,6 +170,8 @@ describe('错误与凭据', () => {
       expiresAt: '2026-12-20T10:00:00Z',
       revokedAt: null,
       lastUsedAt: null,
+      kind: 'manual',
+      connectionExpiresAt: null,
     }
     const now = Date.parse('2026-12-19T12:00:00Z')
     expect(scopeName('read')).toBe('只读')
@@ -177,6 +179,10 @@ describe('错误与凭据', () => {
     expect(grantState(g, now)).toBe('active')
     expect(grantState(g, Date.parse('2026-12-20T10:00:00Z'))).toBe('expired')
     expect(grantState({ ...g, revokedAt: '2026-12-19T11:00:00Z' }, now)).toBe('revoked')
+    // 授权连接：访问令牌 24 小时轮换，是否有效看连接到期时间
+    const o: AgentGrant = { ...g, kind: 'oauth', connectionExpiresAt: '2027-01-18T10:00:00Z' }
+    expect(grantState(o, Date.parse('2026-12-20T10:00:00Z'))).toBe('active')
+    expect(grantState(o, Date.parse('2027-01-19T10:00:00Z'))).toBe('expired')
   })
 
   it('formatTime 转成本地时间', () => {

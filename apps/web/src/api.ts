@@ -152,7 +152,16 @@ export interface AgentGrant {
   expiresAt: string
   revokedAt: string | null
   lastUsedAt: string | null
+  /** manual：手动创建；oauth：浏览器授权的远程连接（标签是客户端名）。 */
+  kind: 'manual' | 'oauth'
+  /** oauth 连接的整体到期时间（30 天，不滑动）；manual 为 null。 */
+  connectionExpiresAt: string | null
 }
+
+/** 授权页首次查询的结果：参数有误时给回调地址，否则是同意表单所需信息。 */
+export type AuthorizeInfo =
+  | { redirect: string }
+  | { clientName: string; redirectHost: string; defaultScope: GrantScope; nickname: string }
 
 /** 刚创建的凭据：明文令牌只在这里出现一次，不得持久化。 */
 export interface NewAgentGrant extends AgentGrant {
@@ -281,6 +290,10 @@ export const api = {
   /** 创建 AI 凭据；返回值里的 token 只此一次。 */
   createGrant: (scope: GrantScope, label: string, ttlHours: number) =>
     request<NewAgentGrant>('POST', '/agent-grants', { scope, label, ttlHours }),
+  /** 授权页：校验参数并取同意表单所需信息；400 OAUTH_CLIENT_INVALID 不得跳转。 */
+  oauthAuthorize: (query: string) => request<AuthorizeInfo>('GET', `/oauth/authorize?${query}`),
+  oauthDecide: (params: Record<string, string>, scope: GrantScope, decision: 'allow' | 'deny') =>
+    request<{ redirect: string }>('POST', '/oauth/authorize', { params, scope, decision }),
   grants: () => request<{ items: AgentGrant[] }>('GET', '/agent-grants'),
   revokeGrant: (id: number) => request<AgentGrant>('POST', `/agent-grants/${id}/revoke`),
   /** 仍可确认的提案（最新的在前）。 */

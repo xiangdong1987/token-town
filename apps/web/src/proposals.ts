@@ -134,7 +134,8 @@ export function scopeName(scope: GrantScope): string {
 /** 凭据当前状态。 */
 export function grantState(g: AgentGrant, nowMs: number): 'active' | 'revoked' | 'expired' {
   if (g.revokedAt) return 'revoked'
-  return Date.parse(g.expiresAt) <= nowMs ? 'expired' : 'active'
+  // 授权连接的访问令牌每 24 小时轮换，有效期看整条连接的到期时间
+  return Date.parse(g.connectionExpiresAt ?? g.expiresAt) <= nowMs ? 'expired' : 'active'
 }
 
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
