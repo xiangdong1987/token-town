@@ -55,6 +55,8 @@ just check
 just db && just test-db   # 连真实 PostgreSQL 的测试
 ```
 
+CI 在 PR 上只跑 Ubuntu 一轮（格式、clippy、测试、数据库测试、前端）；推送 `v*` 发版标签或在 Actions 页面手动运行时，Rust 检查在 Ubuntu、Windows、macOS 三个系统上各跑一遍。
+
 `cargo test` 会把 Rust 里的动作、建筑、事件类型导出到 `apps/web/src/generated`，CI 会检查它与 Rust 一致。前端开发可用 `just web-dev`（http://127.0.0.1:5180，`/api` 转给 8080）。
 
 | 环境变量 | 默认值 | 说明 |
