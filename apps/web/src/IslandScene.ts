@@ -4,6 +4,7 @@ import type { Building, Kind } from './api'
 import { paintBuilding, type Painter } from './buildingArt'
 import { ORIGIN_X, TILE_H, WORLD_H, WORLD_W, pickZoom, tileToScreen, viewToTile } from './iso'
 import { shouldRefocus } from './focus'
+import { HARBOR_ART, moorings } from './harbor'
 import { ResidentLayer } from './ResidentLayer'
 import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
@@ -32,6 +33,7 @@ export class IslandScene extends Phaser.Scene {
   private objects!: Phaser.GameObjects.Graphics
   private hoverLayer!: Phaser.GameObjects.Graphics
   private labels: Phaser.GameObjects.Text[] = []
+  private boats: { image: Phaser.GameObjects.Image; y: number }[] = []
   private accents: { kind: Kind; g: Phaser.GameObjects.Graphics }[] = []
   private sprites: Phaser.GameObjects.Image[] = []
   /** 成功加载的建筑贴图键；加载失败的种类回退到代码绘制 */
@@ -49,6 +51,7 @@ export class IslandScene extends Phaser.Scene {
   }
 
   preload() {
+    for (const art of HARBOR_ART) this.load.image(art, `/assets/sprites/${art}.png`)
     for (const role of RESIDENTS) this.load.image(`person-${role}`, `/assets/people/${role}.png`)
     for (const k of SPRITE_KINDS) this.load.image(`sprite-${k}`, spriteUrl(k))
     // 失败的文件不会进入纹理表，下面 create 里据此得到已加载集合
@@ -144,9 +147,16 @@ export class IslandScene extends Phaser.Scene {
     if (!this.ready) return
     this.residents.update(delta)
     if (!this.view.replaying) {
+      for (const { image, y } of this.boats) {
+        image.y = y + Math.round(1.3 * Math.sin(time / 650 + image.x / 40))
+      }
       for (const { kind, g } of this.accents) {
         g.clear()
-        if (kind === 'fountain') {
+        if (kind === 'lighthouse') {
+          const glow = (1 + Math.cos(time / 520)) / 2
+          g.fillStyle(0xffdb64, glow * 0.25).fillCircle(0, -25, 8)
+          g.fillStyle(0xfffbc3, glow).fillRect(-3, -27, 6, 4)
+        } else if (kind === 'fountain') {
           const y = Math.floor(time / 95) % 6
           g.fillStyle(0xdfffff).fillRect(-3, -19 + y, 1, 2).fillRect(3, -18 + (y + 3) % 6, 1, 2)
           g.fillStyle(0x87f6ea).fillRect(5, -6 + y, 1, 2).fillRect(-6, -6 + (y + 2) % 6, 1, 2)
@@ -190,6 +200,19 @@ export class IslandScene extends Phaser.Scene {
     this.labels = []
     this.sprites.forEach((i) => i.destroy())
     this.sprites = []
+    this.boats = []
+    moorings(this.view.terrain, this.view.buildings).forEach(({ sx, sy }, i) => {
+      const key = i ? 'rowboat' : 'sailboat'
+      if (!this.textures.exists(key)) return
+      const boat = this.add.image(sx, sy, key).setOrigin(0.5, 40 / 48).setDepth(1)
+      this.sprites.push(boat)
+      this.boats.push({ image: boat, y: sy })
+      if (i && this.textures.exists('gull')) {
+        const gull = this.add.image(sx + 5, sy - 10, 'gull').setOrigin(0.5, 42 / 48).setDepth(2)
+        this.sprites.push(gull)
+        this.boats.push({ image: gull, y: gull.y })
+      }
+    })
     this.accents.forEach(a => a.g.destroy())
     this.accents = []
     const all = [
@@ -209,7 +232,7 @@ export class IslandScene extends Phaser.Scene {
         img.setOrigin(a.x / img.width, a.y / img.height).setAlpha(alpha)
         img.setDepth(10 + b.x + b.y)
         this.sprites.push(img)
-        if (alpha === 1 && (b.kind === 'maple' || b.kind === 'fountain')) {
+        if (alpha === 1 && (b.kind === 'maple' || b.kind === 'fountain' || b.kind === 'lighthouse')) {
           const g = this.add.graphics().setPosition(px, py).setDepth(img.depth + 0.1)
           this.accents.push({ kind: b.kind, g })
         }

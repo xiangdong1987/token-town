@@ -6,6 +6,7 @@ const roles = {
   lamp: 'postman', greenhouse: 'gardener', well: 'traveler', tree: 'traveler',
   desk: 'programmer', studio: 'programmer', fountain: 'resident', fruitstall: 'farmer',
   mailbox: 'postman', maple: 'traveler', signpost: 'traveler', mushrooms: 'gardener',
+  lighthouse: 'traveler', boathouse: 'fisher', fishstall: 'fisher', fishcrate: 'fisher', lifebuoy: 'traveler',
 } as const satisfies Record<Kind, string>
 
 export const RESIDENTS = [...new Set(Object.values(roles))]
@@ -15,8 +16,9 @@ export type Resident = typeof RESIDENTS[number]
 export function placeResidents(terrain: string[], buildings: Building[], draft: Building[]) {
   const occupied = new Set([...buildings, ...draft].map(b => `${b.x},${b.y}`))
   const people = new Map<Resident, { x: number; y: number; flip: boolean }>()
-  // 工作室与电脑桌同时存在时，程序员优先在电脑桌旁出现。
-  for (const b of [...buildings].sort((a, b) => Number(b.kind === 'desk') - Number(a.kind === 'desk'))) {
+  // 有专属工作地点的居民优先在工位旁出现。
+  const workplace = (b: Building) => Number(b.kind === 'desk' || b.kind === 'fishstall')
+  for (const b of [...buildings].sort((a, b) => workplace(b) - workplace(a))) {
     const role = roles[b.kind]
     if (people.has(role)) continue
     const front = b.kind === 'desk' ? [[1, 0], [0, 1]] : [[0, 1], [1, 0]]

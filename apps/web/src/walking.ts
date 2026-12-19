@@ -2,15 +2,16 @@ import type { Building } from './api'
 import { placeResidents, type Resident } from './residents'
 
 type Point = { x: number; y: number }
-type Venue = Building & { kind: 'shop' | 'bench' | 'planter' | 'desk' }
+type Venue = Building & { kind: 'shop' | 'bench' | 'planter' | 'desk' | 'fishstall' }
 type Visit = { target: Venue; elapsed: number }
-export const visitDuration = { shop: 3500, bench: 5500, planter: 3900, desk: 6800 }
+export const visitDuration = { shop: 3500, bench: 5500, planter: 3900, desk: 6800, fishstall: 4800 }
 export const approachMs = 600
 
 const same = (a: Point, b: Point) => a.x === b.x && a.y === b.y
 const distance = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]]
 const lines: Record<Resident, [string, string]> = {
+  fisher: ['刚上岸的鲜鱼！', '今天的海风真好。'],
   programmer: ['测试全过啦！', '喝口咖啡再写两行。'],
   resident: ['来我家喝杯茶吧！', '今天的风好舒服！'],
   baker: ['面包刚出炉！', '尝尝蜂蜜松饼？'],
@@ -26,7 +27,7 @@ const lines: Record<Resident, [string, string]> = {
 export function walker(role: Resident, start: Point & { flip: boolean }, delay: number) {
   return {
     role, home: start, from: start as Point, to: start as Point, previous: null as Point | null,
-    visit: null as Visit | null, nextVisit: role === 'programmer' ? 200 : 1700 + delay, bag: 0, lastVenue: null as Venue | null,
+    visit: null as Visit | null, nextVisit: role === 'programmer' || role === 'fisher' ? 200 : 1700 + delay, bag: 0, lastVenue: null as Venue | null,
     flip: start.flip, progress: 0, wait: delay, speech: '', talk: 0, visits: 0, cooldown: 0,
   }
 }
@@ -52,7 +53,7 @@ export class Walks {
 
   constructor(private terrain: string[], buildings: Building[], draft: Building[]) {
     this.venues = buildings.filter((b): b is Venue =>
-      b.kind === 'shop' || b.kind === 'bench' || b.kind === 'planter' || b.kind === 'desk')
+      b.kind === 'shop' || b.kind === 'bench' || b.kind === 'planter' || b.kind === 'desk' || b.kind === 'fishstall')
     this.blocked = [...buildings, ...draft]
     this.people = Array.from(placeResidents(terrain, buildings, draft),
       ([role, start], i) => walker(role, start, 250 + i * 170))
@@ -67,10 +68,10 @@ export class Walks {
   // 在散步范围内找最短路，只从建筑前方靠近。每走一格重新判断是否被占用。
   private planVisit(w: Walker) {
     const candidates = this.venues.filter(v => (v.kind !== 'desk' || w.role === 'programmer') &&
-      distance(v, w.home) <= 6 &&
+      (v.kind !== 'fishstall' || w.role === 'fisher') && distance(v, w.home) <= 6 &&
       !this.people.some(other => other !== w && other.visit?.target === v))
-    const preferDesk = w.role === 'programmer' && w.lastVenue?.kind !== 'desk' &&
-      candidates.some(v => v.kind === 'desk')
+    const workplace = w.role === 'programmer' ? 'desk' : w.role === 'fisher' ? 'fishstall' : null
+    const preferWork = workplace && w.lastVenue?.kind !== workplace && candidates.some(v => v.kind === workplace)
     const queue = [{ p: w.from, first: w.from }]
     const seen = new Set([w.from.x + ',' + w.from.y])
     let fallback: { target: Venue; first: Point } | undefined
@@ -80,7 +81,7 @@ export class Walks {
         if (distance(p, target) !== 1 || p.x + p.y <= target.x + target.y) continue
         // 电脑桌的键盘只朝向右下方，不能从显示器背后入座。
         if (target.kind === 'desk' && p.x !== target.x + 1) continue
-        if (target === w.visit?.target || (!w.visit && (preferDesk ? target.kind === 'desk' : target !== w.lastVenue))) return { target, first }
+        if (target === w.visit?.target || (!w.visit && (preferWork ? target.kind === workplace : target !== w.lastVenue))) return { target, first }
         fallback ??= { target, first }
       }
       for (const [dx, dy] of directions) {

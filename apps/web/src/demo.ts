@@ -5,6 +5,8 @@ import { tileToScreen } from './iso'
 
 const at = (kind: Kind, x: number, y: number): Building => ({ kind, x, y, name: null })
 const buildings = [
+  at('fishstall', 22, 11), at('boathouse', 20, 10), at('lighthouse', 22, 8),
+  at('fishcrate', 23, 12), at('lifebuoy', 24, 10),
   at('desk', 16, 14), at('studio', 15, 11), at('fountain', 15, 15),
   at('fruitstall', 12, 16), at('mailbox', 13, 16), at('maple', 17, 11),
   at('signpost', 17, 19), at('mushrooms', 14, 20), at('maple', 13, 20),
@@ -17,6 +19,7 @@ const buildings = [
 ]
 const terrain = Array.from({ length: 32 }, (_, y) => Array.from({ length: 32 }, (_, x) => {
   const u = x - y, v = x + y - 32
+  if ((u - 11) ** 2 / 32 + v * v / 30 <= 1) return '.'
   if (u * u / 144 + v * v / 115 > 1 + Math.cos(x * 2 + y) * 0.09) return '~'
   return v >= 7 && u < 2 && !buildings.some(b => b.x === x && b.y === y) ? '=' : '.'
 }).join(''))
@@ -48,9 +51,9 @@ const scene = new DemoScene(() => {})
 const pause = document.querySelector<HTMLButtonElement>('#pause')!
 function center() {
   const b = buildings.find(b => b.kind === focus)
-  const { sx, sy } = b ? tileToScreen(b.x, b.y) : tileToScreen(16, 16)
-  const zoom = Math.min(innerWidth / 410, innerHeight / 255)
-  scene.cameras.main.setZoom(b ? Math.max(4, Math.min(7, Math.floor(innerWidth / 135))) : Math.max(1.5, Math.round(zoom)))
+  const { sx, sy } = b ? tileToScreen(b.x, b.y) : tileToScreen(17, 15)
+  const zoom = Math.min(innerWidth / 530, innerHeight / 255)
+  scene.cameras.main.setZoom(focus === 'fishstall' ? Math.max(2, Math.min(5, Math.floor(innerWidth / 234))) : b ? Math.max(4, Math.min(7, Math.floor(innerWidth / 135))) : Math.max(1.5, Math.round(zoom)))
     .centerOn(sx, sy - 8)
 }
 function play() {
