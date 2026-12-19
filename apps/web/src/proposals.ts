@@ -150,6 +150,14 @@ export function formatTime(iso: string): string {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
 }
 
+/** UTC ISO 时间 → 本地「MM-DD」。 */
+export function formatDate(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
 /** 有效期选项（小时）；label 每次读取时按当前语言取词条。 */
 function ttlOption(hours: number, key: MessageKey): { readonly hours: number; readonly label: string } {
   return {

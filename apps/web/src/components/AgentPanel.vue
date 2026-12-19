@@ -6,7 +6,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { type AgentGrant, ApiError, type GrantScope, type NewAgentGrant, api } from '../api'
 import { t } from '../i18n'
 import { grantKindLabel, mcpCommand, mcpUrl } from '../oauth'
-import { LABEL_MAX, TTL_OPTIONS, formatTime, grantState, scopeName } from '../proposals'
+import { LABEL_MAX, TTL_OPTIONS, formatDate, formatTime, grantState, scopeName } from '../proposals'
 
 const emit = defineEmits<{ close: []; revoked: [] }>()
 
@@ -134,6 +134,7 @@ onBeforeUnmount(forgetToken)
           <code class="cmd" data-testid="mcp-command">{{ command }}</code>
           <button class="btn" data-testid="copy-command" @click="copyText('command')">{{ copiedItem === 'command' ? '已复制' : '复制' }}</button>
         </div>
+        <p class="muted" data-testid="remove-old-town">以前装过本地 town-mcp 的话，先运行 <code>claude mcp remove town</code></p>
         <p>然后在 Claude Code 里输入 <code>/mcp</code>，选 town，浏览器会打开授权页，点「允许」。</p>
         <h4>其他支持 MCP 的客户端</h4>
         <p>添加远程服务器，地址填：</p>
@@ -144,41 +145,41 @@ onBeforeUnmount(forgetToken)
       </section>
 
       <details class="advanced" :open="!!created">
-      <summary>高级：手动创建凭据（本地 town-mcp 使用）</summary>
-      <section v-if="created" class="token-box" data-testid="new-token" aria-live="polite">
-        <h4>{{ t('agent.created', { label: created.label }) }}</h4>
-        <p class="warn">{{ t('agent.onceWarn') }}</p>
-        <div class="token-row">
-          <input class="token" readonly :value="created.token" :aria-label="t('agent.newToken')" spellcheck="false" autocomplete="off" @focus="selectAll" />
-          <button class="btn" data-testid="copy-token" @click="copyToken">{{ copied ? t('agent.copied') : t('agent.copy') }}</button>
-        </div>
-        <p>这串凭据供本地 <code>town-mcp</code> 使用，配置步骤见项目文档 docs/connect-ai.md 的「高级：本地 town-mcp」。</p>
-        <p class="muted">凭据不要写进配置文件或发给别人；丢了就撤销后重建。</p>
-        <button class="btn ghost" @click="forgetToken">我已保存，隐藏凭据</button>
-      </section>
+        <summary>高级：手动创建凭据（本地 town-mcp 使用）</summary>
+        <section v-if="created" class="token-box" data-testid="new-token" aria-live="polite">
+          <h4>凭据已创建：{{ created.label }}</h4>
+          <p class="warn">这串凭据只显示这一次，关掉就看不到了。</p>
+          <div class="token-row">
+            <input class="token" readonly :value="created.token" aria-label="新凭据" spellcheck="false" autocomplete="off" @focus="selectAll" />
+            <button class="btn" data-testid="copy-token" @click="copyToken">{{ copied ? '已复制' : '复制' }}</button>
+          </div>
+          <p>这串凭据供本地 <code>town-mcp</code> 使用，配置步骤见项目文档 docs/connect-ai.md 的「高级：本地 town-mcp」。</p>
+          <p class="muted">凭据不要写进配置文件或发给别人；丢了就撤销后重建。</p>
+          <button class="btn ghost" @click="forgetToken">我已保存，隐藏凭据</button>
+        </section>
 
-      <form v-else class="create" @submit.prevent="create">
-        <h4>{{ t('agent.newGrant') }}</h4>
-        <div class="field" role="radiogroup" :aria-label="t('agent.scope')">
-          <label class="radio"><input v-model="scope" type="radio" value="read" /> {{ t('agent.scopeReadDesc') }}</label>
-          <label class="radio"><input v-model="scope" type="radio" value="propose" /> {{ t('agent.scopeProposeDesc') }}</label>
-        </div>
-        <label>
-          {{ t('agent.name') }}
-          <input v-model="label" :maxlength="LABEL_MAX + 8" :placeholder="t('agent.namePlaceholder')" data-testid="grant-label" />
-        </label>
-        <label>
-          {{ t('agent.ttl') }}
-          <select v-model.number="ttl">
-            <option v-for="o in TTL_OPTIONS" :key="o.hours" :value="o.hours">{{ o.label }}</option>
-          </select>
-        </label>
-        <p v-if="labelLength() > LABEL_MAX" class="error">{{ t('agent.nameTooLong', { max: LABEL_MAX }) }}</p>
-        <button class="btn" :disabled="creating || labelLength() < 1 || labelLength() > LABEL_MAX" data-testid="create-grant">
-          {{ creating ? t('agent.creating') : t('agent.create') }}
-        </button>
-      </form>
-      <p v-if="createError" class="error">{{ createError }}</p>
+        <form v-else class="create" @submit.prevent="create">
+          <h4>新建凭据</h4>
+          <div class="field" role="radiogroup" aria-label="范围">
+            <label class="radio"><input v-model="scope" type="radio" value="read" /> 只读：AI 只能查看</label>
+            <label class="radio"><input v-model="scope" type="radio" value="propose" /> 读取＋提案：AI 还能提交方案（仍要你确认）</label>
+          </div>
+          <label>
+            名称
+            <input v-model="label" :maxlength="LABEL_MAX + 8" placeholder="例如 Claude Code · 笔记本" data-testid="grant-label" />
+          </label>
+          <label>
+            有效期
+            <select v-model.number="ttl">
+              <option v-for="o in TTL_OPTIONS" :key="o.hours" :value="o.hours">{{ o.label }}</option>
+            </select>
+          </label>
+          <p v-if="labelLength() > LABEL_MAX" class="error">名称最多 {{ LABEL_MAX }} 个字</p>
+          <button class="btn" :disabled="creating || labelLength() < 1 || labelLength() > LABEL_MAX" data-testid="create-grant">
+            {{ creating ? '创建中…' : '创建凭据' }}
+          </button>
+        </form>
+        <p v-if="createError" class="error">{{ createError }}</p>
       </details>
 
       <section class="grants">
@@ -194,7 +195,7 @@ onBeforeUnmount(forgetToken)
             <span class="muted">
               <template v-if="grantState(g, now) === 'revoked'">已撤销 · {{ formatTime(g.revokedAt ?? '') }}</template>
               <template v-else-if="grantState(g, now) === 'expired'">已过期 · {{ formatTime(g.connectionExpiresAt ?? g.expiresAt) }}</template>
-              <template v-else-if="g.kind === 'oauth'">{{ grantKindLabel(g.kind) }} · 到期 {{ formatTime(g.connectionExpiresAt ?? g.expiresAt).slice(0, 5) }}</template>
+              <template v-else-if="g.kind === 'oauth'">{{ grantKindLabel(g.kind) }} · 到期 {{ formatDate(g.connectionExpiresAt ?? g.expiresAt) }}</template>
               <template v-else>{{ grantKindLabel(g.kind) }} · 到期 {{ formatTime(g.expiresAt) }}</template>
               · {{ g.lastUsedAt ? `最近使用 ${formatTime(g.lastUsedAt)}` : '还没用过' }}
             </span>
@@ -236,8 +237,6 @@ h4 { margin: 12px 0 6px; }
 .warn { color: var(--bad); }
 .token-row { display: flex; gap: 10px; align-items: center; }
 .token { flex: 1; min-width: 0; margin-top: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.steps { padding-left: 18px; margin: 8px 0; }
-.steps li { margin: 4px 0; overflow-wrap: anywhere; }
 code { background: var(--slot); padding: 0 4px; overflow-wrap: anywhere; }
 .list { list-style: none; padding: 0; margin: 0; }
 .list li { padding: 6px 0; border-bottom: 2px dashed var(--slot-line); overflow-wrap: anywhere; }

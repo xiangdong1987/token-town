@@ -4,6 +4,7 @@ import { setLocale } from './i18n'
 import {
   countdown,
   describeAction,
+  formatDate,
   formatTime,
   grantState,
   proposalBalanceAfter,
@@ -189,6 +190,12 @@ describe('错误与凭据', () => {
     const d = new Date(2026, 11, 19, 8, 5)
     expect(formatTime(d.toISOString())).toBe('12-19 08:05')
     expect(formatTime('坏')).toBe('坏')
+  })
+
+  it('formatDate 只取本地月日', () => {
+    expect(formatDate(new Date(2027, 0, 18, 23, 59).toISOString())).toBe('01-18')
+    expect(formatDate(new Date(2026, 11, 9, 0, 0).toISOString())).toBe('12-09')
+    expect(formatDate('坏')).toBe('坏')
   })
 })
 

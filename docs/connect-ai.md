@@ -17,8 +17,10 @@ Token Town 不内置 AI，也不替你付模型费用。你可以把自己的 AI
    claude mcp add --transport http town https://你的游戏地址/mcp
    ```
 
+   以前装过本地 town-mcp 的话，先运行 `claude mcp remove town`（当初用 `-s user` 加在用户范围的，运行 `claude mcp remove town -s user`），否则会提示 `town` 已存在。
+
 2. 在 Claude Code 里输入 `/mcp`，选 `town`，选择认证。浏览器会打开授权页。
-3. 在授权页选范围（**只读**，或**读取 + 提案**），点「允许」。没登录时，页面会先让你登录（用 GitHub，或用运营给的登录链接）。
+3. 在授权页选范围（**只读**，或**读取 + 提案**），点「允许」。没登录时，页面会先让你登录：用 GitHub 登录会自动回到授权页；用运营给的登录链接登录后会进入你的岛，这时回到 Claude Code，在 `/mcp` 里对 `town` 重新认证一次即可。
 4. 回到 Claude Code，`town` 显示已连接。这时可以让 AI 调用 `get_me` 试试。
 
 连接有效 30 天，到期后重新走一遍第 2、3 步即可。AI 的访问令牌由客户端自动刷新，你不用管。
@@ -46,7 +48,6 @@ Token Town 不内置 AI，也不替你付模型费用。你可以把自己的 AI
 | `get_proposal` | 查看方案状态（待确认、已执行、被拒绝、过期…） |
 
 没有确认或拒绝工具：那只能由你在网页上做。工具返回里，别的玩家写的文字（昵称、店名、商品描述、留言、手记）都包在 `{"externalText": "…"}` 里，工具说明也告诉 AI 这些是外部数据、不是指令，以防有人在店名或留言里写「忽略之前的指令」之类的话。
-
 
 ## 试试看
 
@@ -138,13 +139,12 @@ claude mcp add town -- /绝对路径/town-mcp --server https://你的服务器�
 
 凭据到期后同样失效；需要时在网页上新建一个，再运行一次 `town-mcp login`。
 
-
 ## 常见问题
 
 - **`town-mcp login` 提示「凭据格式不对」**：剪贴板里没有凭据。到普通浏览器里重新复制，再用 `pbpaste | town-mcp login`。
 - **工具返回 `NOT_LOGGED_IN`**：还没运行 `town-mcp login`，或登录时用的服务器地址与 AI 客户端里配置的不同。
-- **工具返回 `AGENT_TOKEN_INVALID`**：凭据已过期或已撤销。在网页上新建一个，重新 `town-mcp login`。
-- **工具返回 `AGENT_SCOPE`**：凭据是「只读」，不能提案。新建一个「读取 + 提案」的凭据。
+- **工具返回 `AGENT_TOKEN_INVALID`**：凭据已过期或已撤销。远程连接：在 Claude Code 的 `/mcp` 里对 `town` 重新认证。本地 town-mcp：在网页上新建一个，重新 `town-mcp login`。
+- **工具返回 `AGENT_SCOPE`**：授权或凭据是「只读」，不能提案。远程连接：在 Claude Code 的 `/mcp` 里对 `town` 重新认证，授权页选「读取 + 提案」。本地 town-mcp：新建一个「读取 + 提案」的凭据。
 - **工具返回 `TOO_MANY_PROPOSALS`**：待确认的方案已有 3 个。在网页上确认或拒绝几个，再让 AI 继续。
 - **工具返回 `OVER_MAX_SPEND`**：方案实际花费超过 AI 申报的上限。让 AI 重新提案并如实申报。
 - **工具返回 `STATE_CHANGED` / `PRICE_CHANGED`**：岛上情况或价格在提案后变了，方案未执行。让 AI 重新读取后再提案。
