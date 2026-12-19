@@ -19,8 +19,17 @@ pub struct Env {
 }
 
 pub async fn boot(db_url: &str) -> (PgPool, Router) {
+    boot_with(db_url, None).await
+}
+
+/// 同 [`boot`]，可注入 GitHub 配置（指向测试里的假 GitHub）。
+pub async fn boot_with(
+    db_url: &str,
+    github: Option<town_server::GithubConfig>,
+) -> (PgPool, Router) {
     let pool = town_server::connect(db_url).await.unwrap();
-    let state = town_server::prepare(pool.clone(), 20261218).await.unwrap();
+    let mut state = town_server::prepare(pool.clone(), 20261218).await.unwrap();
+    state.github = github;
     (pool, town_server::app(state, None))
 }
 
@@ -39,6 +48,15 @@ pub async fn cleanup(env: Env) {
 }
 
 pub async fn setup() -> Env {
+    setup_with(None).await
+}
+
+/// 新建临时库并启动服务，同时启用 GitHub 登录（配置指向 `github`）。
+pub async fn setup_github(github: &FakeGithub) -> Env {
+    setup_with(Some(github.config())).await
+}
+
+pub async fn setup_with(github: Option<town_server::GithubConfig>) -> Env {
     let admin_url = std::env::var("TOWN_TEST_DATABASE_URL").expect(NEEDS_DB);
     let admin = PgPool::connect(&admin_url).await.unwrap();
     let mut buf = [0u8; 6];
@@ -50,7 +68,7 @@ pub async fn setup() -> Env {
         .unwrap();
     let (base, _) = admin_url.rsplit_once('/').unwrap();
     let db_url = format!("{base}/{name}");
-    let (pool, app) = boot(&db_url).await;
+    let (pool, app) = boot_with(&db_url, github).await;
     Env { db_url, pool, app }
 }
 
@@ -278,5 +296,184 @@ pub async fn next_event(
         if let Ok(bytes) = frame.unwrap().into_data() {
             buf.push_str(std::str::from_utf8(&bytes).unwrap());
         }
+    }
+}
+
+// ---------- 假 GitHub ----------
+
+pub const FAKE_CLIENT_ID: &str = "fake-client-id";
+pub const FAKE_CLIENT_SECRET: &str = "fake-client-secret-XYZ";
+pub const FAKE_PUBLIC_URL: &str = "http://town.test";
+
+#[derive(Default)]
+struct FakeState {
+    /// 授权码 → GitHub 用户（id, login）；换一次就作废，和真 GitHub 一样。
+    codes: std::collections::HashMap<String, (i64, String)>,
+    /// 访问令牌 → GitHub 用户。
+    tokens: std::collections::HashMap<String, (i64, String)>,
+    /// 为真时换令牌接口返回 500 和非 JSON。
+    fail_exchange: bool,
+    /// 收到的换令牌请求数。
+    exchanges: usize,
+}
+
+/// 本地假 GitHub：`POST /login/oauth/access_token` 按授权码返回令牌或错误，`GET /user` 按令牌返回用户。
+#[derive(Clone)]
+pub struct FakeGithub {
+    pub base: String,
+    state: std::sync::Arc<std::sync::Mutex<FakeState>>,
+}
+
+impl FakeGithub {
+    pub async fn start() -> Self {
+        use axum::extract::State;
+        use axum::http::HeaderMap;
+        use axum::response::IntoResponse;
+        use axum::routing::{get, post};
+
+        type Shared = std::sync::Arc<std::sync::Mutex<FakeState>>;
+
+        async fn exchange(
+            State(s): State<Shared>,
+            headers: HeaderMap,
+            axum::Json(body): axum::Json<Value>,
+        ) -> axum::response::Response {
+            let mut s = s.lock().unwrap();
+            s.exchanges += 1;
+            if s.fail_exchange {
+                return (StatusCode::INTERNAL_SERVER_ERROR, "<html>boom</html>").into_response();
+            }
+            assert_eq!(headers["accept"], "application/json");
+            if body["client_id"] != FAKE_CLIENT_ID || body["client_secret"] != FAKE_CLIENT_SECRET {
+                return axum::Json(json!({"error": "incorrect_client_credentials"}))
+                    .into_response();
+            }
+            assert_eq!(
+                body["redirect_uri"],
+                format!("{FAKE_PUBLIC_URL}/auth/github/callback")
+            );
+            let code = body["code"].as_str().unwrap_or_default().to_owned();
+            match s.codes.remove(&code) {
+                Some(user) => {
+                    let token = format!("gho_token_for_{code}");
+                    s.tokens.insert(token.clone(), user);
+                    axum::Json(json!({"access_token": token, "token_type": "bearer", "scope": ""}))
+                        .into_response()
+                }
+                None => axum::Json(json!({"error": "bad_verification_code"})).into_response(),
+            }
+        }
+
+        async fn user(State(s): State<Shared>, headers: HeaderMap) -> axum::response::Response {
+            let s = s.lock().unwrap();
+            let token = headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .unwrap_or_default();
+            assert!(headers.contains_key("user-agent"));
+            match s.tokens.get(token) {
+                Some((id, login)) => axum::Json(json!({"id": id, "login": login})).into_response(),
+                None => (
+                    StatusCode::UNAUTHORIZED,
+                    axum::Json(json!({"message": "Bad credentials"})),
+                )
+                    .into_response(),
+            }
+        }
+
+        let state: Shared = Default::default();
+        let app = axum::Router::new()
+            .route("/login/oauth/access_token", post(exchange))
+            .route("/user", get(user))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        FakeGithub {
+            base: format!("http://{addr}"),
+            state,
+        }
+    }
+
+    /// GitHub 授权后会发给回调的授权码：换令牌后读到用户 (id, login)。
+    pub fn grant(&self, code: &str, id: i64, login: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .codes
+            .insert(code.to_owned(), (id, login.to_owned()));
+    }
+
+    pub fn fail_exchange(&self, fail: bool) {
+        self.state.lock().unwrap().fail_exchange = fail;
+    }
+
+    pub fn exchanges(&self) -> usize {
+        self.state.lock().unwrap().exchanges
+    }
+
+    pub fn config(&self) -> town_server::GithubConfig {
+        town_server::GithubConfig {
+            client_id: FAKE_CLIENT_ID.to_owned(),
+            client_secret: FAKE_CLIENT_SECRET.to_owned(),
+            oauth_base: self.base.clone(),
+            api_base: self.base.clone(),
+            callback_url: format!("{FAKE_PUBLIC_URL}/auth/github/callback"),
+        }
+    }
+}
+
+/// 浏览器式 GET：带若干 cookie（`名=值`），返回状态、Location 与全部 Set-Cookie 原文。
+pub struct Nav {
+    pub status: StatusCode,
+    pub location: Option<String>,
+    pub set_cookies: Vec<String>,
+}
+
+impl Nav {
+    /// 名为 `name` 的 Set-Cookie 的 `名=值` 部分。
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        self.set_cookies
+            .iter()
+            .map(|c| c.split(';').next().unwrap().to_owned())
+            .find(|c| c.starts_with(&format!("{name}=")))
+    }
+
+    /// 完整的 Set-Cookie 原文。
+    pub fn raw_cookie(&self, name: &str) -> Option<&str> {
+        self.set_cookies
+            .iter()
+            .find(|c| c.starts_with(&format!("{name}=")))
+            .map(String::as_str)
+    }
+
+    pub fn location(&self) -> &str {
+        self.location.as_deref().expect("Location")
+    }
+}
+
+pub async fn navigate(app: &Router, uri: &str, cookies: &[&str]) -> Nav {
+    let mut req = Request::builder().method(Method::GET).uri(uri);
+    if !cookies.is_empty() {
+        req = req.header(header::COOKIE, cookies.join("; "));
+    }
+    let res = app
+        .clone()
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    Nav {
+        status: res.status(),
+        location: res
+            .headers()
+            .get(header::LOCATION)
+            .map(|v| v.to_str().unwrap().to_owned()),
+        set_cookies: res
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|v| v.to_str().unwrap().to_owned())
+            .collect(),
     }
 }

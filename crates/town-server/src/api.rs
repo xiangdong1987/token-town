@@ -23,6 +23,7 @@ use town_core::{Kind, RULES_VERSION};
 use crate::accounts;
 use crate::agent::{self, NoAgent, Reader, Session};
 use crate::auth::{self, Player};
+use crate::auth_github;
 use crate::commands::{self, load_island};
 use crate::content::{EventRow, content_text, render_events};
 use crate::error::{ApiError, ApiResult};
@@ -42,6 +43,9 @@ const STREAM_KEEP_ALIVE: Duration = Duration::from_secs(25);
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/health", get(health))
+        // GitHub OAuth 是浏览器跳转，不在 /api/v1 下；未启用时两条路由都返回 404。
+        .route("/auth/github/start", get(auth_github::start))
+        .route("/auth/github/callback", get(auth_github::callback))
         .route("/api/v1/invites/redeem", post(redeem))
         .route("/api/v1/auth/providers", get(providers))
         .route("/api/v1/login-links/redeem", post(redeem_login_link))

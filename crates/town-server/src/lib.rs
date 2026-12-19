@@ -4,6 +4,7 @@ pub mod accounts;
 mod agent;
 mod api;
 mod auth;
+mod auth_github;
 mod commands;
 mod content;
 mod error;
