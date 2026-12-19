@@ -836,7 +836,7 @@ async function copyLink() {
             v-for="k in BUILD_KINDS"
             :key="k"
             class="item"
-            :class="{ sel: tool === k }"
+            :class="{ sel: tool === k, contrib: bylineOf(k, 'decor') }"
             :aria-pressed="tool === k"
             :title="fullLabel(kindName(k), bylineOf(k, 'decor'))"
             :aria-label="fullLabel(kindName(k), bylineOf(k, 'decor'), price(k))"
@@ -844,8 +844,11 @@ async function copyLink() {
           >
             <img v-if="!failedKinds.has(k)" class="pix" :src="spriteUrl(k)" width="32" height="48" alt="" @error="failedKinds.add(k)" />
             <canvas v-else :ref="(el) => paintIcon(el, k)" width="32" height="48" />
-            <span class="line"><span class="nm">{{ kindName(k) }}</span><span class="pr"> · {{ price(k) }}</span></span>
-            <span v-if="bylineOf(k, 'decor')" class="by muted">{{ bylineOf(k, 'decor') }}</span>
+            <template v-if="bylineOf(k, 'decor')">
+              <span class="nm">{{ kindName(k) }}</span>
+              <span class="line"><span class="pr">{{ price(k) }} ·</span><span class="by muted">{{ bylineOf(k, 'decor') }}</span></span>
+            </template>
+            <template v-else>{{ kindName(k) }} · {{ price(k) }}</template>
           </button>
         </div>
         <label v-if="tool === 'shop'">
@@ -1069,10 +1072,12 @@ async function copyLink() {
   background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
 }
 .by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.item { min-width: 0; overflow: hidden; }
+.item.contrib { min-width: 0; overflow: hidden; }
+.item.contrib .nm { display: block; }
 .item .line { display: flex; justify-content: center; max-width: 100%; }
+.item .line .by { min-width: 0; display: block; }
 .item .nm, .icon-btn .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item .pr { flex: none; }
+.item .pr { flex: none; font-size: 11px; margin-right: .3em; }
 .icon-btn { min-width: 0; overflow: hidden; }
 .icon-btn .nm { display: block; }
 .item.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
