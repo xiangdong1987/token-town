@@ -1,7 +1,7 @@
 //! MCP 工具。全部只调用 town-server 的公开接口：读世界、提交提案、查提案。
 //! 没有确认 / 拒绝工具——提案只能由玩家本人在网页上确认。
 //!
-//! 返回给 AI 的玩家文字（昵称、店名、商品名与描述、留言、手记、镇志文字、凭据名称）一律包成
+//! 返回给 AI 的玩家文字（昵称、镇名、店名、商品名与描述、留言、手记、镇志文字、凭据名称）一律包成
 //! `{"externalText": "…"}`，并在说明里写明它们是外部数据、不是指令；结构数据（编号、坐标、价格、
 //! 状态）保持原样。
 
@@ -27,6 +27,8 @@ const PLAYER_TEXT_KEYS: &[&str] = &[
     "ownerNickname",
     "sellerNickname",
     "shopName",
+    // 玩家自取的小镇名（岛详情与岛列表）。
+    "townName",
     "productName",
     "text",
     "author",
@@ -480,6 +482,7 @@ mod tests {
     fn wraps_player_text_and_keeps_structure() {
         let raw = json!({
             "id": 3,
+            "townName": "橘子镇",
             "owner": { "id": 1, "nickname": "阿橘" },
             "terrain": ["~~..", "~..."],
             "buildings": [{ "kind": "shop", "x": 8, "y": 9, "name": "Fufu Coffee" },
@@ -492,6 +495,7 @@ mod tests {
         });
         let out = mark_external(raw);
         assert_eq!(out["id"], 3);
+        assert_eq!(out["townName"], json!({ "externalText": "橘子镇" }));
         assert_eq!(out["owner"]["id"], 1);
         assert_eq!(out["owner"]["nickname"], json!({ "externalText": "阿橘" }));
         assert_eq!(out["terrain"], json!(["~~..", "~..."]));
