@@ -6,5 +6,6 @@ ALTER TABLE buildings DROP CONSTRAINT buildings_kind_check,
         'home', 'tree', 'shop', 'windmill', 'barn', 'greenhouse', 'clocktower',
         'well', 'gazebo', 'bench', 'lamp', 'planter',
         'desk', 'studio', 'fountain', 'fruitstall', 'mailbox', 'maple', 'signpost', 'mushrooms',
-        'lighthouse', 'boathouse', 'fishstall', 'fishcrate', 'lifebuoy'
+        'lighthouse', 'boathouse', 'fishstall', 'fishcrate', 'lifebuoy',
+        'launchpad'
     ) OR (kind ~ '^c-[a-z][a-z0-9-]{2,23}$' AND kind <> 'c-unknown'));

@@ -109,6 +109,7 @@ pub const RESERVED_DECOR_IDS: &[&str] = &[
     "fishstall",
     "fishcrate",
     "lifebuoy",
+    "launchpad",
 ];
 
 /// 两种素材都不能用的 id：`c-unknown` 留给目录里已不存在的贡献装饰。

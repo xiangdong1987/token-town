@@ -46,13 +46,13 @@ town-server ── HTTPS ──> GitHub（可选，仅登录与绑定）
 | external_identities | player_id、provider（目前只有 `github`）、subject（提供方的不可变数字 id）、login（仅用于展示，每次登录刷新）、created_at。唯一约束 (provider, subject) 与 (player_id, provider)，以后 Steam 复用。迁移 0010_accounts.sql |
 | login_links | player_id、token_hash（只存 SHA-256）、expires_at（15 分钟）、used_at。只能用一次，由运营命令生成。迁移 0010_accounts.sql |
 | oauth_states_used | state_hash 主键、expires_at。防止 OAuth state 重放，过期行在下一次回调时清理。迁移 0011_oauth_states.sql |
-| pr_awards | repo（小写 owner/name）、pr_number、admin_action_id、player_id、amount（1–100 000）、created_at。主键 (repo, pr_number)：同一仓库同一 PR 只发一次。只追加（触发器禁止改删）。迁移 0019_pr_awards.sql |
+| pr_awards | repo（小写 owner/name）、pr_number、admin_action_id、player_id、amount（1–100 000）、created_at。主键 (repo, pr_number)：同一仓库同一 PR 只发一次。只追加（触发器禁止改删）。迁移 0021_pr_awards.sql |
 
-**贡献素材**　玩家贡献的图标与装饰建筑由 `contrib/` 目录定义，合并并随版本发布后才生效，没有按需加载的服务器目录接口：网页在构建时由 `apps/web/scripts/contrib.mjs` 读取目录，服务端由 `crates/town-core/build.rs` 编进程序，两个 Docker 构建阶段都复制 `contrib/`。贡献装饰以 `c-<id>` 存进 `buildings.kind`（迁移 0018_contrib_kinds.sql 把枚举约束放宽为内置名或 `c-` 前缀，`c-unknown` 不得入库），贡献图标 `c-<id>` 直接存进商品与成交记录的图标列。读取时宽容：当前岛、背包、交易遇到本版不认识的贡献种类，按「未知装饰」（对外 `c-unknown`）显示而不是报错；只有对包含这类素材的事件做历史回放（`?atSeq=n`）仍会失败，见 [co-creation-ops.md](co-creation-ops.md) 的已知限制。素材一经随版本标签发布即冻结，只允许改标题或标 `retired`。
+**贡献素材**　玩家贡献的图标与装饰建筑由 `contrib/` 目录定义，合并并随版本发布后才生效，没有按需加载的服务器目录接口：网页在构建时由 `apps/web/scripts/contrib.mjs` 读取目录，服务端由 `crates/town-core/build.rs` 编进程序，两个 Docker 构建阶段都复制 `contrib/`。贡献装饰以 `c-<id>` 存进 `buildings.kind`（迁移 0020_contrib_kinds.sql 把枚举约束放宽为内置名或 `c-` 前缀，`c-unknown` 不得入库），贡献图标 `c-<id>` 直接存进商品与成交记录的图标列。读取时宽容：当前岛、背包、交易遇到本版不认识的贡献种类，按「未知装饰」（对外 `c-unknown`）显示而不是报错；只有对包含这类素材的事件做历史回放（`?atSeq=n`）仍会失败，见 [co-creation-ops.md](co-creation-ops.md) 的已知限制。素材一经随版本标签发布即冻结，只允许改标题或标 `retired`。
 
-**发奖**　运营处置类型新增 `award`（`admin_actions.action`，迁移 0019），账本原因新增 `pr_award`，两者与 `admin_adjust` 一样必须关联处置记录。命令行 `town-server award` 在一个事务里写一条 `award` 处置记录、一行账本、增加余额、写一行 `pr_awards`。
+**发奖**　运营处置类型新增 `award`（`admin_actions.action`，迁移 0021），账本原因新增 `pr_award`，两者与 `admin_adjust` 一样必须关联处置记录。命令行 `town-server award` 在一个事务里写一条 `award` 处置记录、一行账本、增加余额、写一行 `pr_awards`。
 
-**迁移编号**　0009 是工作室（workshop），0010、0011 是账号与 OAuth，0018 是贡献素材种类，0019 是发奖。sqlx 会补跑编号较小但尚未执行的迁移，所以合并顺序不影响已部署的库；共用的本地开发库在迁移不同的分支间切换会报 VersionMissing，见 [GitHub 登录](github-login.md)。
+**迁移编号**　0009 是工作室（workshop），0010、0011 是账号与 OAuth，0018 是火箭发射台，0019 是岛上作品，0020 是贡献素材种类，0021 是发奖。sqlx 会补跑编号较小但尚未执行的迁移，所以合并顺序不影响已部署的库；共用的本地开发库在迁移不同的分支间切换会报 VersionMissing，见 [GitHub 登录](github-login.md)。
 
 昵称和作品只展示公开字段，世界目录按游标每页 20 岛，事件和留言每页最多 50 项。首版单一世界，每座岛是有访问权限的独立场景。任何写入从会话解析身份，禁止相信客户端提交的 owner_id 或余额。跨岛读取按同一世界校验，私有背包和账本只对本人开放。
 
