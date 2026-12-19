@@ -4,6 +4,11 @@
 //! - `town-server invite [数量]`：生成一次性邀请链接
 //! - `town-server moderate hide|show <content_id>`：运营屏蔽 / 恢复一条留言或手记
 //! - `town-server login-link <玩家 id>`：为玩家生成一次性登录链接（15 分钟内有效，用一次作废）
+//! - `town-server admin create <用户名> [viewer|operator]`：新建运营后台账号，打印密码与 TOTP 链接
+//! - `town-server admin reset <用户名>`：重置运营账号的密码与 TOTP，撤销其会话
+//! - `town-server admin disable <用户名>`：停用运营账号，撤销其会话
+//!
+//! 运营后台前端：设置 TOWN_ADMIN_DIR（apps/admin 的构建产物）后挂在 /admin/ 下。
 //!
 //! GitHub 登录：同时设置 TOWN_GITHUB_CLIENT_ID 与 TOWN_GITHUB_CLIENT_SECRET 才启用；
 //! 回调地址为 `<TOWN_PUBLIC_URL>/auth/github/callback`。
@@ -77,16 +82,70 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    if args.first().map(String::as_str) == Some("admin") {
+        return admin_command(&state.pool, &args[1..]).await;
+    }
+
     let web_dir = PathBuf::from(env_or("TOWN_WEB_DIR", "apps/web/dist"));
     let web_dir = web_dir.join("index.html").exists().then_some(web_dir);
     if web_dir.is_none() {
         eprintln!("未找到前端构建产物，只提供 /api/v1。先在 apps/web 运行 npm run build。");
     }
+    let admin_dir = std::env::var_os("TOWN_ADMIN_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|dir| dir.join("index.html").exists());
+    if admin_dir.is_some() {
+        eprintln!("运营后台前端挂在 /admin/");
+    }
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("town-server listening on http://{addr}");
-    axum::serve(listener, town_server::app(state, web_dir))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        town_server::app_with_admin(state, web_dir, admin_dir),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
+    Ok(())
+}
+
+const ADMIN_USAGE: &str = "用法：town-server admin create <用户名> [viewer|operator] | admin reset <用户名> | admin disable <用户名>";
+
+/// 运营账号管理。密码与 TOTP 密钥只在这里显示一次，库里只存密码摘要。
+async fn admin_command(
+    pool: &sqlx::PgPool,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    use town_server::admin::{Role, create_admin, disable_admin, reset_admin};
+    let name = args.get(1).ok_or(ADMIN_USAGE)?;
+    let creds = match args.first().map(String::as_str) {
+        Some("create") => {
+            let role = match args.get(2) {
+                None => Role::Viewer,
+                Some(r) => Role::parse(r).ok_or(ADMIN_USAGE)?,
+            };
+            let creds = create_admin(pool, name, role).await?;
+            println!("已新建运营账号 {name}（{}）", role.as_str());
+            creds
+        }
+        Some("reset") => {
+            let creds = reset_admin(pool, name).await?;
+            println!("已重置运营账号 {name}，旧密码、旧验证器和所有会话已作废");
+            creds
+        }
+        Some("disable") => {
+            disable_admin(pool, name).await?;
+            println!("已停用运营账号 {name}，所有会话已作废；用 admin reset 可重新启用");
+            return Ok(());
+        }
+        _ => return Err(ADMIN_USAGE.into()),
+    };
+    println!("密码：{}", creds.password);
+    println!("TOTP 密钥：{}", creds.totp_base32());
+    println!("验证器链接：{}", creds.otpauth_uri());
+    eprintln!(
+        "以上信息只显示这一次。请存进密码管理器，并把验证器链接（或密钥）添加到手机验证器 App。"
+    );
     Ok(())
 }
 

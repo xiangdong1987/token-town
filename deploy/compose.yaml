@@ -25,6 +25,8 @@ services:
       # 两个都非空才启用 GitHub 登录
       TOWN_GITHUB_CLIENT_ID: ${TOWN_GITHUB_CLIENT_ID:-}
       TOWN_GITHUB_CLIENT_SECRET: ${TOWN_GITHUB_CLIENT_SECRET:-}
+      # 运营后台页面：设为 /app/admin 才在 /admin/ 提供（/admin/v1 接口始终存在，需运营账号登录）
+      TOWN_ADMIN_DIR: ${TOWN_ADMIN_DIR:-}
     networks:
       - default
       - db

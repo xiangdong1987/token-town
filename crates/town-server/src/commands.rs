@@ -284,6 +284,7 @@ async fn claim_daily_command(
     .fetch_optional(&mut *tx)
     .await?;
     let (balance, last_claim_day) = row.ok_or_else(ApiError::not_member)?;
+    ensure_not_frozen(tx, state.world_id, player.id, false).await?;
     let (epoch, now): (i64, i64) = sqlx::query_as(
         "SELECT floor(extract(epoch from epoch))::BIGINT, floor(extract(epoch from now()))::BIGINT
          FROM worlds WHERE id = $1",
@@ -496,6 +497,7 @@ async fn apply(
         return Err(state_changed());
     }
     let balance = member_balance(tx, state.world_id, player.id, true).await?;
+    ensure_not_frozen(tx, state.world_id, player.id, false).await?;
     // 商品行最后锁（岛 → 成员 → 商品）。这是锁住商品后的防御性重读（买家必须先持有卖家岛锁，已提交的购买会推进岛版本并触发 STATE_CHANGED）。
     let island = if island.listing_row.is_some() {
         sqlx::query(
@@ -656,6 +658,10 @@ async fn buy(
     let mut balances = Vec::with_capacity(player_ids.len());
     for id in &player_ids {
         balances.push(member_balance(tx, state.world_id, *id, true).await?);
+    }
+    // 买卖双方任一被冻结都不能成交（成员行已锁，与冻结处置串行）。
+    for id in &player_ids {
+        ensure_not_frozen(tx, state.world_id, *id, *id != player.id).await?;
     }
     let balance_of = |id: i64| balances[player_ids.binary_search(&id).expect("上面已锁")];
     // 3) 商品行，锁住后重读（店名一并取出作快照）
@@ -1017,6 +1023,35 @@ fn listing_not_found() -> ApiError {
         "LISTING_NOT_FOUND",
         RuleError::ListingNotFound.to_string(),
     )
+}
+
+/// 运营冻结了该成员时拒绝经济写入（建造与上架、购买、每日领取）。须在锁住成员行之后调用，
+/// 这样与冻结处置（同样先锁成员行）串行。counterparty 为真表示被冻结的是交易对方。
+async fn ensure_not_frozen(
+    tx: &mut PgConnection,
+    world_id: i64,
+    player_id: i64,
+    counterparty: bool,
+) -> ApiResult<()> {
+    let frozen: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM member_flags WHERE world_id = $1 AND player_id = $2 AND frozen)",
+    )
+    .bind(world_id)
+    .bind(player_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !frozen {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::FORBIDDEN,
+        "ACCOUNT_FROZEN",
+        if counterparty {
+            "对方账号已被运营冻结，暂时不能交易"
+        } else {
+            "账号已被运营冻结，暂时不能交易；浏览和留言不受影响"
+        },
+    ))
 }
 
 async fn write_ledger(

@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# Token Town 生产镜像：town-server（release）+ 构建好的网页。
+# Token Town 生产镜像：town-server（release）+ 构建好的网页 + 运营后台前端。
+# 运营后台默认不挂载：设置 TOWN_ADMIN_DIR=/app/admin 才在 /admin/ 提供页面（见 docs/deploy.md）。
 # 构建：在仓库根目录执行 `docker build -t token-town .`，或用 deploy/compose.yaml。
 
 # ---- 网页 ----
@@ -8,6 +9,14 @@ WORKDIR /src/apps/web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/web/ ./
+RUN npm run build
+
+# ---- 运营后台前端（apps/admin） ----
+FROM node:20-bookworm-slim AS admin
+WORKDIR /src/apps/admin
+COPY apps/admin/package.json apps/admin/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY apps/admin/ ./
 RUN npm run build
 
 # ---- 服务端 ----
@@ -33,6 +42,7 @@ RUN apt-get update \
     && useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin town
 COPY --from=server /usr/local/bin/town-server /usr/local/bin/town-server
 COPY --from=web /src/apps/web/dist /app/web
+COPY --from=admin /src/apps/admin/dist /app/admin
 WORKDIR /app
 USER town
 ENV TOWN_ADDR=0.0.0.0:8080 \

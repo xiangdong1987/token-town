@@ -145,6 +145,8 @@ Rust 规则及服务端用 cargo test，前端组件用 Vitest，事务测试使
 
 对应[游戏设计 §8.6](game-design.md)。后台只给运营使用，和玩家接口完全隔离。下列表结构和接口均为拟定。
 
+**第一期已实现（2026-12-19）**　运营账号（密码 + TOTP，viewer / operator 两种角色）、`admin_users`、`admin_sessions`、`admin_actions`、`member_flags`，接口 `/admin/v1/overview`、`members`、`members/:id/ledger`、`actions`（冻结、解冻、调整单），前端 `apps/admin`。账本新增 `admin_action_id` 列，`command_id` 改为可空，两者恰好填一个。尚未实现：参数配置、异常提醒、作品流转链、撤下作品、待结算。设计说明见 [docs/superpowers/specs/2026-12-19-admin-economy-console-design.md](superpowers/specs/2026-12-19-admin-economy-console-design.md)，部署见 [deploy.md](deploy.md#运营后台)。
+
 **身份与隔离**　运营账号单独存表，不复用玩家账号，登录要求第二因素。接口统一放在 /admin/v1，使用独立会话 Cookie，不签发 MCP 凭据，town-mcp 中不出现任何后台工具。后台前端建议单独放在 apps/admin，不打进玩家网页和桌面包，社区构建可以不部署。角色先分两种：只读（看板、查询）和处置（冻结、调整、改参数）。
 
 **新增数据**

@@ -16,7 +16,7 @@ default:
     @just --list
 
 # 提交前检查：格式、clippy、测试、网页测试与构建（不含数据库测试）
-check: fmt-check clippy test web-check
+check: fmt-check clippy test web-check admin-check
 
 # 格式化 Rust 代码
 fmt:
@@ -35,6 +35,14 @@ test:
 # 网页测试与构建（缺 node_modules 时才安装依赖）
 web-check:
     cd apps/web && { [ -d node_modules ] || npm ci; } && npm test && npm run build
+
+# 运营后台前端测试与构建（缺 node_modules 时才安装依赖）
+admin-check:
+    cd apps/admin && { [ -d node_modules ] || npm ci; } && npm test && npm run build
+
+# 运营后台前端开发服务器（/admin/v1 转给本机 town-server）
+admin-dev:
+    cd apps/admin && npm run dev
 
 # 带 PostgreSQL 的全部测试（需先 `just db`）
 test-db:
