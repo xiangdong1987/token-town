@@ -159,7 +159,16 @@ fn session_cookie(token: String) -> Cookie<'static> {
 
 /// 从会话 cookie 解析当前玩家。由 `agent::current_caller` 与 `auth_github`（浏览器跳转，不涉及 agent 令牌）调用；普通处理函数用 `agent` 里的提取器。
 pub(crate) async fn current(state: &AppState, jar: &CookieJar) -> ApiResult<Player> {
-    let token = jar.get(SESSION_COOKIE).ok_or_else(ApiError::unauthorized)?;
+    current_opt(state, jar)
+        .await?
+        .ok_or_else(ApiError::unauthorized)
+}
+
+/// 会话 cookie 对应的玩家；没有 cookie 或会话已失效时返回 None（游客）。
+pub(crate) async fn current_opt(state: &AppState, jar: &CookieJar) -> ApiResult<Option<Player>> {
+    let Some(token) = jar.get(SESSION_COOKIE) else {
+        return Ok(None);
+    };
     let row: Option<(i64, String)> = sqlx::query_as(
         "SELECT p.id, p.nickname FROM sessions s JOIN players p ON p.id = s.player_id
          WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()",
@@ -167,8 +176,7 @@ pub(crate) async fn current(state: &AppState, jar: &CookieJar) -> ApiResult<Play
     .bind(digest(token.value()))
     .fetch_optional(&state.pool)
     .await?;
-    let (id, nickname) = row.ok_or_else(ApiError::unauthorized)?;
-    Ok(Player { id, nickname })
+    Ok(row.map(|(id, nickname)| Player { id, nickname }))
 }
 
 pub async fn logout(state: &AppState, jar: CookieJar) -> ApiResult<CookieJar> {

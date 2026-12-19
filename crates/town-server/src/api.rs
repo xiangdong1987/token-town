@@ -21,7 +21,7 @@ use town_core::island::{Action, EventPayload, IslandState};
 use town_core::{Kind, RULES_VERSION};
 
 use crate::accounts;
-use crate::agent::{self, NoAgent, Reader, Session};
+use crate::agent::{self, NoAgent, Reader, Session, Viewer};
 use crate::auth::{self, Player};
 use crate::auth_github;
 use crate::commands::{self, load_island};
@@ -221,13 +221,17 @@ struct Cursor {
 /// 世界目录：按岛编号游标分页，每页 20。
 async fn list_islands(
     State(state): State<AppState>,
-    _: Reader,
+    _: Viewer,
     Query(q): Query<Cursor>,
 ) -> ApiResult<Json<Value>> {
-    let rows: Vec<(i64, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT i.id, p.nickname, b.name, i.design->>'townName' FROM islands i
+    let rows: Vec<IslandRow> = sqlx::query_as(
+        "SELECT i.id, p.nickname, b.name, i.design->>'townName',
+                (SELECT count(*) FROM buildings a WHERE a.island_id = i.id),
+                l.name, l.icon, l.price, l.stock
+         FROM islands i
          JOIN players p ON p.id = i.owner_id
          LEFT JOIN buildings b ON b.island_id = i.id AND b.kind = 'shop'
+         LEFT JOIN listings l ON l.shop_id = b.id
          WHERE i.world_id = $1 AND i.id > $2 ORDER BY i.id LIMIT $3",
     )
     .bind(state.world_id)
@@ -240,10 +244,33 @@ async fn list_islands(
         .flatten();
     let islands: Vec<Value> = rows
         .into_iter()
-        .map(|(id, owner, shop,town)| json!({ "townName":town,"id": id, "ownerNickname": owner, "shopName": shop }))
+        .map(
+            |(id, owner, shop, town, buildings, item, icon, price, stock)| {
+                let listing = item.map(
+                    |name| json!({ "name": name, "icon": icon, "price": price, "stock": stock }),
+                );
+                json!({
+                    "id": id, "ownerNickname": owner, "shopName": shop, "townName": town,
+                    "buildings": buildings, "listing": listing,
+                })
+            },
+        )
         .collect();
     Ok(Json(json!({ "islands": islands, "next": next })))
 }
+
+/// 岛屿列表一行：id、岛主、店名、镇名、建筑数，以及在售商品（名称、图标、价格、库存）。
+type IslandRow = (
+    i64,
+    String,
+    Option<String>,
+    Option<String>,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<i32>,
+    Option<i32>,
+);
 
 #[derive(Deserialize)]
 struct IslandQuery {
@@ -254,11 +281,15 @@ struct IslandQuery {
 /// 当前岛；带 `atSeq=n` 时返回第 n 条事件之后的只读快照（由事件回放得出，不写库）。
 async fn get_island(
     State(state): State<AppState>,
-    Reader(caller): Reader,
+    viewer: Viewer,
     Path(id): Path<i64>,
     Query(q): Query<IslandQuery>,
 ) -> ApiResult<Json<Value>> {
-    let player = caller.player();
+    // 游客只能看现在的岛；回看历史快照要登录
+    if q.at_seq.is_some() && viewer.0.is_none() {
+        return Err(ApiError::unauthorized());
+    }
+    let viewer_id = viewer.player_id();
     let mut conn = state.pool.acquire().await?;
     let island = load_island(&mut conn, state.world_id, id, false).await?;
     let owner: String = sqlx::query_scalar("SELECT nickname FROM players WHERE id = $1")
@@ -270,7 +301,7 @@ async fn get_island(
         return Ok(Json(island_json(
             &island,
             &owner,
-            player.id,
+            viewer_id,
             island.version,
             &island.state,
             shop,
@@ -313,7 +344,7 @@ async fn get_island(
         None
     };
     let shop = shop_json(&past, listing_row);
-    let mut body = island_json(&island, &owner, player.id, n, &past, shop);
+    let mut body = island_json(&island, &owner, viewer_id, n, &past, shop);
     body["replayAtSeq"] = json!(n);
     body["readOnly"] = json!(true);
     Ok(Json(body))
@@ -336,7 +367,7 @@ fn shop_json<V: serde::Serialize>(
 fn island_json(
     island: &commands::LoadedIsland,
     owner: &str,
-    viewer: i64,
+    viewer: Option<i64>,
     version: i64,
     state: &IslandState,
     shop: Option<Value>,
@@ -349,12 +380,12 @@ fn island_json(
     json!({
         "id": island.id,
         "owner": { "id": island.owner_id, "nickname": owner },
-        "isOwner": island.owner_id == viewer,
+        "isOwner": viewer == Some(island.owner_id),
         "version": version,
         "townName":state.design.town_name,
         "paving":state.design.paving,
         "tones":state.design.tones,
-        "renamed":if island.owner_id==viewer {json!(state.design.renamed)} else {json!({})},
+        "renamed":if viewer == Some(island.owner_id) {json!(state.design.renamed)} else {json!({})},
         "terrain": terrain,
         "buildings": state.buildings,
         "shop": shop,
@@ -510,7 +541,7 @@ type ChronicleRow = (i64, i64, String, String, String, Value, Option<String>);
 /// 从 events 一次查询得出，按 (occurred_at, id) 倒序，以事件编号为游标，每页 50。
 async fn chronicle(
     State(state): State<AppState>,
-    _: Reader,
+    _: Viewer,
     Query(q): Query<ChronicleQuery>,
 ) -> ApiResult<Json<Value>> {
     let rows: Vec<ChronicleRow> = sqlx::query_as(

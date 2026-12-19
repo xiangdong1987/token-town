@@ -12,7 +12,8 @@ import type { Kind } from './generated/Kind'
 import type { Listing } from './generated/Listing'
 
 export type { Action, Building, EventPayload, Listing }
-export type { Icon } from './generated/Icon'
+import type { Icon } from './generated/Icon'
+export type { Icon }
 export type { Kind }
 
 export interface Me {
@@ -61,6 +62,10 @@ export interface IslandSummary {
   id: number
   ownerNickname: string
   shopName: string | null
+  /** 岛上建筑数。 */
+  buildings: number
+  /** 在售商品；没开店或没上架为 null。 */
+  listing: { name: string; icon: Icon; price: number; stock: number } | null
 }
 
 /** 玩家写下的文字（留言、手记）。被隐藏或屏蔽时 text 已是占位符、hidden 为 true。 */
@@ -266,7 +271,8 @@ export const api = {
   redeemLoginLink: (token: string) => request<Me>('POST', '/login-links/redeem', { token }),
   logout: () => request<{ ok: true }>('POST', '/logout'),
   settle: (key: string) => request<{ balance: number; islandId: number }>('POST', '/commands', { type: 'settle' }, key),
-  islands: () => request<{ islands: IslandSummary[] }>('GET', '/islands'),
+  islands: (after?: number) =>
+    request<{ islands: IslandSummary[]; next: number | null }>('GET', `/islands${after ? `?after=${after}` : ''}`),
   island: (id: number) => request<Island>('GET', `/islands/${id}`),
   preview: (id: number, actions: Action[]) => request<Preview>('POST', `/islands/${id}/preview`, { actions }),
   apply: (key: string, islandId: number, expectedVersion: number, actions: Action[]) =>

@@ -170,6 +170,33 @@ impl FromRequestParts<AppState> for Reader {
     }
 }
 
+/// 公开只读接口的调用者：带 Authorization 头时按 AI 凭据认证（无效即报错）；
+/// 否则按会话 cookie，没有或已失效的会话是游客（None），不报错。
+pub struct Viewer(pub Option<Caller>);
+
+impl Viewer {
+    /// 调用者的玩家 id；游客为 None。
+    pub fn player_id(&self) -> Option<i64> {
+        self.0.as_ref().map(|c| c.player().id)
+    }
+}
+
+impl FromRequestParts<AppState> for Viewer {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        let jar = CookieJar::from_headers(&parts.headers);
+        if parts.headers.contains_key(header::AUTHORIZATION) {
+            return Ok(Viewer(Some(
+                current_caller(state, &parts.headers, &jar, true).await?,
+            )));
+        }
+        Ok(Viewer(
+            auth::current_opt(state, &jar).await?.map(Caller::Browser),
+        ))
+    }
+}
+
 /// 提交提案的 AI：只接受 Bearer，且凭据范围须为 propose。
 /// 没带 Authorization 头（浏览器会话或未登录）→ 401 AGENT_REQUIRED；read 范围 → 403 AGENT_SCOPE。
 pub struct Proposer {

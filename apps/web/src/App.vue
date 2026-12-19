@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ApiError, type Me, api, newKey } from './api'
-import { authNotice, githubStartUrl, takeParam } from './auth'
+import { authNotice, takeParam } from './auth'
+import GuestView from './components/GuestView.vue'
 import IslandView from './components/IslandView.vue'
 import JoinView from './components/JoinView.vue'
 import LoginLinkView from './components/LoginLinkView.vue'
@@ -20,7 +21,6 @@ const status = ref<'loading' | 'guest' | 'ready' | 'error'>('loading')
 const error = ref('')
 /** 本服是否启用 GitHub 登录；查询失败按未启用处理（不显示任何 GitHub 入口）。 */
 const github = ref(false)
-const githubLogin = githubStartUrl('login')
 
 function go(to: string, replace = false) {
   if (replace) history.replaceState(null, '', to)
@@ -91,17 +91,13 @@ onMounted(() => {
   <OAuthAuthorizeView v-else-if="path === '/oauth/authorize'" />
   <JoinView v-else-if="path === '/join'" :code="inviteCode" :github="github" :flash="flash" @joined="joined" />
   <main v-else-if="status === 'loading'" class="center"><p>{{ t('common.loading') }}</p></main>
-  <main v-else-if="status === 'guest'" class="center">
-    <div class="pixel-box card">
-      <h1>Token Town</h1>
-      <p>{{ t('app.inviteOnly') }}</p>
-      <p v-if="flash" :class="flash.ok ? 'notice' : 'error'" role="status">{{ flash.text }}</p>
-      <template v-if="github">
-        <p class="muted">{{ t('app.githubBoundHint') }}</p>
-        <a class="btn" :href="githubLogin" data-testid="login-github">{{ t('app.loginGithub') }}</a>
-      </template>
-    </div>
-  </main>
+  <GuestView
+    v-else-if="status === 'guest'"
+    :island-id="islandFromPath()"
+    :github="github"
+    :flash="flash"
+    @navigate="(id) => go(`/island/${id}`)"
+  />
   <main v-else-if="status === 'error'" class="center">
     <div class="pixel-box card"><p class="error">{{ error }}</p></div>
   </main>
@@ -121,7 +117,10 @@ onMounted(() => {
     @navigate="(id) => go(`/island/${id}`)"
     @refresh-me="refreshMe"
   />
-  <LocaleSwitch v-if="!(me && me.member) || path === '/login' || path === '/join'" class="page-locale" />
+  <LocaleSwitch
+    v-if="(!(me && me.member) && status !== 'guest') || path === '/login' || path === '/join'"
+    class="page-locale"
+  />
 </template>
 
 <style scoped>
