@@ -22,7 +22,7 @@ import {
 import { paintBuilding } from '../buildingArt'
 import { CONTRIB_ICONS, bylineOf } from '../contrib'
 import { describeEvent, findSoldSeq, historyRows, kindName, replayNodes } from '../events'
-import { iconLabel } from '../labels'
+import { iconLabel, infoSignFor, bylineText } from '../labels'
 import { describeAction, proposalBuildings, unexpired } from '../proposals'
 import { type RehearsalStep, rehearse } from '../rehearsal'
 import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
@@ -33,6 +33,7 @@ import { previewDesign } from '../design'
 import EconomyPanel from './EconomyPanel.vue'
 import { useEconomy } from '../economy'
 import AgentPanel from './AgentPanel.vue'
+import BuildingInfoSign from './BuildingInfoSign.vue'
 import BuyDialog from './BuyDialog.vue'
 import InventoryPanel from './InventoryPanel.vue'
 import GuestbookPanel from './GuestbookPanel.vue'
@@ -342,12 +343,12 @@ async function runPreview() {
   }
 }
 
-/** 点中的建筑：显示信息牌（名称与署名）。建造或改造时点地块是放置，不弹。 */
+/** 点中的贡献装饰：显示信息牌。建造或改造时点地块是放置，内置建筑与未收录的不弹。 */
 const inspectedAt = ref<{ x: number; y: number } | null>(null)
 const inspected = computed(() => {
   const at = inspectedAt.value
   const b = at && view.value?.buildings.find((b) => b.x === at.x && b.y === at.y)
-  return b ? { title: kindName(b.kind), name: b.name, byline: bylineOf(b.kind, 'decor') } : null
+  return b && infoSignFor(b.kind) ? b : null
 })
 watch(() => props.islandId, () => (inspectedAt.value = null))
 
@@ -781,6 +782,7 @@ async function copyLink() {
           <p>
             {{ view.shop.listing.name }} · {{ t('island.coins', { n: view.shop.listing.price }) }}<br />
             <span class="muted">{{ t('island.stockLeft', { n: view.shop.listing.stock }) }}</span>
+            <template v-if="bylineOf(view.shop.listing.icon, 'icon')"><br /><span class="muted" data-testid="byline">{{ bylineText(bylineOf(view.shop.listing.icon, 'icon') ?? '') }}</span></template>
           </p>
         </div>
         <p v-if="view.shop.listing?.description" class="muted">{{ view.shop.listing.description }}</p>
@@ -984,11 +986,7 @@ async function copyLink() {
 
     </aside>
 
-    <div v-if="inspected" class="pixel-box info-card" data-testid="building-info">
-      <button class="close" :aria-label="t('island.closePanel')" @click="inspectedAt = null">×</button>
-      <b>{{ inspected.title }}</b><template v-if="inspected.name"> · {{ inspected.name }}</template>
-      <span v-if="inspected.byline" class="by muted" data-testid="byline">{{ t('kinds.byline', { byline: inspected.byline }) }}</span>
-    </div>
+    <BuildingInfoSign v-if="inspected" :building="inspected" @close="inspectedAt = null" />
     <div v-if="loadError" class="pixel-box toast error" :class="{ lifted: replaying }">{{ loadError }}</div>
     <div v-else-if="notice" class="pixel-box toast" :class="{ lifted: replaying }">{{ notice }}</div>
     <div v-else-if="isOwner && tool && canWrite" class="pixel-box toast">{{ t('island.placeHint') }}</div>
@@ -1068,9 +1066,6 @@ async function copyLink() {
 }
 .by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .item { min-width: 0; }
-.info-card { left: 20px; bottom: 150px; padding: 8px 32px 8px 12px; font-size: 12px; max-width: 300px; overflow-wrap: anywhere; }
-.info-card .by { margin-top: 2px; }
-.info-card .close { font-size: 20px; top: 2px; right: 2px; }
 .item.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
 .item canvas { image-rendering: pixelated; }
 .item img, .item canvas { width: 32px; height: 48px; display: block; margin: 0 auto 4px; }
@@ -1146,7 +1141,6 @@ async function copyLink() {
   .daily, .ai-badge { padding: 4px 6px; margin-left: 0; }
   .drawer { left: 12px; right: 12px; top: 100px; width: auto; max-height: 45vh; }
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }
-  .info-card { left: 12px; right: 12px; bottom: 140px; max-width: none; }
   /* 窄屏抽屉占上半屏，横幅放在工具栏上方，提示再往上让 */
   .game > .replay-pos { left: 12px; right: 12px; top: auto; bottom: 92px; max-width: none; }
   .toast.lifted { bottom: 180px; }

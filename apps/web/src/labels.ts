@@ -1,4 +1,4 @@
-import { decorOf, iconOf, isContrib } from './contrib'
+import { bylineOf, decorOf, iconOf, isContrib } from './contrib'
 import type { Kind } from './api'
 import { locale, t } from './i18n'
 import type { MessageKey } from './locales'
@@ -22,4 +22,15 @@ export function iconLabel(icon: string): string {
 export function shortLabel(name: string): string {
   const chars = [...name]
   return chars.length > 16 ? `${chars.slice(0, 15).join('')}…` : name
+}
+
+/** 「由 @作者 绘制」；byline 已带 @。 */
+export function bylineText(byline: string): string {
+  return t('kinds.byline', { byline })
+}
+
+/** 点建筑弹出的信息牌：只有目录里有的贡献装饰（含已下架）才有；内置、c-unknown、未收录返回 null。 */
+export function infoSignFor(kind: Kind): { title: string; byline: string } | null {
+  const byline = bylineOf(kind, 'decor')
+  return byline ? { title: kindLabel(kind), byline } : null
 }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { CONTRIB_DECOR, CONTRIB_ICONS, bylineOf, contribOf, isContrib } from './contrib'
 import { errorMessage } from './errors'
 import { setLocale } from './i18n'
-import { iconLabel, kindLabel } from './labels'
+import { bylineText, iconLabel, infoSignFor, kindLabel } from './labels'
 import { placeResidents } from './residents'
 import { ICON_URL, SPRITE_KINDS, anchorOf, spriteUrl } from './sprites'
 
@@ -100,5 +100,26 @@ describe('居民', () => {
     const terrain = ['...', '...', '...']
     const people = placeResidents(terrain, [{ kind: 'c-test-crate', x: 1, y: 1, name: null }], [])
     expect(people.size).toBe(0)
+  })
+})
+
+describe('信息牌与在售商品署名', () => {
+  it('贡献装饰（含已下架）有信息牌，署名文案走词条', () => {
+    expect(infoSignFor('c-test-crate')).toEqual({ title: '测试木箱', byline: '@fixture-bot' })
+    expect(infoSignFor('c-test-old')?.byline).toBe('@fixture-bot')
+    setLocale('en', false)
+    expect(infoSignFor('c-test-crate')?.title).toBe('Test Crate')
+    expect(bylineText('@fixture-bot')).toBe('Art by @fixture-bot')
+    setLocale('zh', false)
+    expect(bylineText('@fixture-bot')).toBe('由 @fixture-bot 绘制')
+  })
+  it('内置建筑、c-unknown、未收录的不弹信息牌', () => {
+    expect(infoSignFor('bench')).toBeNull()
+    expect(infoSignFor('c-unknown')).toBeNull()
+    expect(infoSignFor('c-from-future')).toBeNull()
+  })
+  it('在售商品：贡献图标有署名，内置图标没有', () => {
+    expect(bylineOf('c-test-star', 'icon')).toBe('@fixture-bot')
+    expect(bylineOf('coffee', 'icon')).toBeNull()
   })
 })

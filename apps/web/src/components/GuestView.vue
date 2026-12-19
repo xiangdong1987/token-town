@@ -4,8 +4,11 @@ import { computed, ref, watch } from 'vue'
 import { ApiError, type Island, api } from '../api'
 import { type AuthNotice, githubStartUrl } from '../auth'
 import { previewDesign } from '../design'
+import { bylineOf } from '../contrib'
+import { bylineText, infoSignFor } from '../labels'
 import { ICON_URL } from '../sprites'
 import { t } from '../i18n'
+import BuildingInfoSign from './BuildingInfoSign.vue'
 import IslandMap from './IslandMap.vue'
 import LocaleSwitch from './LocaleSwitch.vue'
 import WorldMapOverlay from './WorldMapOverlay.vue'
@@ -51,6 +54,18 @@ async function load() {
 }
 watch(() => props.islandId, load, { immediate: true })
 
+/** 点中的贡献装饰：显示信息牌（内置建筑与未收录的不弹）。 */
+const inspectedAt = ref<{ x: number; y: number } | null>(null)
+const inspected = computed(() => {
+  const at = inspectedAt.value
+  const b = at && island.value?.buildings.find((b) => b.x === at.x && b.y === at.y)
+  return b && infoSignFor(b.kind) ? b : null
+})
+watch(() => props.islandId, () => (inspectedAt.value = null))
+function onTile(x: number, y: number) {
+  inspectedAt.value = { x, y }
+}
+
 const sceneView = computed(() => ({
   replaying: false,
   inStock: (island.value?.shop?.listing?.stock ?? 0) > 0,
@@ -84,8 +99,10 @@ function useInvite() {
   </main>
   <div v-else class="game" data-testid="guest-view">
     <section class="stage">
-      <IslandMap v-if="island" :view="sceneView" />
+      <IslandMap v-if="island" :view="sceneView" @tile="onTile" />
     </section>
+
+    <BuildingInfoSign v-if="inspected" :building="inspected" @close="inspectedAt = null" />
 
     <div class="hud-top">
       <div class="pixel-box hud-title">
@@ -120,6 +137,7 @@ function useInvite() {
             <p>
               {{ listing.name }} · {{ t('island.coins', { n: listing.price }) }}<br />
               <span class="muted">{{ t('island.stockLeft', { n: listing.stock }) }}</span>
+              <template v-if="bylineOf(listing.icon, 'icon')"><br /><span class="muted" data-testid="byline">{{ bylineText(bylineOf(listing.icon, 'icon') ?? '') }}</span></template>
             </p>
           </div>
           <p v-if="listing?.description" class="muted">{{ listing.description }}</p>
