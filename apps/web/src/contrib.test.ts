@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { CONTRIB_DECOR, CONTRIB_ICONS, bylineOf, contribOf, isContrib } from './contrib'
 import { errorMessage } from './errors'
 import { setLocale } from './i18n'
-import { bylineText, iconLabel, infoSignFor, kindLabel } from './labels'
+import { bylineText, fullLabel, iconLabel, infoSignFor, kindLabel } from './labels'
 import { placeResidents } from './residents'
 import { ICON_URL, SPRITE_KINDS, anchorOf, spriteUrl } from './sprites'
 
@@ -121,5 +121,13 @@ describe('信息牌与在售商品署名', () => {
   it('在售商品：贡献图标有署名，内置图标没有', () => {
     expect(bylineOf('c-test-star', 'icon')).toBe('@fixture-bot')
     expect(bylineOf('coffee', 'icon')).toBeNull()
+  })
+})
+
+describe('fullLabel', () => {
+  it('截断文字的完整说明含名称、价格与署名', () => {
+    expect(fullLabel('测试木箱', '@fixture-bot', 5)).toBe('测试木箱 · 5 @fixture-bot')
+    expect(fullLabel('一二三四五六七八九十十一十二', '@' + 'a'.repeat(39))).toBe('一二三四五六七八九十十一十二 @' + 'a'.repeat(39))
+    expect(fullLabel('长椅', null, 5)).toBe('长椅 · 5')
   })
 })

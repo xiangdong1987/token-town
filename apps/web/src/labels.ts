@@ -34,3 +34,8 @@ export function infoSignFor(kind: Kind): { title: string; byline: string } | nul
   const byline = bylineOf(kind, 'decor')
   return byline ? { title: kindLabel(kind), byline } : null
 }
+
+/** 被省略号截断的名称的完整文字（title 与 aria-label 用）：名称、署名、价格（有就带上）。 */
+export function fullLabel(name: string, byline: string | null, price?: number): string {
+  return [price === undefined ? name : `${name} · ${price}`, byline].filter(Boolean).join(' ')
+}

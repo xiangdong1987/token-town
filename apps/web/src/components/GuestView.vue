@@ -199,7 +199,7 @@ function useInvite() {
 .shop-name { color: var(--btn); }
 .shop p { margin: 4px 0; }
 .listing { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
-.listing p { margin: 0; }
+.listing p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .pix { image-rendering: pixelated; }
 .buy { display: flex; align-items: center; gap: 12px; margin: 12px 3px 3px; }
 .toast { left: 20px; bottom: 96px; padding: 8px 12px; font-size: 12px; max-width: 300px; }

@@ -22,7 +22,7 @@ import {
 import { paintBuilding } from '../buildingArt'
 import { CONTRIB_ICONS, bylineOf } from '../contrib'
 import { describeEvent, findSoldSeq, historyRows, kindName, replayNodes } from '../events'
-import { iconLabel, infoSignFor, bylineText } from '../labels'
+import { fullLabel, iconLabel, infoSignFor, bylineText } from '../labels'
 import { describeAction, proposalBuildings, unexpired } from '../proposals'
 import { type RehearsalStep, rehearse } from '../rehearsal'
 import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
@@ -838,11 +838,13 @@ async function copyLink() {
             class="item"
             :class="{ sel: tool === k }"
             :aria-pressed="tool === k"
+            :title="fullLabel(kindName(k), bylineOf(k, 'decor'))"
+            :aria-label="fullLabel(kindName(k), bylineOf(k, 'decor'), price(k))"
             @click="tool = tool === k ? null : k"
           >
             <img v-if="!failedKinds.has(k)" class="pix" :src="spriteUrl(k)" width="32" height="48" alt="" @error="failedKinds.add(k)" />
             <canvas v-else :ref="(el) => paintIcon(el, k)" width="32" height="48" />
-            {{ kindName(k) }} · {{ price(k) }}
+            <span class="line"><span class="nm">{{ kindName(k) }}</span><span class="pr"> · {{ price(k) }}</span></span>
             <span v-if="bylineOf(k, 'decor')" class="by muted">{{ bylineOf(k, 'decor') }}</span>
           </button>
         </div>
@@ -865,10 +867,12 @@ async function copyLink() {
                 class="icon-btn"
                 :class="{ sel: product.icon === i.value }"
                 :aria-pressed="product.icon === i.value"
+                :title="fullLabel(i.label, i.byline)"
+                :aria-label="fullLabel(i.label, i.byline)"
                 @click="product.icon = i.value"
               >
                 <img class="pix" :src="ICON_URL(i.value)" width="32" height="32" alt="" />
-                {{ i.label }}
+                <span class="nm">{{ i.label }}</span>
                 <span v-if="i.byline" class="by muted">{{ i.byline }}</span>
               </button>
             </div>
@@ -1065,13 +1069,18 @@ async function copyLink() {
   background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
 }
 .by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.item { min-width: 0; }
+.item { min-width: 0; overflow: hidden; }
+.item .line { display: flex; justify-content: center; max-width: 100%; }
+.item .nm, .icon-btn .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .pr { flex: none; }
+.icon-btn { min-width: 0; overflow: hidden; }
+.icon-btn .nm { display: block; }
 .item.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
 .item canvas { image-rendering: pixelated; }
 .item img, .item canvas { width: 32px; height: 48px; display: block; margin: 0 auto 4px; }
 .pix { image-rendering: pixelated; }
 .listing { display: flex; gap: 8px; align-items: center; }
-.listing p { margin: 0; }
+.listing p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .field { display: block; margin: 8px 0; }
 .icons {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 6px;
