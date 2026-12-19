@@ -1,6 +1,6 @@
 # Token Town 服务部署：town-server（含网页）+ Caddy（自动 HTTPS）。
-# 数据库不在这个栈里：PostgreSQL 由你在同一台机器上用 docker run 单独起，
-# 两者通过共享的 docker 网络连接（默认 town-net）。详见 docs/deploy.md。
+# 数据库不在这个栈里：PostgreSQL 是单独的栈 deploy/postgres（token-town-postgres），
+# 两者通过它创建的共享 docker 网络连接（默认 town-net）。先起数据库栈，详见 docs/deploy.md。
 # 密钥放在同目录的 .env（不提交，模板见 env.example）。
 name: token-town
 
@@ -46,7 +46,7 @@ services:
     # caddy 只在 default 网络，碰不到数据库。
 
 networks:
-  # 数据库所在的网络，由 `docker network create` 事先建好，本栈只加入不管理。
+  # 数据库栈创建的网络，本栈只加入不管理。
   db:
     external: true
     name: ${TOWN_DB_NETWORK:-town-net}

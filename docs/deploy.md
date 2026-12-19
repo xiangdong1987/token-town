@@ -2,16 +2,18 @@
 
 [开发交接](../README.md) · [GitHub 登录](github-login.md)
 
-数据库和服务分开部署，放在同一台 Linux 服务器上：
+数据库和服务是两个独立的 Compose 栈，放在同一台 Linux 服务器上，各自起停、升级：
 
-- **数据库**：PostgreSQL 17，你用 `docker run` 单独起一个容器，数据在命名卷里。升级、重启服务都不碰它。
-- **服务**：town-server（同时托管网页）+ Caddy（自动 HTTPS），用 `deploy/compose.yaml` 一起起停。镜像由仓库根目录的 `Dockerfile` 构建。
+| 栈 | 文件 | 内容 |
+|---|---|---|
+| `token-town-postgres` | `deploy/postgres/compose.yaml` | PostgreSQL 17，容器名 `town-db`，数据卷 `town-db-data`。升级、重启服务都不碰它 |
+| `token-town` | `deploy/compose.yaml` | town-server（同时托管网页）+ Caddy（自动 HTTPS）。镜像由仓库根目录的 `Dockerfile` 构建 |
 
-两者通过一个共享的 docker 网络（默认叫 `town-net`）连接。数据库不映射任何宿主端口，只有加入这个网络的容器能连到它；Caddy 不在这个网络里。
+数据库栈创建一个共享的 docker 网络 `town-net`，服务栈里只有 server 加入它。数据库不映射任何宿主端口，外网、宿主机上的其他程序和 Caddy 都连不到它。
 
 ```
 浏览器 ──HTTPS──> caddy :443 ──> server :8080 ──town-net──> town-db :5432
-                 └──── deploy/compose.yaml ────┘             └ docker run ┘
+                 └─────── 栈 token-town ──────┘             └ 栈 token-town-postgres ┘
 ```
 
 服务器从不调用 AI 模型，也不需要任何模型密钥。
@@ -31,40 +33,29 @@
 
 Caddy 会在第一次收到请求前自动申请证书并定期续期，证书存在 `caddy-data` 卷里。
 
-## 一、起数据库
+## 一、起数据库栈
 
-只需做一次。密码放在仓库以外的环境文件里：
+只需做一次：
 
 ```bash
 git clone https://github.com/xiangdong1987/token-town.git
-mkdir -p ~/town-db
-cp token-town/deploy/db.env.example ~/town-db/db.env
-chmod 600 ~/town-db/db.env
-openssl rand -hex 24          # 生成密码，填进 ~/town-db/db.env 的 POSTGRES_PASSWORD
-```
+cd token-town
+cp deploy/postgres/env.example deploy/postgres/.env
+chmod 600 deploy/postgres/.env
+openssl rand -hex 24          # 生成密码，填进 deploy/postgres/.env 的 POSTGRES_PASSWORD
 
-建网络、起容器：
-
-```bash
-docker network create town-net
-
-docker run -d --name town-db \
-  --network town-net \
-  --restart unless-stopped \
-  --env-file ~/town-db/db.env \
-  -v town-db-data:/var/lib/postgresql/data \
-  --health-cmd "pg_isready -U town -d town" --health-interval 10s \
-  postgres:17-alpine
-
-docker ps --filter name=town-db     # 等到 STATUS 显示 (healthy)
+docker compose -f deploy/postgres/compose.yaml up -d
+docker compose -f deploy/postgres/compose.yaml ps     # 等到显示 (healthy)
 ```
 
 说明：
 
-- 不加 `-p`，数据库不占宿主端口，外网和宿主机上的其他程序都连不到。需要在宿主机上用图形工具连库时，可以临时加 `-p 127.0.0.1:55432:5432`（只监听本机），用完去掉。
-- `POSTGRES_PASSWORD` 只在卷第一次初始化时生效，之后改 `db.env` 没用，见「常见问题」。
-- 想沿用别的项目已有的网络名或容器名也可以，在服务的 `deploy/.env` 里改 `TOWN_DB_NETWORK` 和 `TOWN_DATABASE_URL` 里的主机名即可。
-- 数据库升级小版本：`docker pull postgres:17-alpine`，然后 `docker rm -f town-db` 并用同样的 `docker run` 重新起（数据在卷里不受影响）。跨大版本（17→18）要先 `pg_dump` 再导入，不能直接换镜像。
+- 栈会创建网络 `town-net` 和数据卷 `town-db-data`。卷名固定，删栈（`down`）不会删数据。
+- 默认不映射宿主端口。需要在宿主机上用图形工具连库时，取消 `deploy/postgres/compose.yaml` 里 `ports` 两行的注释（只监听 `127.0.0.1:55432`），用完改回。
+- `POSTGRES_PASSWORD` 只在数据卷第一次初始化时生效，之后改 `.env` 没用，见「常见问题」。
+- 想换网络名，两个栈的 `.env` 里都设同样的 `TOWN_DB_NETWORK`。
+- 数据库升级小版本：`docker compose -f deploy/postgres/compose.yaml pull && docker compose -f deploy/postgres/compose.yaml up -d`。跨大版本（17→18）要先 `pg_dump` 再导入，不能直接换镜像。
+- 不要在服务栈还连着时对数据库栈执行 `down`：网络被占用会删不掉，而且服务会断开。只停数据库用 `stop`。
 
 ## 二、起服务
 
@@ -79,7 +70,7 @@ chmod 600 deploy/.env
 | 变量 | 说明 |
 |---|---|
 | `TOWN_DOMAIN` | 站点域名，如 `town.example.com` |
-| `TOWN_DATABASE_URL` | `postgres://town:<密码>@town-db:5432/town`，密码与 `~/town-db/db.env` 一致；`town-db` 是数据库容器名，在 `town-net` 里可直接当主机名用 |
+| `TOWN_DATABASE_URL` | `postgres://town:<密码>@town-db:5432/town`，密码与 `deploy/postgres/.env` 一致；`town-db` 是数据库容器名，在 `town-net` 里可直接当主机名用 |
 | `TOWN_DB_NETWORK` | 数据库所在网络，默认 `town-net` |
 | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选。都留空就不启用 GitHub 登录，见下文 |
 
@@ -197,7 +188,7 @@ docker compose -f deploy/compose.yaml start server
 ```bash
 docker compose -f deploy/compose.yaml logs -f server           # 实时看服务端
 docker compose -f deploy/compose.yaml logs --since 1h caddy    # 证书、代理错误
-docker logs --since 1h town-db                                 # 数据库
+docker compose -f deploy/postgres/compose.yaml logs --since 1h   # 数据库
 ```
 
 Docker 默认的 json-file 日志不会自动轮转。在 `/etc/docker/daemon.json` 里设置上限后重启 Docker：
@@ -206,17 +197,23 @@ Docker 默认的 json-file 日志不会自动轮转。在 `/etc/docker/daemon.js
 { "log-driver": "json-file", "log-opts": { "max-size": "20m", "max-file": "5" } }
 ```
 
+## 在 Portainer 里查看
+
+两个栈在 Portainer 的 Stacks 列表里显示为 `token-town` 和 `token-town-postgres`，类型 Compose。点进去能看到各自的容器，容器页面的 Logs、Stats、Console 都能用。
+
+因为栈是在命令行用 `docker compose` 建的，Portainer 会标成 **Limited**：只能看、能起停单个容器，但不能在网页里改 compose 文件或重新部署。这是正常的，和 xalfred 那个栈一样。改配置、升级都回到命令行按本文操作，不要在 Portainer 里删栈或重建容器，否则 `.env` 里的配置不会被带上。
+
 ## 常见问题
 
 | 现象 | 处理 |
 |---|---|
-| `docker compose up` 报 `network town-net declared as external, but could not be found` | 先按「起数据库」执行 `docker network create town-net` |
+| `docker compose up` 报 `network town-net declared as external, but could not be found` | 先起数据库栈，网络由它创建 |
 | server 一直重启，日志里连不上数据库 | `docker ps` 看 `town-db` 是否 healthy；`docker network inspect town-net` 看两个容器是否都在；核对 `TOWN_DATABASE_URL` 的主机名和密码 |
 | 证书申请失败（caddy 日志里有 `challenge failed`） | 检查域名解析是否指向本机，80/443 是否被防火墙或云厂商安全组挡住，80 端口是否被别的程序占用 |
 | 服务器上已有 nginx 占着 80/443 | 去掉 compose 里的 caddy 服务，给 server 加 `ports: ["127.0.0.1:8080:8080"]`，在 nginx 里 `proxy_pass http://127.0.0.1:8080;`，证书由 nginx 负责 |
 | GitHub 登录报回调地址不匹配 | OAuth App 的回调地址必须是 `https://<TOWN_DOMAIN>/auth/github/callback`，与 `TOWN_PUBLIC_URL` 一致 |
 | 改了 `deploy/.env` 没生效 | 执行 `docker compose -f deploy/compose.yaml up -d`，compose 会重建配置变了的容器 |
-| 要改数据库密码 | 改 `db.env` 不生效。先 `docker exec -it town-db psql -U town -d town -c "ALTER USER town PASSWORD '新密码'"`，再同步改 `db.env` 和 `TOWN_DATABASE_URL`，最后 `up -d` |
+| 要改数据库密码 | 改 `deploy/postgres/.env` 不生效。先 `docker exec -it town-db psql -U town -d town -c "ALTER USER town PASSWORD '新密码'"`，再同步改两个 `.env`，最后服务栈 `up -d` |
 
 ## 以后把数据库挪到别处
 
@@ -227,7 +224,7 @@ Docker 默认的 json-file 日志不会自动轮转。在 `/etc/docker/daemon.js
 ## 彻底删除
 
 ```bash
-docker compose -f deploy/compose.yaml down        # 删除服务容器，证书卷保留
-docker rm -f town-db                              # 删除数据库容器，数据仍在 town-db-data 卷里
-docker volume rm town-db-data                     # 删除全部游戏数据，不可恢复
+docker compose -f deploy/compose.yaml down              # 删除服务栈，证书卷保留
+docker compose -f deploy/postgres/compose.yaml down     # 删除数据库栈和 town-net，数据仍在 town-db-data 卷里
+docker volume rm town-db-data                           # 删除全部游戏数据，不可恢复
 ```

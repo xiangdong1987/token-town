@@ -1,0 +1,36 @@
+# Token Town 数据库栈：PostgreSQL 17，与服务栈（deploy/compose.yaml）分开起停。
+# 在服务器上：cd deploy/postgres && docker compose up -d
+# 密码放在同目录的 .env（不提交，模板见 env.example）。
+name: token-town-postgres
+
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: town-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: town
+      POSTGRES_DB: town
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在 deploy/postgres/.env 里设置 POSTGRES_PASSWORD}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U town -d town"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - town-net
+    # 不映射宿主端口：只有加入 town-net 的容器能连。
+    # 需要在宿主机上用图形工具连库时，临时取消下面两行的注释（只监听本机）：
+    # ports:
+    #   - "127.0.0.1:55432:5432"
+
+networks:
+  # 固定名字的共享网络，服务栈以 external 方式加入。
+  town-net:
+    name: ${TOWN_DB_NETWORK:-town-net}
+
+volumes:
+  data:
+    name: town-db-data
