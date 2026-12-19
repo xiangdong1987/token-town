@@ -491,8 +491,13 @@ mod tests {
                 about_seq: 1,
             },
             E::MessageLeft { content_id: 1 },
+            E::NpcSale {
+                quantity: 1,
+                price: 5,
+                stock: 2,
+            },
         ];
-        let mut seen = [false; 10];
+        let mut seen = [false; 11];
         for e in &all {
             let i = match e {
                 E::Settled { .. } => 0,
@@ -505,6 +510,7 @@ mod tests {
                 E::Bought { .. } => 7,
                 E::NoteWritten { .. } => 8,
                 E::MessageLeft { .. } => 9,
+                E::NpcSale { .. } => 10,
             };
             seen[i] = true;
         }

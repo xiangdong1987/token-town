@@ -27,6 +27,8 @@ import { type RehearsalStep, rehearse } from '../rehearsal'
 import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
 import type { AuthNotice } from '../auth'
 import AccountPanel from './AccountPanel.vue'
+import EconomyPanel from './EconomyPanel.vue'
+import { useEconomy } from '../economy'
 import AgentPanel from './AgentPanel.vue'
 import BuyDialog from './BuyDialog.vue'
 import InventoryPanel from './InventoryPanel.vue'
@@ -51,7 +53,7 @@ const emit = defineEmits<{ navigate: [islandId: number]; refreshMe: [] }>()
 const island = ref<Island | null>(null)
 const events = ref<IslandEvent[]>([])
 const directory = ref<IslandSummary[]>([])
-type Panel = 'build' | 'history' | 'world' | 'bag' | 'guestbook' | 'ai'
+type Panel = 'economy' | 'build' | 'history' | 'world' | 'bag' | 'guestbook' | 'ai'
 const panel = ref<Panel>('build')
 const worldTab = ref<'islands' | 'chronicle'>('islands')
 // 窄屏默认收起抽屉，点工具栏再展开
@@ -198,6 +200,7 @@ async function loadDirectory() {
 watch(
   () => props.islandId,
   () => {
+    if (panel.value === 'economy') panel.value = 'build'
     clearDraft()
     tool.value = null
     buyOpen.value = false
@@ -236,6 +239,17 @@ const view = computed(() => (replaying.value && replayIsland.value) || island.va
 const isOwner = computed(() => island.value?.isOwner ?? false)
 /** 可以下命令（不在回放中）。 */
 const canWrite = computed(() => !replaying.value)
+const economyId = computed(() => canWrite.value && isOwner.value && island.value?.id === props.islandId ? props.islandId : null)
+const { data: economy, due, message: receipt, busy: trading, error: tradeError, retry, sync } = useEconomy(economyId, result => {
+  if (result.balance !== balance.value) emit('refreshMe')
+  if (result.version > (island.value?.version ?? 0)) {
+    void load('incremental').then(() => draft.value.length ? runPreview() : undefined)
+  }
+  if (result.report.income || result.proceeds || result.rounds > 1) {
+    const prefix = result.rounds ? `经营 ${result.rounds * 2} 分钟` : '仓库出货'
+    notice.value = `${prefix} · 收入 +${result.report.income + result.proceeds} 币 · 仓库已更新`
+  }
+})
 const listing = computed(() => island.value?.shop?.listing ?? null)
 const nodes = computed(() => replayNodes(events.value))
 const rows = computed(() => historyRows(events.value))
@@ -274,6 +288,7 @@ const errorTile = computed(() => {
 
 const sceneView = computed(() => ({
   replaying: replaying.value,
+  npcSaleSeq: replaying.value ? 0 : events.value.reduce((seq, e) => e.payload.type === 'npc_sale' ? e.seq : seq, 0),
   inStock: (view.value?.shop?.listing?.stock ?? 0) > 0,
   terrain: view.value?.terrain ?? [],
   buildings: view.value?.buildings ?? [],
@@ -434,6 +449,7 @@ function openPanel(p: Panel) {
   drawerOpen.value = !(drawerOpen.value && panel.value === p)
   panel.value = p
   if (p === 'history' && drawerOpen.value) void load()
+  if (p === 'economy' && drawerOpen.value) void sync()
 }
 
 /** 进入回放：读第 seq 条之后的只读快照。 */
@@ -445,6 +461,7 @@ async function enterReplay(seq: number) {
     if (id !== props.islandId) return
     replayIsland.value = r
     replaySeq.value = seq
+    if (panel.value === 'economy') panel.value = 'build'
     clearDraft()
     tool.value = null
     buyOpen.value = false
@@ -720,7 +737,10 @@ async function copyLink() {
     <aside v-if="view && drawerOpen" ref="drawerEl" class="pixel-box drawer">
       <button class="close" aria-label="收起面板" @click="drawerOpen = false">×</button>
 
-      <div v-if="view.shop" class="shop" :class="{ past: replaying }">
+      <EconomyPanel v-if="panel === 'economy' && economyId" :data="economy" :busy="trading"
+        :message="receipt" :error="tradeError" :retry="retry?.sale" :buildings="view.buildings"
+        :seconds="Math.max(0, Math.ceil((due - nowMs) / 1000))" @sync="sync" />
+      <div v-if="view.shop && panel !== 'economy'" class="shop" :class="{ past: replaying }">
         <h3 class="shop-name" :title="view.shop.name ?? ''">{{ view.shop.name }}</h3>
         <p class="muted">主人 {{ view.owner.nickname }}<template v-if="replaying"> · 第 {{ replaySeq }} 条时</template></p>
         <div v-if="view.shop.listing" class="listing">
@@ -966,6 +986,7 @@ async function copyLink() {
       <button v-else class="btn ghost" @click="goHome"><span aria-hidden="true">🏠</span>回家</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span><span class="full">世界地图</span><span class="short">地图</span></button>
       <button v-if="isOwner && canWrite" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span aria-hidden="true">🔨</span>建造</button>
+      <button v-if="economyId" class="btn ghost" :class="{ on: drawerOpen && panel === 'economy' }" data-testid="open-economy" @click="openPanel('economy')"><span aria-hidden="true">📦</span>经营</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'bag' }" data-testid="open-bag" @click="openPanel('bag')"><span aria-hidden="true">🎒</span>背包</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'guestbook' }" data-testid="open-guestbook" @click="openPanel('guestbook')"><span aria-hidden="true">📖</span>签名簿</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" data-testid="open-history" @click="openPanel('history')"><span aria-hidden="true">📜</span>岛史</button>

@@ -50,6 +50,7 @@ export class Walks {
   private blocked: Point[]
   private venues: Venue[]
   inStock = false
+  pickup = false
 
   constructor(private terrain: string[], buildings: Building[], draft: Building[]) {
     this.venues = buildings.filter((b): b is Venue =>
@@ -101,7 +102,8 @@ export class Walks {
       const duration = visitDuration[visit.target.kind]
       const exit = duration - approachMs
       if (visit.target.kind === 'shop' && visit.elapsed < exit && visit.elapsed + ms >= exit) {
-        w.bag = this.inStock ? 5500 : 0
+        w.bag = this.inStock || this.pickup ? 5500 : 0
+        this.pickup = false
       }
       visit.elapsed += ms
       if (visit.elapsed >= duration) {

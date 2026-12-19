@@ -129,3 +129,12 @@ it('键盘一侧被堵住时不会从桌背坐下', () => {
     expect(town.people[0].visit).toBeNull()
   }
 })
+
+it('一笔已结算的居民购买只展示一次取货，即使刚好售罄', () => {
+  const town = new Walks(['..'], [at('shop', 0, 0)], [])
+  town.pickup = true
+  town.update(2000)
+  town.update(3000)
+  expect(town.people[0].bag).toBeGreaterThan(0)
+  expect(town.pickup).toBe(false)
+})

@@ -28,7 +28,7 @@ pub fn replay(terrain: Terrain, events: &[EventPayload]) -> IslandState {
                     stock: *stock,
                 })
             }
-            EventPayload::Restocked { stock, .. } => {
+            EventPayload::Restocked { stock, .. } | EventPayload::NpcSale { stock, .. } => {
                 if let Some(l) = state.listing.as_mut() {
                     l.stock = *stock;
                 }

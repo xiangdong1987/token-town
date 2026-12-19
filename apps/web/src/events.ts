@@ -26,6 +26,8 @@ export function describeEvent(e: EventPayload): string {
       return `补货 ${e.added} 件，库存 ${e.stock} 件`
     case 'price_changed':
       return `调价：${e.from} 币 → ${e.to} 币`
+    case 'npc_sale':
+      return `居民买走了 ${e.quantity} 件，收入 ${e.quantity * e.price} 币，余 ${e.stock} 件`
     case 'sold':
       return `${e.buyer} 买走了「${e.name}」，收入 ${e.price} 币`
     case 'bought':
@@ -64,6 +66,9 @@ export function replayNodes(events: IslandEvent[]): ReplayNode[] {
         break
       case 'listed':
         nodes.push({ seq: e.seq, label: `上架「${p.name}」后` })
+        break
+      case 'npc_sale':
+        nodes.push({ seq: e.seq, label: `居民购买 ${p.quantity} 件后` })
         break
       case 'sold':
         sales++
