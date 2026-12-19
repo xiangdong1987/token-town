@@ -85,6 +85,7 @@ async fn guests_cannot_reach_private_or_write_endpoints() {
         format!("/api/v1/islands/{id}?atSeq=1"),
         format!("/api/v1/islands/{id}/events"),
         format!("/api/v1/islands/{id}/guestbook"),
+        format!("/api/v1/islands/{id}/artifact"),
         "/api/v1/me".to_owned(),
         "/api/v1/me/summary".to_owned(),
         "/api/v1/inventory".to_owned(),

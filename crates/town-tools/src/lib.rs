@@ -4,6 +4,7 @@
 //! 固定令牌模式读钥匙串里的令牌，按请求模式从每个 HTTP 请求的 `Authorization` 头取令牌。
 //! 本 crate 不依赖钥匙串，也不碰标准输入输出。
 
+pub mod artifact;
 pub mod client;
 pub mod token;
 pub mod tools;

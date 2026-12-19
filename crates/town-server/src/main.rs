@@ -105,6 +105,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "http://127.0.0.1:{}",
         listener.local_addr()?.port()
     ));
+    // 定期清掉已处理 / 已过期作品提案里的正文（提交新作品提案时也会顺带清理）。
+    let purge_pool = state.pool.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            if let Err(e) = town_server::purge_artifact_drafts(&purge_pool).await {
+                eprintln!("清理作品草稿失败：{e}");
+            }
+        }
+    });
     println!("town-server listening on http://{addr}");
     axum::serve(
         listener,

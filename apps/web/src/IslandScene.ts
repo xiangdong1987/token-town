@@ -13,6 +13,8 @@ import { shortLabel } from './labels'
 import { rocketOffset, rocketPose } from './rocket'
 import { SPRITE_ANCHOR, SPRITE_KINDS, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
+import { type ArtifactSign, FORMAT_ICON } from './artifacts'
+import { t } from './i18n'
 
 export interface SceneView {
   replaying: boolean
@@ -32,6 +34,17 @@ export interface SceneView {
   errorTile: { x: number; y: number } | null
   /** 当前显示的岛；换岛时地图重新对焦 */
   islandId: number | null
+  /** 工作室上的作品牌（回放中为空）。 */
+  artifacts?: ArtifactSign[]
+}
+
+/** 牌子在世界坐标里的可点区域。 */
+interface SignHit {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  draft: boolean
 }
 
 export class IslandScene extends Phaser.Scene {
@@ -55,9 +68,30 @@ export class IslandScene extends Phaser.Scene {
   private lastIslandId: number | null = null
   private dragging = false
   private press: { x: number; y: number; sx: number; sy: number } | null = null
+  private signs: Phaser.GameObjects.Container[] = []
+  private signHits: SignHit[] = []
 
-  constructor(private readonly onTile: (x: number, y: number) => void) {
+  constructor(
+    private readonly onTile: (x: number, y: number) => void,
+    /** 点了作品牌；draft 为岛主的「待预览」气泡。 */
+    private readonly onArtifact: (draft: boolean) => void = () => {},
+  ) {
     super('island')
+  }
+
+  /** 牌子可点：建造、改造、回放时让出地图输入。 */
+  private signsLive(): boolean {
+    return !this.view.replaying && !this.view.tool && !this.view.designing
+  }
+
+  private signAt(wx: number, wy: number): SignHit | null {
+    if (!this.signsLive()) return null
+    // 后画的在上面：倒序找
+    for (let i = this.signHits.length - 1; i >= 0; i--) {
+      const h = this.signHits[i]
+      if (wx >= h.x0 && wx <= h.x1 && wy >= h.y0 && wy <= h.y1) return h
+    }
+    return null
   }
 
   preload() {
@@ -95,6 +129,8 @@ export class IslandScene extends Phaser.Scene {
         }
       }
       this.hover = this.dragging ? null : viewToTile(p.x, p.y, cam)
+      const w = cam.getWorldPoint(p.x, p.y)
+      this.input.setDefaultCursor(!this.dragging && this.signAt(w.x, w.y) ? 'pointer' : '')
       this.drawHover()
     })
     this.input.on('pointerout', () => {
@@ -111,6 +147,13 @@ export class IslandScene extends Phaser.Scene {
       this.dragging = false
       if (!wasClick) return
       const point = cam.getWorldPoint(p.x, p.y)
+      // 点中作品牌就只打开作品，不再落到地块或居民上
+      const sign = this.signAt(point.x, point.y)
+      if (sign) {
+        this.input.setDefaultCursor('')
+        this.onArtifact(sign.draft)
+        return
+      }
       if (!this.view.tool && !this.view.designing && this.residents.click(point.x, point.y)) return
       const t = viewToTile(p.x, p.y, cam)
       if (t) this.onTile(t.x, t.y)
@@ -131,6 +174,8 @@ export class IslandScene extends Phaser.Scene {
   /** 视口变化只重选缩放档位，不动用户的平移位置。 */
   private onResize() {
     this.cameras.main.setZoom(pickZoom(this.scale.width, this.scale.height))
+    // 宽窄切换时作品牌在「图标 + 短标题」与「只有图标」之间切换
+    if (this.ready && this.view.artifacts?.length) this.drawObjects()
   }
 
   /** 第一次拿到地形、或换岛后对准商店（没有则岛心）；同岛更新不再回中，保留玩家的平移。 */
@@ -260,6 +305,8 @@ export class IslandScene extends Phaser.Scene {
       ...this.view.buildings.map((b) => ({ b, alpha: 1 })),
       ...this.view.draft.map((b) => ({ b, alpha: 0.5 })),
     ].sort((p, q) => p.b.x + p.b.y - (q.b.x + q.b.y))
+    /** 已建建筑的顶端（名字牌之上），作品牌挂在这里。 */
+    const tops = new Map<string, number>()
     for (const { b, alpha } of all) {
       const { cx, top } = tileTop(b.x, b.y)
       const key = spriteKeyFor(b.kind, this.loadedSprites)
@@ -301,11 +348,53 @@ export class IslandScene extends Phaser.Scene {
           .setDepth(6000)
         this.labels.push(label)
       }
+      if (alpha === 1) tops.set(`${b.x},${b.y}`, b.name ? labelY - 18 : labelY)
     }
+    this.drawSigns(tops)
     this.residents.sync(this.view)
     if (this.view.errorTile) {
       const { x, y } = this.view.errorTile
       pixelCross(g, x, y, 0xd0342c)
+    }
+  }
+
+  /**
+   * 作品牌：带小箭头的圆角牌，类型图标 + 短标题（完整标题在作品卡里）。草稿牌写「待预览」。
+   * 窄屏只留图标。同一栋上的多块牌子往上叠。
+   */
+  private drawSigns(tops: Map<string, number>) {
+    this.signs.forEach((s) => s.destroy())
+    this.signs = []
+    this.signHits = []
+    const live = this.signsLive()
+    const narrow = this.scale.width < 520
+    const stack = new Map<string, number>()
+    for (const s of this.view.artifacts ?? []) {
+      const key = `${s.x},${s.y}`
+      const base = tops.get(key)
+      if (base === undefined) continue
+      const { cx } = tileTop(s.x, s.y)
+      const y = Math.round(base - (stack.get(key) ?? 0))
+      const icon = FORMAT_ICON[s.format]
+      const str = s.draft ? `${icon} ${t('artifacts.pendingSign')}` : narrow ? icon : `${icon} ${s.label}`
+      const fill = s.draft ? 0xffe08a : 0xfff3d6
+      const text = this.add
+        .text(0, -6, str, { fontFamily: '"Fusion Pixel", monospace', fontSize: '12px', color: '#3b2414' })
+        .setOrigin(0.5, 1)
+      const w = Math.ceil(text.width) + 10
+      const h = Math.ceil(text.height) + 4
+      const top = -6 - h + 2
+      const g = this.add.graphics()
+      g.fillStyle(fill, 1).fillRoundedRect(-w / 2, top, w, h, 4)
+      g.lineStyle(1, 0x3b2414, 1).strokeRoundedRect(-w / 2, top, w, h, 4)
+      g.fillStyle(fill, 1).fillTriangle(-4, -5, 4, -5, 0, 0)
+      g.lineStyle(1, 0x3b2414, 1).lineBetween(-4, -4, 0, 0).lineBetween(4, -4, 0, 0)
+      const px = Math.round(cx)
+      const sign = this.add.container(px, y, [g, text]).setDepth(6100 + (s.draft ? 1 : 0)).setAlpha(live ? 1 : 0.6)
+      this.signs.push(sign)
+      // 可点区域放宽几像素，方便触摸
+      this.signHits.push({ x0: px - w / 2 - 3, x1: px + w / 2 + 3, y0: y + top - 3, y1: y + 2, draft: s.draft })
+      stack.set(key, (stack.get(key) ?? 0) + h + 6)
     }
   }
 
