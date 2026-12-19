@@ -37,3 +37,5 @@ futures = "0.3.34"
 http-body-util = "0.1.5"
 rmcp = { version = "3.16.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
 tokio = { version = "1.54.2", features = ["io-util"] }
+# 测试带上 town-core 的样例贡献素材。
+town-core = { path = "../town-core", features = ["contrib-fixtures"] }

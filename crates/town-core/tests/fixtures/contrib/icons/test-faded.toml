@@ -1,0 +1,6 @@
+title_zh = "下架星星"
+title_en = "Faded Star"
+author = "fixture-bot"
+license = "CC0-1.0"
+model = "fixture"
+retired = true

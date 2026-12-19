@@ -1,0 +1,7 @@
+title_zh = "旧木箱"
+title_en = "Old Crate"
+author = "fixture-bot"
+license = "CC0-1.0"
+model = "fixture"
+anchor_y = 38
+retired = true

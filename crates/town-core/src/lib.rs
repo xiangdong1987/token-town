@@ -3,6 +3,7 @@
 //! 金额一律为整数游戏币；相同输入和规则版本必须得到相同结果。
 
 pub mod content;
+pub mod contrib;
 pub mod design;
 pub mod economy;
 pub mod island;
@@ -32,9 +33,10 @@ pub const DAILY_GRANT: u32 = 5;
 pub const DAILY_THRESHOLD: u32 = 10;
 
 /// 可建造的物件。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
+///
+/// 对外 JSON：内置种类写小写名，贡献装饰写 `c-<id>`，未知装饰写 `c-unknown`（只写不读）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, rename_all = "lowercase")]
 pub enum Kind {
     Home,
     Tree,
@@ -61,6 +63,12 @@ pub enum Kind {
     Fishstall,
     Fishcrate,
     Lifebuoy,
+    /// 玩家贡献的装饰。
+    #[ts(untagged, type = "`c-${string}`")]
+    Contrib(contrib::DecorRef),
+    /// 目录里已不存在的贡献装饰：只由服务端加载旧数据时构造，不可建造，按贡献装饰计数。
+    #[ts(rename = "c-unknown")]
+    UnknownDecor,
 }
 
 impl Kind {
@@ -92,6 +100,44 @@ impl Kind {
         Self::Lifebuoy,
     ];
 
+    /// 对外写法。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Home => "home",
+            Kind::Tree => "tree",
+            Kind::Shop => "shop",
+            Kind::Windmill => "windmill",
+            Kind::Barn => "barn",
+            Kind::Greenhouse => "greenhouse",
+            Kind::Clocktower => "clocktower",
+            Kind::Well => "well",
+            Kind::Gazebo => "gazebo",
+            Kind::Bench => "bench",
+            Kind::Lamp => "lamp",
+            Kind::Planter => "planter",
+            Kind::Desk => "desk",
+            Kind::Studio => "studio",
+            Kind::Fountain => "fountain",
+            Kind::Fruitstall => "fruitstall",
+            Kind::Mailbox => "mailbox",
+            Kind::Maple => "maple",
+            Kind::Signpost => "signpost",
+            Kind::Mushrooms => "mushrooms",
+            Kind::Lighthouse => "lighthouse",
+            Kind::Boathouse => "boathouse",
+            Kind::Fishstall => "fishstall",
+            Kind::Fishcrate => "fishcrate",
+            Kind::Lifebuoy => "lifebuoy",
+            Kind::Contrib(d) => d.key(),
+            Kind::UnknownDecor => "c-unknown",
+        }
+    }
+
+    /// 贡献装饰（含未知装饰）：计入每岛合计 20 件。
+    pub const fn is_contrib(self) -> bool {
+        matches!(self, Kind::Contrib(_) | Kind::UnknownDecor)
+    }
+
     /// 建造价格（游戏设计 §4）。
     pub const fn cost(self) -> u32 {
         match self {
@@ -120,6 +166,7 @@ impl Kind {
             | Kind::Lighthouse
             | Kind::Boathouse
             | Kind::Fishstall => 10,
+            Kind::Contrib(_) | Kind::UnknownDecor => contrib::CONTRIB_DECOR_COST,
         }
     }
 
@@ -151,7 +198,26 @@ impl Kind {
             | Kind::Mushrooms
             | Kind::Fishcrate
             | Kind::Lifebuoy => 5,
+            Kind::Contrib(_) | Kind::UnknownDecor => contrib::CONTRIB_DECOR_LIMIT,
         }
+    }
+}
+
+impl serde::Serialize for Kind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+/// 只接受内置种类与目录里有的贡献装饰；`c-unknown` 不可读入。
+impl<'de> serde::Deserialize<'de> for Kind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Kind::ALL
+            .into_iter()
+            .find(|k| k.as_str() == s)
+            .or_else(|| contrib::DecorRef::by_key(&s).map(Kind::Contrib))
+            .ok_or_else(|| serde::de::Error::custom(format!("未知的建筑种类「{s}」")))
     }
 }
 
@@ -184,6 +250,10 @@ pub enum RuleError {
         y: u8,
     },
     LimitReached(Kind),
+    /// 每岛贡献装饰合计已达上限。
+    ContribLimitReached,
+    /// 素材已下架（或未知），不能新建或上架。
+    Retired,
     InvalidPrice(u32),
     ShopNotFound,
     AlreadyListed,
@@ -215,6 +285,8 @@ impl RuleError {
             RuleError::NotBuildable { .. } => "NOT_BUILDABLE",
             RuleError::Occupied { .. } => "OCCUPIED",
             RuleError::LimitReached(_) => "LIMIT_REACHED",
+            RuleError::ContribLimitReached => "CONTRIB_LIMIT_REACHED",
+            RuleError::Retired => "RETIRED",
             RuleError::InvalidPrice(_) => "INVALID_PRICE",
             RuleError::ShopNotFound => "SHOP_NOT_FOUND",
             RuleError::AlreadyListed => "ALREADY_LISTED",
@@ -242,7 +314,21 @@ impl std::fmt::Display for RuleError {
             RuleError::OutOfBounds { x, y } => write!(f, "({x},{y}) 超出岛屿范围"),
             RuleError::NotBuildable { x, y } => write!(f, "({x},{y}) 不是草地，不能建造"),
             RuleError::Occupied { x, y } => write!(f, "({x},{y}) 已有建筑"),
+            RuleError::LimitReached(Kind::Contrib(d)) => {
+                write!(
+                    f,
+                    "{} 已达每岛上限 {}",
+                    d.asset().title_zh,
+                    contrib::CONTRIB_DECOR_LIMIT
+                )
+            }
             RuleError::LimitReached(kind) => write!(f, "{kind:?} 已达每岛上限 {}", kind.limit()),
+            RuleError::ContribLimitReached => write!(
+                f,
+                "玩家贡献的装饰每岛合计最多 {} 件",
+                contrib::CONTRIB_DECOR_TOTAL_LIMIT
+            ),
+            RuleError::Retired => write!(f, "这件素材已下架，不能再建造或上架"),
             RuleError::InvalidPrice(p) => write!(f, "单价 {p} 不在 1–20 之间"),
             RuleError::ShopNotFound => write!(f, "还没有店铺"),
             RuleError::AlreadyListed => write!(f, "每家店只能上架 1 款商品"),

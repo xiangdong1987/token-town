@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::contrib::{CONTRIB_DECOR_TOTAL_LIMIT, IconRef};
 use crate::terrain::{Terrain, Tile};
 use crate::{Kind, RESTOCK_RANGE, RuleError, STOCK_CAP, Spend, apply_spends};
 
@@ -15,10 +16,9 @@ pub const NAME_MAX_CHARS: usize = 24;
 /// 商品介绍最大字符数。
 pub const DESCRIPTION_MAX_CHARS: usize = 80;
 
-/// 商品预设图标。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
+/// 商品图标：预设图标写小写名，贡献图标写 `c-<id>`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, TS)]
+#[ts(export, rename_all = "lowercase")]
 pub enum Icon {
     Coffee,
     Tea,
@@ -42,6 +42,92 @@ pub enum Icon {
     Letter,
     Book,
     Sprout,
+    /// 玩家贡献的图标。
+    #[ts(untagged, type = "`c-${string}`")]
+    Contrib(IconRef),
+}
+
+impl Icon {
+    /// 全部预设图标（不含贡献图标）。
+    pub const ALL: [Self; 22] = [
+        Self::Coffee,
+        Self::Tea,
+        Self::Cake,
+        Self::Bread,
+        Self::Flower,
+        Self::Gift,
+        Self::Apple,
+        Self::Pumpkin,
+        Self::Cherries,
+        Self::Mushroom,
+        Self::Croissant,
+        Self::Donut,
+        Self::Cookie,
+        Self::Pancakes,
+        Self::Honey,
+        Self::Jam,
+        Self::Milk,
+        Self::Juice,
+        Self::Lantern,
+        Self::Letter,
+        Self::Book,
+        Self::Sprout,
+    ];
+
+    /// 对外写法。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Icon::Coffee => "coffee",
+            Icon::Tea => "tea",
+            Icon::Cake => "cake",
+            Icon::Bread => "bread",
+            Icon::Flower => "flower",
+            Icon::Gift => "gift",
+            Icon::Apple => "apple",
+            Icon::Pumpkin => "pumpkin",
+            Icon::Cherries => "cherries",
+            Icon::Mushroom => "mushroom",
+            Icon::Croissant => "croissant",
+            Icon::Donut => "donut",
+            Icon::Cookie => "cookie",
+            Icon::Pancakes => "pancakes",
+            Icon::Honey => "honey",
+            Icon::Jam => "jam",
+            Icon::Milk => "milk",
+            Icon::Juice => "juice",
+            Icon::Lantern => "lantern",
+            Icon::Letter => "letter",
+            Icon::Book => "book",
+            Icon::Sprout => "sprout",
+            Icon::Contrib(i) => i.key(),
+        }
+    }
+
+    /// 已下架的贡献图标不能再用于上架。
+    fn retired(self) -> bool {
+        match self {
+            Icon::Contrib(i) => i.asset().retired,
+            _ => false,
+        }
+    }
+}
+
+impl Serialize for Icon {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+/// 只接受预设图标与目录里有的贡献图标（含已下架的，旧商品照常回放）。
+impl<'de> Deserialize<'de> for Icon {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Icon::ALL
+            .into_iter()
+            .find(|i| i.as_str() == s)
+            .or_else(|| IconRef::by_key(&s).map(Icon::Contrib))
+            .ok_or_else(|| serde::de::Error::custom(format!("未知的商品图标「{s}」")))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -96,6 +182,13 @@ impl IslandState {
 
     fn count(&self, kind: Kind) -> usize {
         self.buildings.iter().filter(|b| b.kind == kind).count()
+    }
+
+    fn contrib_count(&self) -> usize {
+        self.buildings
+            .iter()
+            .filter(|b| b.kind.is_contrib())
+            .count()
     }
 }
 
@@ -296,6 +389,39 @@ pub fn simulate(
     })
 }
 
+/// 能否新建：已下架的贡献装饰与未知装饰不能。
+fn buildable(kind: Kind) -> bool {
+    match kind {
+        Kind::Contrib(d) => !d.asset().retired,
+        Kind::UnknownDecor => false,
+        Kind::Home
+        | Kind::Tree
+        | Kind::Shop
+        | Kind::Windmill
+        | Kind::Barn
+        | Kind::Greenhouse
+        | Kind::Clocktower
+        | Kind::Well
+        | Kind::Gazebo
+        | Kind::Bench
+        | Kind::Lamp
+        | Kind::Planter
+        | Kind::Desk
+        | Kind::Studio
+        | Kind::Fountain
+        | Kind::Fruitstall
+        | Kind::Mailbox
+        | Kind::Maple
+        | Kind::Signpost
+        | Kind::Mushrooms
+        | Kind::Lighthouse
+        | Kind::Boathouse
+        | Kind::Fishstall
+        | Kind::Fishcrate
+        | Kind::Lifebuoy => true,
+    }
+}
+
 fn apply_one<'a>(
     st: &mut IslandState,
     action: &'a Action,
@@ -312,6 +438,9 @@ fn apply_one<'a>(
             reference,
         } => {
             let (kind, x, y) = (*kind, *x, *y);
+            if !buildable(kind) {
+                return Err(RuleError::Retired);
+            }
             match st.terrain.tile(x, y) {
                 None => return Err(RuleError::OutOfBounds { x, y }),
                 Some(Tile::Grass) => {}
@@ -322,6 +451,9 @@ fn apply_one<'a>(
             }
             if st.count(kind) >= kind.limit() {
                 return Err(RuleError::LimitReached(kind));
+            }
+            if kind.is_contrib() && st.contrib_count() >= CONTRIB_DECOR_TOTAL_LIMIT {
+                return Err(RuleError::ContribLimitReached);
             }
             let name = match (kind, name) {
                 (Kind::Shop, None) => return Err(RuleError::InvalidText("shopName")),
@@ -372,6 +504,9 @@ fn apply_one<'a>(
             }
             if st.listing.is_some() {
                 return Err(RuleError::AlreadyListed);
+            }
+            if icon.retired() {
+                return Err(RuleError::Retired);
             }
             if !PRICE_RANGE.contains(price) {
                 return Err(RuleError::InvalidPrice(*price));
@@ -734,6 +869,188 @@ mod tests {
             serde_json::to_string(&Action::SetPrice { price: 9 }).unwrap(),
             r#"{"type":"set_price","price":9}"#
         );
+    }
+
+    fn contrib(id: &str) -> Kind {
+        Kind::Contrib(crate::contrib::DecorRef::by_id(id).unwrap())
+    }
+
+    /// 岛上前 n 块草地（按行扫描）。
+    fn grass_cells(state: &IslandState, n: usize) -> Vec<(u8, u8)> {
+        let mut cells = Vec::new();
+        for y in 0..32 {
+            for x in 0..32 {
+                if state.terrain.tile(x, y) == Some(crate::terrain::Tile::Grass)
+                    && state.building_at(x, y).is_none()
+                {
+                    cells.push((x, y));
+                }
+            }
+        }
+        cells.truncate(n);
+        assert_eq!(cells.len(), n);
+        cells
+    }
+
+    #[test]
+    fn contrib_decor_costs_5_and_limits_5() {
+        let island = empty_island();
+        let cells = grass_cells(&island, 6);
+        let five: Vec<_> = cells[..5]
+            .iter()
+            .map(|&(x, y)| build(contrib("test-crate"), x, y))
+            .collect();
+        let o = simulate(&island, 100, &five).unwrap();
+        assert_eq!((o.spent, o.balance_after), (25, 75));
+        assert_eq!(
+            o.events[0],
+            EventPayload::Built {
+                kind: contrib("test-crate"),
+                x: cells[0].0,
+                y: cells[0].1,
+                name: None,
+            }
+        );
+        let (x, y) = cells[5];
+        let e = rejected(&o.state, 75, &[build(contrib("test-crate"), x, y)]);
+        assert_eq!(e.error, RuleError::LimitReached(contrib("test-crate")));
+        assert_eq!(e.error.code(), "LIMIT_REACHED");
+    }
+
+    #[test]
+    fn contrib_total_limit_is_20() {
+        let mut island = empty_island();
+        let cells = grass_cells(&island, 21);
+        // 下架或未知的装饰不受每种 5 件的建造上限约束（它们本就不能新建），这里直接塞进状态。
+        for (i, &(x, y)) in cells[..20].iter().enumerate() {
+            let kind = match i {
+                0..4 => contrib("test-crate"),
+                4..12 => Kind::UnknownDecor,
+                _ => contrib("test-old"),
+            };
+            island.buildings.push(Building {
+                kind,
+                x,
+                y,
+                name: None,
+            });
+        }
+        // 内置装饰不计入合计。
+        let (x, y) = cells[20];
+        assert!(simulate(&island, 100, &[build(Kind::Tree, x, y)]).is_ok());
+
+        // test-crate 只有 4 件，没到每种上限；挡住它的是合计上限。
+        let e = rejected(&island, 100, &[build(contrib("test-crate"), x, y)]);
+        assert_eq!(
+            (e.index, e.error.clone()),
+            (Some(0), RuleError::ContribLimitReached)
+        );
+        assert_eq!(e.error.code(), "CONTRIB_LIMIT_REACHED");
+        // 合计 19 件时可以再建一件。
+        island.buildings.pop();
+        let o = simulate(&island, 100, &[build(contrib("test-crate"), x, y)]).unwrap();
+        assert_eq!(o.balance_after, 95);
+    }
+
+    #[test]
+    fn retired_decor_is_movable_but_not_buildable() {
+        let island = empty_island();
+        let cells = grass_cells(&island, 3);
+        let (x, y) = cells[0];
+        let e = rejected(&island, 100, &[build(contrib("test-old"), x, y)]);
+        assert_eq!((e.index, e.error.clone()), (Some(0), RuleError::Retired));
+        assert_eq!(e.error.code(), "RETIRED");
+        // 未知装饰同样不能新建。
+        let e = rejected(&island, 100, &[build(Kind::UnknownDecor, x, y)]);
+        assert_eq!(e.error, RuleError::Retired);
+
+        // 下架前建好的照常存在，可搬迁、可拆除。
+        let built = EventPayload::Built {
+            kind: contrib("test-old"),
+            x,
+            y,
+            name: None,
+        };
+        let moved = EventPayload::Redesigned {
+            edit: crate::design::Edit::Move { x, y, to: cells[1] },
+        };
+        let events = vec![built.clone(), moved];
+        let st = crate::replay::replay(Terrain::generate(20261218), &events);
+        assert_eq!(st.buildings.len(), 1);
+        assert_eq!(
+            (st.buildings[0].kind, st.buildings[0].x, st.buildings[0].y),
+            (contrib("test-old"), cells[1].0, cells[1].1)
+        );
+        let mut removed = st.clone();
+        removed
+            .redesign(&crate::design::Edit::Remove {
+                x: cells[1].0,
+                y: cells[1].1,
+            })
+            .unwrap();
+        assert!(removed.buildings.is_empty());
+
+        // 事件经 JSON 往返后回放结果一致。
+        let json = serde_json::to_string(&events).unwrap();
+        assert!(json.contains("\"c-test-old\""));
+        let parsed: Vec<EventPayload> = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, events);
+        assert_eq!(
+            crate::replay::replay(Terrain::generate(20261218), &parsed),
+            st
+        );
+    }
+
+    #[test]
+    fn retired_icon_cannot_be_listed_but_existing_listing_stays() {
+        use crate::contrib::IconRef;
+        let faded = Icon::Contrib(IconRef::by_id("test-faded").unwrap());
+        let star = Icon::Contrib(IconRef::by_id("test-star").unwrap());
+        let opened = simulate(&empty_island(), 100, &sample_plan()[..3])
+            .unwrap()
+            .state;
+        let list = |icon| Action::List {
+            shop_ref: None,
+            name: "星星".into(),
+            description: String::new(),
+            icon,
+            price: 5,
+            stock: 5,
+        };
+        let e = rejected(&opened, 45, &[list(faded)]);
+        assert_eq!((e.index, e.error.clone()), (Some(0), RuleError::Retired));
+        let o = simulate(&opened, 45, &[list(star)]).unwrap();
+        assert_eq!(o.state.listing.as_ref().unwrap().icon, star);
+
+        // 下架前上架的商品照常补货、改价，回放不变。
+        let mut st = opened.clone();
+        st.listing = Some(Listing {
+            name: "星星".into(),
+            description: String::new(),
+            icon: faded,
+            price: 5,
+            stock: 5,
+        });
+        let o = simulate(
+            &st,
+            45,
+            &[Action::Restock { stock: 2 }, Action::SetPrice { price: 6 }],
+        )
+        .unwrap();
+        let l = o.state.listing.as_ref().unwrap();
+        assert_eq!((l.icon, l.stock, l.price), (faded, 7, 6));
+
+        let listed = EventPayload::Listed {
+            name: "星星".into(),
+            icon: faded,
+            price: 5,
+            stock: 5,
+        };
+        let json = serde_json::to_string(&listed).unwrap();
+        assert!(json.contains("\"c-test-faded\""));
+        let parsed: EventPayload = serde_json::from_str(&json).unwrap();
+        let replayed = crate::replay::replay(Terrain::generate(20261218), &[parsed]);
+        assert_eq!(replayed.listing.unwrap().icon, faded);
     }
 
     #[test]
