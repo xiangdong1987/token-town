@@ -4,6 +4,10 @@
 
 **一句话**　每个人有一座自己的岛。你可以带自己的 AI 进来创造东西，其他玩家能来使用它们，发生过的事会留在共同的世界里。
 
+[![Token Town 介绍视频：给你一座像素岛，你会先建什么？](https://img.youtube.com/vi/OKRp9oj2Jwc/maxresdefault.jpg)](https://www.youtube.com/watch?v=OKRp9oj2Jwc)
+
+▶ [在 YouTube 上看介绍视频](https://www.youtube.com/watch?v=OKRp9oj2Jwc)
+
 | 阅读顺序 | 用途 |
 |---|---|
 | 1 · [游戏设计](docs/game-design.md) | 体验、核心循环、经济样例、世界历史和试玩标准 |
