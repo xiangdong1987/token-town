@@ -1,3 +1,7 @@
+import type { Edit } from './generated/Edit'
+import type { Target } from './generated/Target'
+import type { Surface } from './generated/Surface'
+import type { Tone } from './generated/Tone'
 import type { Economy, Sale } from './economy'
 // 与 town-server 的契约。动作、建筑、事件类型由 Rust 生成（src/generated）。
 import type { Action } from './generated/Action'
@@ -24,6 +28,10 @@ export interface Providers {
 }
 
 export interface Island {
+  townName?: string | null
+  paving?: Record<string, Surface>
+  tones?: Record<string, Tone>
+  renamed?: Partial<Record<Target, number>>
   id: number
   owner: { id: number; nickname: string }
   isOwner: boolean
@@ -48,6 +56,7 @@ export interface Island {
 }
 
 export interface IslandSummary {
+  townName?: string | null
   id: number
   ownerNickname: string
   shopName: string | null
@@ -241,6 +250,8 @@ export const api = {
   /** 重试同一笔购买时，键和三个参数都必须原样重发，否则服务端返回 IDEMPOTENCY_CONFLICT。 */
   buy: (key: string, listingId: number, expectedListingVersion: number, expectedPrice: number) =>
     request<BuyResult>('POST', '/commands', { type: 'buy', listingId, expectedListingVersion, expectedPrice }, key),
+  redesign: (key: string, islandId: number, expectedVersion: number, edit: Edit) =>
+    request<{ version: number }>('POST', '/commands', { type: 'redesign', islandId, expectedVersion, edit }, key),
   economy: (key: string, islandId: number, sale?: Sale) =>
     request<Economy>('POST', '/commands', { type: 'economy', islandId, sale }, key),
   claimDaily: (key: string) => request<{ balance: number }>('POST', '/commands', { type: 'claim_daily' }, key),

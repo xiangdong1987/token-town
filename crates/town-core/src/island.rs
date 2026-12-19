@@ -66,6 +66,7 @@ pub struct Listing {
 /// 计算规则所需的岛屿状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IslandState {
+    pub design: crate::design::Design,
     pub terrain: Terrain,
     pub buildings: Vec<Building>,
     pub listing: Option<Listing>,
@@ -74,6 +75,7 @@ pub struct IslandState {
 impl IslandState {
     pub fn new(terrain: Terrain) -> Self {
         IslandState {
+            design: Default::default(),
             terrain,
             buildings: Vec::new(),
             listing: None,
@@ -138,6 +140,9 @@ pub enum Action {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
 pub enum EventPayload {
+    Redesigned {
+        edit: crate::design::Edit,
+    },
     /// 玩家入驻，获得初始余额。
     Settled {
         nickname: String,
@@ -205,6 +210,7 @@ pub enum EventPayload {
 impl EventPayload {
     pub const fn kind(&self) -> &'static str {
         match self {
+            EventPayload::Redesigned { .. } => "redesigned",
             EventPayload::Settled { .. } => "settled",
             EventPayload::Built { .. } => "built",
             EventPayload::ShopOpened { .. } => "shop_opened",

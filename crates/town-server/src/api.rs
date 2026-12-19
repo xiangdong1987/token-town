@@ -221,8 +221,8 @@ async fn list_islands(
     _: Reader,
     Query(q): Query<Cursor>,
 ) -> ApiResult<Json<Value>> {
-    let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
-        "SELECT i.id, p.nickname, b.name FROM islands i
+    let rows: Vec<(i64, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT i.id, p.nickname, b.name, i.design->>'townName' FROM islands i
          JOIN players p ON p.id = i.owner_id
          LEFT JOIN buildings b ON b.island_id = i.id AND b.kind = 'shop'
          WHERE i.world_id = $1 AND i.id > $2 ORDER BY i.id LIMIT $3",
@@ -237,7 +237,7 @@ async fn list_islands(
         .flatten();
     let islands: Vec<Value> = rows
         .into_iter()
-        .map(|(id, owner, shop)| json!({ "id": id, "ownerNickname": owner, "shopName": shop }))
+        .map(|(id, owner, shop,town)| json!({ "townName":town,"id": id, "ownerNickname": owner, "shopName": shop }))
         .collect();
     Ok(Json(json!({ "islands": islands, "next": next })))
 }
@@ -298,7 +298,7 @@ async fn get_island(
                 "岛史数据损坏",
             )
         })?;
-    let mut past = town_core::replay::replay(island.state.terrain.clone(), &events);
+    let mut past = town_core::replay::replay(island.original_terrain.clone(), &events);
     // 上架事件不带描述；描述上架后不能改，取当前商品的即可。
     if let (Some(l), Some(now)) = (past.listing.as_mut(), island.state.listing.as_ref()) {
         l.description = now.description.clone();
@@ -348,6 +348,10 @@ fn island_json(
         "owner": { "id": island.owner_id, "nickname": owner },
         "isOwner": island.owner_id == viewer,
         "version": version,
+        "townName":state.design.town_name,
+        "paving":state.design.paving,
+        "tones":state.design.tones,
+        "renamed":if island.owner_id==viewer {json!(state.design.renamed)} else {json!({})},
         "terrain": terrain,
         "buildings": state.buildings,
         "shop": shop,

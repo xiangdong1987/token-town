@@ -1,3 +1,4 @@
+import { describeEdit } from './design'
 import type { EventPayload, IslandEvent, Kind } from './api'
 
 const KIND_NAMES: Record<Kind, string> = {
@@ -14,6 +15,7 @@ export function kindName(kind: Kind): string {
 /** 岛史的一行说明。 */
 export function describeEvent(e: EventPayload): string {
   switch (e.type) {
+    case 'redesigned': return describeEdit(e.edit)
     case 'settled':
       return `${e.nickname} 入驻小岛，获得 ${e.balance} 币`
     case 'built':
@@ -58,6 +60,9 @@ export function replayNodes(events: IslandEvent[]): ReplayNode[] {
   for (const e of events) {
     const p = e.payload
     switch (p.type) {
+      case 'redesigned':
+        nodes.push({ seq: e.seq, label: describeEdit(p.edit) + '后' })
+        break
       case 'built':
         if (p.kind === 'home' && ++homes === 1) nodes.push({ seq: e.seq, label: '第一座住宅建成后' })
         break

@@ -852,3 +852,148 @@ async fn economy_uses_old_price_and_buildings_before_apply() {
     assert!(sync.body["warehouse"]["goods"]["vegetables"].is_null());
     cleanup(env).await;
 }
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn redesign_preserves_shop_history_and_daily_limits() {
+    let env = setup().await;
+    let (a, id) = open_shop(&env, "海风").await;
+    let (b, _) = settled(&env, "访客").await;
+    let initial = island(&env, &a, &id).await;
+    let version = initial["version"].as_i64().unwrap();
+    let edit = |seq: i64, change: Value| json!({"type":"redesign","islandId":id,"expectedVersion":seq,"edit":change});
+    let rename = |kind: &str, name: &str| json!({"type":"rename","target":kind,"name":name});
+    let first = edit(version, rename("town", "海风镇"));
+    assert_eq!(
+        cmd(&env, &b, "denied", first.clone()).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        cmd(&env, &a, "blank", edit(version, rename("town", " ")))
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    let r = cmd(&env, &a, "first", first.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(cmd(&env, &a, "first", first).await.body, r.body);
+    assert_eq!(
+        cmd(&env, &a, "again", edit(version + 1, rename("town", "云镇")))
+            .await
+            .body["code"],
+        "RENAME_LIMIT"
+    );
+    let changes = [
+        rename("shop", "潮汐咖啡"),
+        rename("product", "海盐拿铁"),
+        json!({"type":"pave","tiles":[[7,9],[8,9]],"surface":"brick"}),
+        json!({"type":"paint","x":8,"y":9,"tone":"mint"}),
+        json!({"type":"move","x":8,"y":9,"to":[9,9]}),
+        json!({"type":"remove","x":7,"y":9}),
+    ];
+    for (i, change) in changes.into_iter().enumerate() {
+        let r = cmd(
+            &env,
+            &a,
+            &format!("edit{i}"),
+            edit(version + 1 + i as i64, change),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+    let seq = version + 7;
+    for change in [
+        json!({"type":"remove","x":9,"y":9}),
+        json!({"type":"move","x":9,"y":9,"to":[6,9]}),
+        json!({"type":"pave","tiles":[[7,9],[0,0]],"surface":"stone"}),
+    ] {
+        assert_eq!(
+            cmd(&env, &a, "invalid", edit(seq, change)).await.status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let past = at_seq(&env, &a, &id, version).await.body;
+    assert!(past["townName"].is_null());
+    assert_eq!(past["shop"]["listing"]["name"], "橘猫拿铁");
+    assert_eq!(past["shop"]["x"], 8);
+    let live = island(&env, &b, &id).await;
+    let replay = at_seq(&env, &a, &id, seq).await.body;
+    for key in ["paving", "tones", "townName", "buildings"] {
+        assert_eq!(live[key], replay[key])
+    }
+    assert_eq!(live["townName"], "海风镇");
+    assert_eq!(live["tones"]["9,9"], "mint");
+    assert_eq!(live["paving"]["7,9"], "brick");
+    assert_eq!(live["shop"]["name"], "潮汐咖啡");
+    assert_eq!(live["shop"]["listing"]["name"], "海盐拿铁");
+    assert_eq!(live["shop"]["listing"]["stock"], 5);
+    assert_eq!(live["shop"]["listingId"], initial["shop"]["listingId"]);
+    let old = json!({"type":"buy","listingId":initial["shop"]["listingId"],"expectedListingVersion":initial["shop"]["listingVersion"],"expectedPrice":5});
+    assert_eq!(cmd(&env, &b, "old", old).await.body["code"], "NAME_CHANGED");
+    for target in ["product", "shop"] {
+        assert_eq!(
+            cmd(&env, &a, "limit", edit(seq, rename(target, "再改一次")))
+                .await
+                .body["code"],
+            "RENAME_LIMIT"
+        );
+    }
+    sqlx::query("UPDATE worlds SET epoch=epoch-interval '1 day'")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        cmd(&env, &a, "tomorrow", edit(seq, rename("town", "云镇")))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn river_changes_are_atomic_buildable_and_replayable() {
+    let env = setup().await;
+    let (a, id) = open_shop(&env, "溪岸").await;
+    let before = island(&env, &a, &id).await;
+    let seq = before["version"].as_i64().unwrap();
+    let x = before["terrain"][9].as_str().unwrap().find('=').unwrap();
+    let river = |tiles: Value| json!({"type":"redesign","islandId":id,"expectedVersion":seq,"edit":{"type":"river","tiles":tiles}});
+    for invalid in [
+        json!([[9, 9], [8, 9]]),
+        json!([[9, 9], [0, 0]]),
+        json!([[9, 9], [9, 9]]),
+    ] {
+        assert_eq!(
+            cmd(&env, &a, "invalid", river(invalid)).await.status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let change = river(json!([[9, 9], [x, 9]]));
+    let r = cmd(&env, &a, "river", change.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(cmd(&env, &a, "river", change).await.body, r.body);
+    let after = island(&env, &a, &id).await;
+    let row = after["terrain"][9].as_str().unwrap().as_bytes();
+    assert_eq!(row[9], b'=');
+    assert_eq!(row[x], b'.');
+    assert_eq!(
+        at_seq(&env, &a, &id, seq).await.body["terrain"],
+        before["terrain"]
+    );
+    assert_eq!(
+        at_seq(&env, &a, &id, seq + 1).await.body["terrain"],
+        after["terrain"]
+    );
+    let tree = |col: usize| json!([{"type":"build","kind":"tree","x":col,"y":9}]);
+    assert_eq!(
+        apply(&env, &a, "water", &id, seq + 1, tree(9)).await.body["code"],
+        "NOT_BUILDABLE"
+    );
+    assert_eq!(
+        apply(&env, &a, "land", &id, seq + 1, tree(x)).await.status,
+        StatusCode::OK
+    );
+    cleanup(env).await;
+}

@@ -3,6 +3,7 @@
 //! 金额一律为整数游戏币；相同输入和规则版本必须得到相同结果。
 
 pub mod content;
+pub mod design;
 pub mod economy;
 pub mod island;
 pub mod replay;
