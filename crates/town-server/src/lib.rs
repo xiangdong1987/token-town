@@ -1,6 +1,7 @@
 //! Token Town 权威服务端：身份、授权、HTTP 接口、数据库事务。规则全部来自 town-core。
 
 pub mod accounts;
+pub mod admin;
 mod agent;
 mod api;
 mod auth;
@@ -100,7 +101,37 @@ pub async fn prepare(pool: PgPool, map_seed: i64) -> Result<AppState, sqlx::Erro
 
 /// 组装路由。web_dir 为前端构建产物目录，存在时一并托管。
 pub fn app(state: AppState, web_dir: Option<PathBuf>) -> Router {
-    let router = api::routes().with_state(state);
+    app_with_admin(state, web_dir, None)
+}
+
+/// 同 [`app`]，admin_dir 为运营后台前端（apps/admin）构建产物目录，存在时挂在 /admin/ 下。
+/// 不挂载时 /admin/ 返回 404，不落到玩家网页；/admin/v1 接口始终存在。
+pub fn app_with_admin(
+    state: AppState,
+    web_dir: Option<PathBuf>,
+    admin_dir: Option<PathBuf>,
+) -> Router {
+    let mut router = api::routes().merge(admin::routes());
+    router = match admin_dir {
+        Some(dir) => {
+            let index = dir.join("index.html");
+            router
+                .route(
+                    "/admin",
+                    axum::routing::get(|| async { axum::response::Redirect::permanent("/admin/") }),
+                )
+                .nest_service(
+                    "/admin/",
+                    tower_http::services::ServeDir::new(dir)
+                        .fallback(tower_http::services::ServeFile::new(index)),
+                )
+        }
+        None => router
+            .route("/admin", axum::routing::any(admin_not_deployed))
+            .route("/admin/", axum::routing::any(admin_not_deployed))
+            .route("/admin/{*rest}", axum::routing::any(admin_not_deployed)),
+    };
+    let router = router.with_state(state);
     match web_dir {
         Some(dir) => {
             let index = dir.join("index.html");
@@ -111,6 +142,10 @@ pub fn app(state: AppState, web_dir: Option<PathBuf>) -> Router {
         }
         None => router,
     }
+}
+
+async fn admin_not_deployed() -> axum::http::StatusCode {
+    axum::http::StatusCode::NOT_FOUND
 }
 
 #[cfg(test)]
@@ -148,5 +183,73 @@ mod tests {
                 "version": BUILD_VERSION,
             })
         );
+    }
+
+    async fn get(router: &Router, uri: &str) -> (StatusCode, String) {
+        let response = router
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    fn lazy_state() -> AppState {
+        AppState {
+            pool: PgPoolOptions::new()
+                .connect_lazy(DEFAULT_DATABASE_URL)
+                .unwrap(),
+            world_id: 1,
+            map_seed: 1,
+            events: broadcast::channel(1).0,
+            github: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_frontend_and_api_share_the_prefix() {
+        let dir = std::env::temp_dir().join(format!("town-admin-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), "ADMIN INDEX").unwrap();
+        std::fs::write(dir.join("assets/app.js"), "ADMIN JS").unwrap();
+        let web = std::env::temp_dir().join(format!("town-web-{}", std::process::id()));
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::write(web.join("index.html"), "PLAYER INDEX").unwrap();
+
+        let router = app_with_admin(lazy_state(), Some(web.clone()), Some(dir.clone()));
+        assert_eq!(
+            get(&router, "/admin/").await,
+            (StatusCode::OK, "ADMIN INDEX".into())
+        );
+        assert_eq!(get(&router, "/admin/assets/app.js").await.1, "ADMIN JS");
+        assert_eq!(get(&router, "/admin/members/3").await.1, "ADMIN INDEX");
+        assert_eq!(
+            get(&router, "/admin").await.0,
+            StatusCode::PERMANENT_REDIRECT
+        );
+        let (status, body) = get(&router, "/admin/v1/me").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(body.contains("ADMIN_UNAUTHORIZED"), "{body}");
+        assert_eq!(
+            get(&router, "/admin/v1/nope").await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(get(&router, "/somewhere").await.1, "PLAYER INDEX");
+
+        // 未部署后台前端：/admin/ 是 404，不落到玩家网页。
+        let router = app_with_admin(lazy_state(), Some(web.clone()), None);
+        assert_eq!(get(&router, "/admin/").await.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            get(&router, "/admin/members/3").await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(&router, "/admin/v1/me").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(web).unwrap();
     }
 }

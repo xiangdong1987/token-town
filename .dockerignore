@@ -6,6 +6,7 @@
 target
 **/node_modules
 apps/web/dist
+apps/admin/dist
 deploy
 docs
 assets

@@ -70,6 +70,7 @@ chmod 600 deploy/.env
 | `TOWN_DOMAIN` | 站点域名，如 `town.example.com` |
 | `TOWN_DATABASE_URL` | 见上 |
 | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选，见「GitHub 登录」 |
+| `TOWN_ADMIN_DIR` | 可选，设为 `/app/admin` 启用运营后台页面，见「运营后台」 |
 
 ```bash
 docker compose -f deploy/compose.yaml up -d --build
@@ -151,6 +152,7 @@ Stacks → Add stack，名字 **`token-town`**，选 Repository：
   | `TOWN_DATABASE_URL` | `postgres://town:<密码>@town-db:5432/town` |
   | `TOWN_PUBLIC_URL` | `https://<你的域名>` |
   | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选 |
+  | `TOWN_ADMIN_DIR` | 可选，`/app/admin` 启用运营后台页面 |
 
 ### 4. 入口容器
 
@@ -237,6 +239,78 @@ docker exec -it town-db psql -U town -d town
 ```sql
 SELECT id, nickname FROM players ORDER BY id;
 ```
+
+## 运营后台
+
+经济管理后台给运营看全服币量与流水、冻结账号、开调整单。玩家看不到，AI 也调用不到：
+
+- 接口在 `/admin/v1`，只认运营账号的会话 Cookie（`town_admin`，Path=/admin、HttpOnly、Secure、SameSite=Strict）。玩家会话、AI 令牌访问任何后台接口都返回 401，`town-mcp` 里没有后台工具。
+- 运营账号单独存表（`admin_users`），登录要密码加 6 位 TOTP 验证码。连续输错 5 次锁 15 分钟，同一个验证码只能用一次。
+- 两种角色：`viewer` 只读（看板、查玩家、查流水、看处置记录），`operator` 另外能冻结、解冻、开调整单。
+- 每次处置写一条 `admin_actions` 记录（操作人、时间、原因），这张表和 `ledger` 都只能追加，数据库触发器拒绝修改和删除。调整单写一行新的 `admin_adjust` 账本，不改旧行，扣回后余额不能为负。
+- 冻结后该玩家不能建造、上架、补货、购买、领每日委托，别人也买不了 TA 的店；浏览、留言、手记不受影响。
+
+### 1. 打开后台页面
+
+镜像里已经带了后台前端（`/app/admin`），但默认不挂载。要启用：
+
+- 方式 A：在 `deploy/.env` 里加 `TOWN_ADMIN_DIR=/app/admin`，再 `docker compose -f deploy/compose.yaml up -d`。
+- 方式 B：在 Portainer 栈的环境变量里加 `TOWN_ADMIN_DIR` = `/app/admin`，Update the stack。
+
+之后打开 `https://<你的域名>/admin/`。不设这个变量时 `/admin/` 返回 404；`/admin/v1` 接口始终存在，但没有运营账号谁也登录不了。社区自建服可以不启用。
+
+想再加一道门槛，可以在宿主机 nginx 里只允许办公网 IP 访问 `/admin/`（放在 `location /` 之前）：
+
+```nginx
+location /admin/ {
+    allow 203.0.113.0/24;   # 换成你的出口 IP
+    deny all;
+    proxy_pass http://127.0.0.1:8092;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+### 2. 创建第一个运营账号
+
+账号只能在服务器上用命令行建，没有注册页面。密码由服务器随机生成，库里只存摘要：
+
+```bash
+# 方式 A
+docker compose -f deploy/compose.yaml exec server town-server admin create ops operator
+# 方式 B
+C=$(sudo docker ps -q -f name=token-town_server | head -1)
+sudo docker exec $C town-server admin create ops operator
+```
+
+用户名用 2–32 位小写字母、数字和 `_ . -`。角色省略时是 `viewer`（只读）。输出三行：
+
+```
+密码：<64 位十六进制>
+TOTP 密钥：<Base32>
+验证器链接：otpauth://totp/...
+```
+
+这些只显示一次：
+
+1. 把密码存进密码管理器。
+2. 用手机验证器 App（Google Authenticator、1Password、Authy 等）添加账号：手动输入 TOTP 密钥，或把验证器链接转成二维码扫码（如 `qrencode -t ansiutf8 '<链接>'`）。
+3. 打开 `/admin/`，输入用户名、密码和验证器里的 6 位数字。会话 12 小时有效。
+
+其他账号命令：
+
+```bash
+town-server admin create alice viewer   # 再加一个只读账号
+town-server admin reset alice           # 换手机或怀疑泄露：重新生成密码和 TOTP，解除锁定，踢掉所有会话
+town-server admin disable alice         # 停用并踢掉所有会话；处置记录保留。用 reset 可重新启用
+```
+
+TOTP 密钥必须以原文存在数据库里（验证时要用），所以数据库备份要按敏感数据保管。
+
+### 3. 升级说明
+
+第一次带后台的版本会执行迁移 `0012_admin.sql`：新建后台相关的表，把 `ledger.command_id` 改成可以为空，并加上只追加触发器。这个迁移兼容旧版本，可以照常滚动更新。滚动更新期间旧容器还在服务，它不检查冻结，所以别在发版那一两分钟里冻结账号。
 
 ## 备份与恢复
 

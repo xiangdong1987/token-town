@@ -1,0 +1,176 @@
+// 运营后台接口 /admin/v1。身份只靠 town_admin Cookie（Path=/admin、HttpOnly），前端不保存任何令牌。
+
+export type Role = 'viewer' | 'operator'
+
+export interface AdminMe {
+  id: number
+  username: string
+  role: Role
+}
+
+export interface DailyFlow {
+  day: string
+  issued: number
+  sunk: number
+  byReason: Record<string, number>
+  trades: number
+  tradeVolume: number
+}
+
+export interface Overview {
+  members: number
+  frozenMembers: number
+  totalCoins: number
+  ledgerTotal: number
+  reconciled: boolean
+  days: number
+  daily: DailyFlow[]
+}
+
+export interface Member {
+  id: number
+  nickname: string
+  balance: number
+  frozen: boolean
+  joinedAt: string
+  frozenReason?: string | null
+  purchases?: number
+  sales?: number
+}
+
+export interface LedgerEntry {
+  id: number
+  delta: number
+  reason: string
+  balanceAfter: number
+  commandId: number | null
+  adminActionId: number | null
+  createdAt: string
+}
+
+export interface AdminAction {
+  id: number
+  admin: string
+  action: string
+  playerId: number | null
+  nickname: string | null
+  reason: string
+  payload: Record<string, unknown>
+  createdAt: string
+}
+
+export type ActionRequest =
+  | { type: 'freeze' | 'unfreeze'; playerId: number; reason: string }
+  | { type: 'adjust'; playerId: number; amount: number; reason: string }
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+const BASE = '/admin/v1'
+
+async function request<T>(method: string, path: string, body?: unknown, key?: string): Promise<T> {
+  const headers: Record<string, string> = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (key) headers['Idempotency-Key'] = key
+  const res = await fetch(BASE + path, {
+    method,
+    headers,
+    credentials: 'same-origin',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await res.text()
+  const data = text ? JSON.parse(text) : null
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.code ?? 'HTTP_' + res.status, data?.message ?? res.statusText)
+  }
+  return data as T
+}
+
+export const api = {
+  me: () => request<AdminMe>('GET', '/me'),
+  login: (username: string, password: string, code: string) =>
+    request<AdminMe>('POST', '/login', { username, password, code }),
+  logout: () => request<{ ok: boolean }>('POST', '/logout'),
+  overview: (days = 14) => request<Overview>('GET', `/overview?days=${days}`),
+  members: (q: string) =>
+    request<{ members: Member[] }>('GET', `/members?q=${encodeURIComponent(q)}`),
+  member: (id: number) => request<Member>('GET', `/members/${id}`),
+  ledger: (id: number, before?: number) =>
+    request<{ entries: LedgerEntry[]; nextBefore: number | null }>(
+      'GET',
+      `/members/${id}/ledger${before ? `?before=${before}` : ''}`,
+    ),
+  actions: (playerId?: number, before?: number) => {
+    const q = new URLSearchParams()
+    if (playerId) q.set('playerId', String(playerId))
+    if (before) q.set('before', String(before))
+    const s = q.toString()
+    return request<{ actions: AdminAction[]; nextBefore: number | null }>(
+      'GET',
+      `/actions${s ? `?${s}` : ''}`,
+    )
+  },
+  act: (body: ActionRequest, key: string) => request<AdminAction>('POST', '/actions', body, key),
+}
+
+/** 一次处置一个幂等键：网络重试用同一个键，不会重复执行。 */
+export function newKey(): string {
+  return crypto.randomUUID()
+}
+
+const REASONS: Record<string, string> = {
+  settle: '入驻启动金',
+  daily: '每日委托',
+  build: '建设与备货',
+  purchase: '购买',
+  sale: '售出',
+  admin_adjust: '运营调整',
+}
+
+export function reasonLabel(reason: string): string {
+  return REASONS[reason] ?? reason
+}
+
+const ACTIONS: Record<string, string> = {
+  freeze: '冻结',
+  unfreeze: '解冻',
+  adjust: '调整单',
+  takedown: '撤下作品',
+  set_param: '参数配置',
+}
+
+export function actionLabel(action: string): string {
+  return ACTIONS[action] ?? action
+}
+
+export const MAX_ADJUST = 100_000
+
+/** 校验调整单输入，返回错误提示；可以提交时返回 null。 */
+export function adjustError(amountText: string, reason: string, balance: number): string | null {
+  if (!/^[+-]?\d+$/.test(amountText.trim())) return '金额须为整数，正数补发、负数扣回'
+  const amount = Number(amountText.trim())
+  if (amount === 0 || Math.abs(amount) > MAX_ADJUST) return `金额须非零，绝对值不超过 ${MAX_ADJUST}`
+  if (balance + amount < 0) return `当前余额 ${balance}，扣回后会变成负数`
+  if (!reason.trim()) return '请写明原因'
+  if ([...reason.trim()].length > 500) return '原因最多 500 字'
+  return null
+}
+
+/** UTC 时间戳显示成本地时间（到分钟）。 */
+export function formatTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+export function signed(n: number): string {
+  return n > 0 ? `+${n}` : String(n)
+}
