@@ -65,10 +65,13 @@ fn build_service(self_url: &str, public_url: &str) -> Option<McpService> {
     if let Ok(url) = Url::parse(public_url)
         && let Some(host) = url.host_str()
     {
-        hosts.push(match url.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host.to_owned(),
-        });
+        // 显式端口时 host:port 与裸主机名都放行（反向代理可能改写或去掉 Host 里的端口）。
+        if let Some(port) = url.port() {
+            hosts.push(format!("{host}:{port}"));
+        }
+        if !hosts.iter().any(|h| h == host) {
+            hosts.push(host.to_owned());
+        }
     }
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
@@ -179,7 +182,20 @@ mod tests {
             ["127.0.0.1", "localhost", "town.example.com"]
         );
         let svc = build_service("http://127.0.0.1:1", "http://127.0.0.1:8081").unwrap();
-        assert!(svc.config.allowed_hosts.contains(&"127.0.0.1:8081".into()));
+        assert_eq!(
+            svc.config.allowed_hosts,
+            ["127.0.0.1", "localhost", "127.0.0.1:8081"]
+        );
+        let svc = build_service("http://127.0.0.1:1", "https://town.example.com:8443").unwrap();
+        assert_eq!(
+            svc.config.allowed_hosts,
+            [
+                "127.0.0.1",
+                "localhost",
+                "town.example.com:8443",
+                "town.example.com"
+            ]
+        );
         assert!(!svc.config.legacy_session_mode);
         assert!(svc.config.json_response);
         assert!(build_service("http://town.example.com", "https://x").is_none());

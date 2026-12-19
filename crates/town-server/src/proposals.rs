@@ -401,6 +401,7 @@ pub async fn list(
 }
 
 /// 锁住的提案行：状态、是否已到期、payload、摘要（十六进制）、摘要是否与 payload 相符、凭据是否仍有效。
+/// oauth 连接看连接是否有效（访问令牌过期但连接还在时，提案仍可确认），手动凭据看 expires_at。
 type Locked = (String, bool, Value, String, bool, bool);
 
 /// 锁本人的提案行（提案总是第一把锁）。别人的或不存在 → 404。
@@ -413,7 +414,7 @@ async fn lock(
     let row: Option<Locked> = sqlx::query_as(
         "SELECT p.status, p.expires_at <= now(), p.payload, encode(p.digest, 'hex'),
                 p.digest = sha256(convert_to(p.payload::text, 'UTF8')),
-                g.revoked_at IS NULL AND g.expires_at > now()
+                g.revoked_at IS NULL AND COALESCE(g.connection_expires_at, g.expires_at) > now()
          FROM proposals p JOIN agent_grants g ON g.id = p.grant_id
          WHERE p.id = $1 AND p.world_id = $2 AND p.player_id = $3
          FOR UPDATE OF p",

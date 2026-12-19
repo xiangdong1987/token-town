@@ -249,6 +249,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unknown_well_known_paths_are_404_not_spa() {
+        let web = std::env::temp_dir().join(format!("town-wk-{}", std::process::id()));
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::write(web.join("index.html"), "PLAYER INDEX").unwrap();
+        let router = app(lazy_state(), Some(web.clone()));
+        for uri in [
+            "/.well-known/openid-configuration",
+            "/.well-known/oauth-authorization-server/mcp",
+            "/.well-known/a/b",
+            "/.well-known/",
+        ] {
+            let (status, body) = get(&router, uri).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+            assert!(!body.contains("PLAYER INDEX"), "{uri}");
+        }
+        // 两个 OAuth 元数据路由照常返回 JSON。
+        for uri in [
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/mcp",
+            "/.well-known/oauth-authorization-server",
+        ] {
+            let (status, body) = get(&router, uri).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert!(body.starts_with('{'), "{uri}: {body}");
+        }
+        // 普通页面仍落到网页。
+        assert_eq!(get(&router, "/island/1").await.1, "PLAYER INDEX");
+        std::fs::remove_dir_all(web).unwrap();
+    }
+
+    #[tokio::test]
     async fn admin_frontend_and_api_share_the_prefix() {
         let dir = std::env::temp_dir().join(format!("town-admin-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("assets")).unwrap();
