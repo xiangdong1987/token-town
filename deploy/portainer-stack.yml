@@ -1,0 +1,38 @@
+# Token Town 服务的 Portainer stack：直接用 GitHub Actions 推到 GHCR 的镜像，不在服务器上构建。
+# Portainer → Stacks → Add stack → Repository，Compose path 填 deploy/portainer-stack.yml。
+# 环境变量填在 stack 的 Environment variables 里（TOWN_DATABASE_URL 等，见 docs/deploy.md「用 Portainer 部署服务」）。
+# 数据库是单独的命令行栈 token-town-postgres（deploy/postgres/compose.yaml），本栈通过外部网络 town-net 连它。
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  server:
+    image: ghcr.io/xiangdong1987/token-town:${TOWN_IMAGE_TAG:-latest}
+    container_name: token-town
+    logging: *logging
+    restart: unless-stopped
+    # tini 作为 1 号进程，停止容器时能正常结束 town-server
+    init: true
+    environment:
+      # 例：postgres://town:<密码>@town-db:5432/town
+      TOWN_DATABASE_URL: ${TOWN_DATABASE_URL:?在 stack 的 Environment variables 里设置 TOWN_DATABASE_URL}
+      TOWN_ADDR: 0.0.0.0:8080
+      TOWN_WEB_DIR: /app/web
+      TOWN_PUBLIC_URL: ${TOWN_PUBLIC_URL:?在 stack 的 Environment variables 里设置 TOWN_PUBLIC_URL，如 https://town.xfuteam.com}
+      TOWN_MAP_SEED: ${TOWN_MAP_SEED:-20261218}
+      # 两个都非空才启用 GitHub 登录
+      TOWN_GITHUB_CLIENT_ID: ${TOWN_GITHUB_CLIENT_ID:-}
+      TOWN_GITHUB_CLIENT_SECRET: ${TOWN_GITHUB_CLIENT_SECRET:-}
+    ports:
+      # 只让本机访问，由宿主机 nginx 反向代理对外
+      - "127.0.0.1:${TOWN_HOST_PORT:-8092}:8080"
+    networks:
+      - town-net
+
+networks:
+  # 由数据库栈 token-town-postgres 创建
+  town-net:
+    external: true

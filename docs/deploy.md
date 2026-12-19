@@ -57,7 +57,7 @@ docker compose -f deploy/postgres/compose.yaml ps     # 等到显示 (healthy)
 - 数据库升级小版本：`docker compose -f deploy/postgres/compose.yaml pull && docker compose -f deploy/postgres/compose.yaml up -d`。跨大版本（17→18）要先 `pg_dump` 再导入，不能直接换镜像。
 - 不要在服务栈还连着时对数据库栈执行 `down`：网络被占用会删不掉，而且服务会断开。只停数据库用 `stop`。
 
-## 二、起服务
+## 二、起服务（命令行栈）
 
 ```bash
 cd token-town
@@ -90,6 +90,34 @@ curl -fsS https://<你的域名>/api/v1/health
 ```
 
 下文的命令都假设在仓库根目录执行。嫌 `-f deploy/compose.yaml` 太长，可以先 `cd deploy`，之后直接写 `docker compose ...`。
+
+## 二（另一种）、用 Portainer 部署服务
+
+town.xfuteam.com 用的是这种方式：镜像由 GitHub Actions 构建，Portainer 拉镜像部署，服务器上不编译。数据库仍是上面的命令行栈。两种方式二选一，不要同时起，否则容器名和 8092 端口会冲突。
+
+1. **镜像**：`main` 有新提交时，`.github/workflows/docker.yml` 构建并推送 `ghcr.io/xiangdong1987/token-town`（标签 `latest` 和 `sha-<提交>`）。第一次推送后，到 GitHub 的 Packages → token-town → Package settings 把可见性改成 Public（仓库本身公开）；或者在 Portainer → Registries 里配好 GHCR 账号。
+2. **建栈**：Portainer → Stacks → Add stack，名字 `token-town`，选 Repository：
+   - Repository URL：`https://github.com/xiangdong1987/token-town`
+   - Repository reference：`refs/heads/main`
+   - Compose path：`deploy/portainer-stack.yml`
+   - Environment variables：
+
+     | 变量 | 值 |
+     |---|---|
+     | `TOWN_DATABASE_URL` | `postgres://town:<密码>@town-db:5432/town`，密码见数据库栈的 `deploy/postgres/.env` |
+     | `TOWN_PUBLIC_URL` | `https://town.xfuteam.com` |
+     | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选，启用 GitHub 登录时填 |
+
+   - GitOps updates 打开 Webhook，并勾选重新拉取镜像（Re-pull image）。
+3. **自动部署**：把 Portainer 给的 webhook 地址存到 GitHub 仓库 Settings → Secrets and variables → Actions 的 secret `PORTAINER_WEBHOOK_URL`；再加仓库变量 `SITE_URL=https://town.xfuteam.com`，部署后会检查健康。没配 secret 时只推镜像不部署，可以在 Portainer 里手动点 Pull and redeploy。
+4. **对外 HTTPS** 同下文的宿主机 nginx。
+
+Portainer 建的栈可以在网页里改环境变量、重新部署；容器名固定为 `token-town`，运营命令用：
+
+```bash
+sudo docker exec token-town town-server invite 3
+sudo docker exec token-town town-server login-link 12
+```
 
 ## 三、对外 HTTPS
 

@@ -1,0 +1,89 @@
+name: image
+
+# main 有新提交时：构建 town-server 镜像（含网页）→ 推到 GHCR → 触发 Portainer 重新部署 → 检查线上健康。
+# PR 和其他分支不触发；也可以在 Actions 页面手动运行。测试由 ci.yml 负责。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name
+        id: image
+        run: echo "name=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      # 仓库 Settings → Secrets and variables → Actions 里配 PORTAINER_WEBHOOK_URL 后才会自动部署
+      - name: Trigger Portainer webhook
+        id: hook
+        env:
+          WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "::warning::没有配置 secret PORTAINER_WEBHOOK_URL，镜像已推送，但不会自动部署"
+            echo "triggered=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          curl -fsS -X POST --retry 3 --retry-all-errors --max-time 30 -o /dev/null -w "Portainer 返回 HTTP %{http_code}\n" "$WEBHOOK_URL"
+          echo "triggered=true" >> "$GITHUB_OUTPUT"
+
+      # 配了仓库变量 SITE_URL（如 https://town.xfuteam.com）才检查
+      - name: Check the site is healthy
+        if: steps.hook.outputs.triggered == 'true' && vars.SITE_URL != ''
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          sleep 20
+          for i in $(seq 1 18); do
+            if curl -fsS --max-time 10 "${SITE_URL%/}/api/v1/health"; then echo; exit 0; fi
+            echo "第 $i 次检查未通过，等待中…"
+            sleep 10
+          done
+          echo "::error::3 分钟内健康检查没有通过，请到 Portainer 查看容器状态和日志"
+          exit 1
