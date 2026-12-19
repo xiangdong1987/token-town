@@ -10,9 +10,11 @@ use town_core::{Kind, RULES_VERSION, RuleError, STARTING_BALANCE};
 
 use crate::auth::{Player, digest};
 use crate::error::{ApiError, ApiResult};
-use crate::{AppState, IslandChanged};
+use crate::{AppState, IslandChanged, Notice};
 
 const MAX_KEY_LEN: usize = 128;
+/// 提案确认专用的幂等键前缀（`proposal:<编号>`），玩家自己的请求不能用。
+pub const PROPOSAL_KEY_PREFIX: &str = "proposal:";
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -82,9 +84,42 @@ pub async fn execute(
                 "写请求需要 1–128 字符的 Idempotency-Key",
             )
         })?;
-    let hash = digest(&body.to_string());
+    if key.starts_with(PROPOSAL_KEY_PREFIX) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "IDEMPOTENCY_KEY_RESERVED",
+            "proposal: 开头的 Idempotency-Key 留给提案确认",
+        ));
+    }
     let mut tx = state.pool.begin().await?;
+    let (result, changed) = run(&mut tx, state, player, key, body).await?;
+    tx.commit().await?;
+    notify_islands(state, &changed);
+    Ok(result)
+}
 
+/// 提交之后才通知；没有订阅者时 send 报错，忽略即可。
+pub fn notify_islands(state: &AppState, changed: &Changed) {
+    for &(island_id, version) in changed {
+        let _ = state.events.send(Notice::Island(IslandChanged {
+            world_id: state.world_id,
+            island_id,
+            version,
+        }));
+    }
+}
+
+/// 在调用方的事务里执行一条命令（/commands 与提案确认共用的唯一执行路径）：
+/// 先写命令记录（同键同内容返回原结果），再分派业务，最后存结果。不提交、不通知，
+/// 调用方提交后再用 [`notify_islands`] 通知返回的岛。出错时调用方必须回滚这个事务（或保存点）。
+pub async fn run(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    key: &str,
+    body: Value,
+) -> ApiResult<(Value, Changed)> {
+    let hash = digest(&body.to_string());
     let inserted: Option<i64> = sqlx::query_scalar(
         "INSERT INTO commands (player_id, idempotency_key, payload_hash) VALUES ($1, $2, $3)
          ON CONFLICT (player_id, idempotency_key) DO NOTHING RETURNING id",
@@ -109,15 +144,15 @@ pub async fn execute(
                 "同一个 Idempotency-Key 不能用于不同内容",
             ));
         }
-        return Ok(result.unwrap_or(Value::Null));
+        return Ok((result.unwrap_or(Value::Null), Vec::new()));
     };
 
     let command: Command = serde_json::from_value(body)
         .map_err(|e| ApiError::bad_request(format!("命令格式错误：{e}")))?;
     let (result, changed) = match command {
-        Command::Settle => settle(&mut tx, state, player, command_id).await?,
+        Command::Settle => settle(tx, state, player, command_id).await?,
         Command::ClaimDaily => (
-            claim_daily_command(&mut tx, state, player, command_id).await?,
+            claim_daily_command(tx, state, player, command_id).await?,
             Vec::new(),
         ),
         Command::Apply {
@@ -126,7 +161,7 @@ pub async fn execute(
             actions,
         } => {
             apply(
-                &mut tx,
+                tx,
                 state,
                 player,
                 command_id,
@@ -140,39 +175,23 @@ pub async fn execute(
             listing_id,
             expected_price,
             ..
-        } => {
-            buy(
-                &mut tx,
-                state,
-                player,
-                command_id,
-                listing_id,
-                expected_price,
-            )
-            .await?
-        }
+        } => buy(tx, state, player, command_id, listing_id, expected_price).await?,
         Command::WriteNote {
             island_id,
             about_seq,
             text,
-        } => {
-            write_note(
-                &mut tx, state, player, command_id, island_id, about_seq, &text,
-            )
-            .await?
-        }
+        } => write_note(tx, state, player, command_id, island_id, about_seq, &text).await?,
         Command::LeaveMessage { island_id, text } => {
-            leave_message(&mut tx, state, player, command_id, island_id, &text).await?
+            leave_message(tx, state, player, command_id, island_id, &text).await?
         }
         // 隐藏与举报不改岛版本，不发通知。
         Command::HideMessage { content_id } => (
-            hide_message(&mut tx, state, player, content_id).await?,
+            hide_message(tx, state, player, content_id).await?,
             Vec::new(),
         ),
-        Command::Report { content_id } => (
-            report(&mut tx, state, player, content_id).await?,
-            Vec::new(),
-        ),
+        Command::Report { content_id } => {
+            (report(tx, state, player, content_id).await?, Vec::new())
+        }
     };
 
     sqlx::query("UPDATE commands SET result = $1 WHERE id = $2")
@@ -180,20 +199,11 @@ pub async fn execute(
         .bind(command_id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    // 提交之后才通知；没有订阅者时 send 报错，忽略即可。
-    for (island_id, version) in changed {
-        let _ = state.events.send(IslandChanged {
-            world_id: state.world_id,
-            island_id,
-            version,
-        });
-    }
-    Ok(result)
+    Ok((result, changed))
 }
 
 /// 本命令改变了版本的岛：（岛编号, 新版本）。
-type Changed = Vec<(i64, i64)>;
+pub type Changed = Vec<(i64, i64)>;
 
 /// 入驻：首次加入世界时发 100 币并生成小岛；之后重复调用只返回现状。
 async fn settle(
@@ -445,6 +455,7 @@ pub async fn member_balance(
 }
 
 /// 建造与上架。锁顺序固定为：岛（按编号）→ 成员（按玩家编号）→ 商品。
+/// 提案确认在这之前先锁提案行（提案 → 岛 → 成员 → 商品），见 proposals.rs。
 #[allow(clippy::too_many_arguments)]
 async fn apply(
     tx: &mut PgConnection,
@@ -460,11 +471,7 @@ async fn apply(
         return Err(ApiError::not_owner());
     }
     if island.version != expected_version {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "STATE_CHANGED",
-            "岛上状态已变化，请重新预览",
-        ));
+        return Err(state_changed());
     }
     let balance = member_balance(tx, state.world_id, player.id, true).await?;
     // 商品行最后锁（岛 → 成员 → 商品）。这是锁住商品后的防御性重读（买家必须先持有卖家岛锁，已提交的购买会推进岛版本并触发 STATE_CHANGED）。
@@ -662,16 +669,7 @@ async fn buy(
         expected_price,
         seller_id == player.id,
     )
-    .map_err(|e| ApiError {
-        status: if e == RuleError::ListingNotFound {
-            StatusCode::NOT_FOUND
-        } else {
-            StatusCode::UNPROCESSABLE_ENTITY
-        },
-        code: e.code(),
-        message: e.to_string(),
-        index: None,
-    })?;
+    .map_err(purchase_error)?;
     let (Some(listing), Some((_, _, icon, _, _, shop_name))) = (listing, row) else {
         return Err(listing_not_found());
     };
@@ -826,17 +824,15 @@ async fn insert_content(
     .await?)
 }
 
-/// 手记：只限岛主，挂在本岛已有的事件上，并在本岛记 note_written。
-async fn write_note(
-    tx: &mut PgConnection,
-    state: &AppState,
+/// 手记规则（写入与提案预演共用）：只有岛主能写，所评事件须在本岛，正文按 clean_note 清洗。返回清洗后的正文。
+async fn check_note(
+    conn: &mut PgConnection,
+    owner_id: i64,
     player: &Player,
-    command_id: i64,
     island_id: i64,
     about_seq: i64,
     text: &str,
-) -> ApiResult<(Value, Changed)> {
-    let (owner_id, version) = lock_island(tx, state.world_id, island_id).await?;
+) -> ApiResult<String> {
     if owner_id != player.id {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
@@ -849,7 +845,7 @@ async fn write_note(
         sqlx::query_scalar("SELECT 1 FROM events WHERE island_id = $1 AND seq = $2")
             .bind(island_id)
             .bind(about_seq)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *conn)
             .await?;
     if exists.is_none() {
         return Err(ApiError::new(
@@ -858,6 +854,41 @@ async fn write_note(
             "本岛没有这条事件",
         ));
     }
+    Ok(body)
+}
+
+/// 预演一条手记（不加锁、不写库），规则与 `write_note` 相同。
+pub async fn preview_note(
+    conn: &mut PgConnection,
+    world_id: i64,
+    player: &Player,
+    island_id: i64,
+    about_seq: i64,
+    text: &str,
+) -> ApiResult<Value> {
+    let owner_id: Option<i64> =
+        sqlx::query_scalar("SELECT owner_id FROM islands WHERE id = $1 AND world_id = $2")
+            .bind(island_id)
+            .bind(world_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let owner_id = owner_id.ok_or_else(ApiError::island_not_found)?;
+    let body = check_note(conn, owner_id, player, island_id, about_seq, text).await?;
+    Ok(json!({ "spent": 0, "aboutSeq": about_seq, "text": body }))
+}
+
+/// 手记：只限岛主，挂在本岛已有的事件上，并在本岛记 note_written。
+async fn write_note(
+    tx: &mut PgConnection,
+    state: &AppState,
+    player: &Player,
+    command_id: i64,
+    island_id: i64,
+    about_seq: i64,
+    text: &str,
+) -> ApiResult<(Value, Changed)> {
+    let (owner_id, version) = lock_island(tx, state.world_id, island_id).await?;
+    let body = check_note(tx, owner_id, player, island_id, about_seq, text).await?;
     let content_id =
         insert_content(tx, state, player, island_id, "note", &body, Some(about_seq)).await?;
     let event = EventPayload::NoteWritten {
@@ -1034,11 +1065,36 @@ pub async fn preview(
     actions: &[Action],
 ) -> ApiResult<Value> {
     let mut conn = pool.acquire().await?;
-    let island = load_island(&mut conn, world_id, island_id, false).await?;
+    let (_, preview) = preview_apply(&mut conn, world_id, player, island_id, None, actions).await?;
+    Ok(preview)
+}
+
+fn state_changed() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "STATE_CHANGED",
+        "岛上状态已变化，请重新预览",
+    )
+}
+
+/// 预演一批建造 / 经营动作（不加锁、不写库），返回（花费, 预览）。
+/// 给了 expected_version 时，岛版本不同 → STATE_CHANGED。
+pub async fn preview_apply(
+    conn: &mut PgConnection,
+    world_id: i64,
+    player: &Player,
+    island_id: i64,
+    expected_version: Option<i64>,
+    actions: &[Action],
+) -> ApiResult<(u32, Value)> {
+    let island = load_island(conn, world_id, island_id, false).await?;
     if island.owner_id != player.id {
         return Err(ApiError::not_owner());
     }
-    let balance = member_balance(&mut conn, world_id, player.id, false).await?;
+    if expected_version.is_some_and(|v| v != island.version) {
+        return Err(state_changed());
+    }
+    let balance = member_balance(conn, world_id, player.id, false).await?;
     let outcome = simulate(&island.state, balance, actions)?;
     let costs: Vec<u32> = actions
         .iter()
@@ -1050,11 +1106,111 @@ pub async fn preview(
             Action::SetPrice { .. } => 0,
         })
         .collect();
-    Ok(json!({
-        "expectedVersion": island.version,
-        "costs": costs,
-        "spent": outcome.spent,
-        "balanceAfter": outcome.balance_after,
-        "events": outcome.events,
-    }))
+    Ok((
+        outcome.spent,
+        json!({
+            "expectedVersion": island.version,
+            "costs": costs,
+            "spent": outcome.spent,
+            "balanceAfter": outcome.balance_after,
+            "events": outcome.events,
+        }),
+    ))
+}
+
+fn purchase_error(e: RuleError) -> ApiError {
+    ApiError {
+        status: if e == RuleError::ListingNotFound {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::UNPROCESSABLE_ENTITY
+        },
+        code: e.code(),
+        message: e.to_string(),
+        index: None,
+    }
+}
+
+/// 预演一次购买（不加锁、不写库），规则与 `buy` 相同。返回（卖家岛编号, 预览）。
+pub async fn preview_buy(
+    conn: &mut PgConnection,
+    world_id: i64,
+    player: &Player,
+    listing_id: i64,
+    expected_price: u32,
+) -> ApiResult<(i64, Value)> {
+    type Row = (
+        String,
+        String,
+        String,
+        i32,
+        i32,
+        i64,
+        Option<String>,
+        i64,
+        i64,
+        String,
+    );
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT l.name, l.description, l.icon, l.price, l.stock, l.version, b.name, i.id, i.owner_id, p.nickname
+         FROM listings l
+         JOIN buildings b ON b.id = l.shop_id
+         JOIN islands i ON i.id = b.island_id
+         JOIN players p ON p.id = i.owner_id
+         WHERE l.id = $1 AND i.world_id = $2",
+    )
+    .bind(listing_id)
+    .bind(world_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((
+        name,
+        description,
+        icon,
+        price,
+        stock,
+        version,
+        shop,
+        seller_island,
+        seller_id,
+        seller,
+    )) = row
+    else {
+        return Err(listing_not_found());
+    };
+    let balance = member_balance(conn, world_id, player.id, false).await?;
+    let listing = Listing {
+        name: name.clone(),
+        description,
+        icon: serde_json::from_value(Value::String(icon.clone())).map_err(|_| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL",
+                "图标数据损坏",
+            )
+        })?,
+        price: price as u32,
+        stock: stock as u32,
+    };
+    let price = town_core::trade::check_purchase(
+        Some(&listing),
+        balance,
+        expected_price,
+        seller_id == player.id,
+    )
+    .map_err(purchase_error)?;
+    Ok((
+        seller_island,
+        json!({
+            "listingId": listing_id,
+            "listingVersion": version,
+            "productName": name,
+            "icon": icon,
+            "shopName": shop,
+            "sellerNickname": seller,
+            "sellerIslandId": seller_island,
+            "price": price,
+            "balanceAfter": balance - price,
+        }),
+    ))
 }

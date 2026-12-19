@@ -11,6 +11,7 @@ import {
   type Kind,
   type Me,
   type Preview,
+  type Proposal,
   type BuyResult,
   type InventoryItem,
   type Summary,
@@ -21,13 +22,16 @@ import {
 } from '../api'
 import { paintBuilding } from '../buildingArt'
 import { describeEvent, findSoldSeq, historyRows, kindName, replayNodes } from '../events'
+import { describeAction, proposalBuildings, unexpired } from '../proposals'
 import { type RehearsalStep, rehearse } from '../rehearsal'
 import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
+import AgentPanel from './AgentPanel.vue'
 import BuyDialog from './BuyDialog.vue'
 import InventoryPanel from './InventoryPanel.vue'
 import ChroniclePanel from './ChroniclePanel.vue'
 import GuestbookPanel from './GuestbookPanel.vue'
 import IslandMap from './IslandMap.vue'
+import ProposalCard from './ProposalCard.vue'
 import ReplayBar from './ReplayBar.vue'
 import SummaryCard from './SummaryCard.vue'
 import { VersionTracker, connectStream } from '../stream'
@@ -38,7 +42,7 @@ const emit = defineEmits<{ navigate: [islandId: number]; refreshMe: [] }>()
 const island = ref<Island | null>(null)
 const events = ref<IslandEvent[]>([])
 const directory = ref<IslandSummary[]>([])
-type Panel = 'build' | 'history' | 'world' | 'bag' | 'guestbook'
+type Panel = 'build' | 'history' | 'world' | 'bag' | 'guestbook' | 'ai'
 const panel = ref<Panel>('build')
 const worldTab = ref<'islands' | 'chronicle'>('islands')
 // 窄屏默认收起抽屉，点工具栏再展开
@@ -106,11 +110,17 @@ const drawerEl = ref<HTMLElement>()
 // 离线摘要
 const summary = ref<Summary | null>(null)
 
+// AI：「连接 AI」框与待确认的提案。到期的提案按本地时钟隐藏（服务端确认时也会拒绝）。
+const agentOpen = ref(false)
+const proposals = ref<Proposal[]>([])
+const nowMs = ref(Date.now())
+let proposalGen = 0
+
 /** 各岛已持有的版本：挡住乱序到达的旧通知。 */
 const versions = new VersionTracker()
 
 /** events 属于哪座岛（增量读取只能接在同一座岛的岛史后面）。 */
-let eventsIsland: number | null = null
+const eventsIsland = ref<number | null>(null)
 /** 每次 load 加一；读完时已不是最新一次的结果直接丢弃。 */
 let loadGen = 0
 
@@ -122,7 +132,7 @@ async function load(mode: 'full' | 'incremental' = 'full') {
   loadError.value = ''
   const id = props.islandId
   const gen = ++loadGen
-  const base = mode === 'incremental' && eventsIsland === id ? events.value : []
+  const base = mode === 'incremental' && eventsIsland.value === id ? events.value : []
   const after = base.length ? base[base.length - 1].seq : 0
   try {
     const [i, e] = await Promise.all([api.island(id), eventsSince(id, after)])
@@ -130,7 +140,7 @@ async function load(mode: 'full' | 'incremental' = 'full') {
     if (gen !== loadGen || id !== props.islandId) return
     island.value = i
     events.value = after ? [...base, ...e.events.filter((x) => x.seq > after)] : e.events
-    eventsIsland = id
+    eventsIsland.value = id
     versions.hold(i.id, i.version)
     if (e.truncated) notice.value = `岛史太长，这次只读到第 ${events.value[events.value.length - 1]?.seq ?? 0} 条`
   } catch (e) {
@@ -214,6 +224,13 @@ const draftBuildings = computed<Building[]>(() =>
   draft.value.flatMap((a) => (a.type === 'build' ? [{ kind: a.kind, x: a.x, y: a.y, name: a.name ?? null }] : [])),
 )
 
+/** 还没到期的待确认提案。 */
+const pending = computed(() => unexpired(proposals.value, nowMs.value))
+/** 打开「AI 提的方案」面板时，本岛建造提案的建筑在地图上半透明预览。 */
+const proposalPreview = computed<Building[]>(() =>
+  drawerOpen.value && panel.value === 'ai' ? proposalBuildings(pending.value, island.value?.id ?? null) : [],
+)
+
 const errorTile = computed(() => {
   const i = previewError.value?.index
   const a = i == null ? undefined : draft.value[i]
@@ -223,7 +240,7 @@ const errorTile = computed(() => {
 const sceneView = computed(() => ({
   terrain: view.value?.terrain ?? [],
   buildings: view.value?.buildings ?? [],
-  draft: replaying.value ? [] : draftBuildings.value,
+  draft: replaying.value ? [] : [...draftBuildings.value, ...proposalPreview.value],
   tool: isOwner.value && canWrite.value ? tool.value : null,
   errorTile: replaying.value ? null : errorTile.value,
   islandId: view.value?.id ?? null,
@@ -231,13 +248,6 @@ const sceneView = computed(() => ({
 
 function price(kind: Kind): number {
   return island.value?.prices[kind] ?? 0
-}
-
-function describeAction(a: Action): string {
-  if (a.type === 'build') return `${kindName(a.kind)}${a.name ? `「${a.name}」` : ''} @ (${a.x}, ${a.y})`
-  if (a.type === 'restock') return `补货 ${a.stock} 件`
-  if (a.type === 'set_price') return `调价为 ${a.price} 币`
-  return `上架「${a.name}」${a.price} 币 × 备货 ${a.stock}`
 }
 
 function clearDraft() {
@@ -268,6 +278,8 @@ async function runPreview() {
 
 function onTile(x: number, y: number) {
   if (!isOwner.value || !canWrite.value || !tool.value) return
+  // 方案面板打开时地图上是 AI 的预览，不接受玩家放置
+  if (drawerOpen.value && panel.value === 'ai') return
   if (tool.value === 'shop' && !shopName.value.trim()) {
     notice.value = '先在建造面板填写店名，再点地块放店铺'
     return
@@ -511,6 +523,49 @@ async function closeSummary() {
   }
 }
 
+/** 读待确认的提案；读的过程中又有更新的读取则丢弃旧结果。 */
+async function loadProposals() {
+  const gen = ++proposalGen
+  try {
+    const items = (await api.pendingProposals()).items
+    if (gen !== proposalGen) return
+    proposals.value = items
+    nowMs.value = Date.now()
+  } catch {
+    // 读不到不打扰玩家；下次通知或重连时再读
+  }
+}
+
+/** 打开「AI 提的方案」面板（已打开则保持）。 */
+function openProposals() {
+  // 预览的建筑与玩家自己的放置互不干扰：打开方案面板时收起建造工具
+  tool.value = null
+  panel.value = 'ai'
+  drawerOpen.value = true
+}
+
+/** 提案的手记写给哪条岛史：本岛岛史里找得到就给出说明。 */
+function aboutSeq(islandId: number, seq: number): string | null {
+  if (islandId !== props.islandId || eventsIsland.value !== islandId) return null
+  const e = events.value.find((x) => x.seq === seq)
+  return e ? describeEvent(e.payload) : null
+}
+
+/** 确认 / 拒绝结束：无论成败都以服务端为准重读提案、余额、岛屿（购买还有背包）。 */
+function onProposalSettled(ok: boolean, text: string, p: Proposal) {
+  notice.value = text
+  void loadProposals()
+  emit('refreshMe')
+  if (p.kind === 'buy') bagRefresh.value++
+  void load().then(() => (draft.value.length ? runPreview() : undefined))
+  if (!ok) drawerOpen.value = true
+}
+
+function onProposalChanged(_id: number, status: string) {
+  if (status === 'pending') notice.value = 'AI 提交了新方案，点右上角「AI 方案」查看'
+  void loadProposals()
+}
+
 // 实时通知：只重读，不在本地累加任何数值
 function onIslandChanged(islandId: number, version: number) {
   // 自己岛的通知总是重读 /me：版本可能已被别的读取越过，但余额仍可能没更新
@@ -523,6 +578,7 @@ function onIslandChanged(islandId: number, version: number) {
 }
 
 function onResync() {
+  void loadProposals()
   guestbookRefresh.value++
   bagRefresh.value++
   emit('refreshMe')
@@ -530,10 +586,17 @@ function onResync() {
 }
 
 let closeStream: (() => void) | null = null
+let clock: number | undefined
 onMounted(() => {
-  closeStream = connectStream(onIslandChanged, onResync)
+  closeStream = connectStream({ onIsland: onIslandChanged, onResync, onProposal: onProposalChanged })
+  void loadProposals()
+  // 倒计时：每秒走一格
+  clock = window.setInterval(() => (nowMs.value = Date.now()), 1000)
 })
-onBeforeUnmount(() => closeStream?.())
+onBeforeUnmount(() => {
+  closeStream?.()
+  window.clearInterval(clock)
+})
 
 function goHome() {
   if (!props.me.member) return
@@ -578,23 +641,35 @@ async function copyLink() {
       <IslandMap v-if="view" :view="sceneView" @tile="onTile" />
     </section>
 
-    <div class="pixel-box hud-title" :class="{ narrow: dailyClaimable }">
-      <span class="owner">{{ island ? `${island.owner.nickname} 的岛` : '加载中…' }}</span>
-      <span v-if="island && !isOwner" class="tag">访客</span>
-      <small>世界第 {{ me.worldDay }} 天</small>
-    </div>
-    <div class="pixel-box hud-coins" :title="`${me.player.nickname} 的余额`">
-      <span class="coin" /><b data-testid="balance">{{ balance }}</b>
-      <button
-        v-if="dailyClaimable && canWrite"
-        class="btn daily"
-        :disabled="dailyBusy"
-        title="余额不足 10 币时，每个世界日可领一次"
-        data-testid="claim-daily"
-        @click="claimDaily"
-      >
-        领委托 +5
-      </button>
+    <!-- 顶栏：标题占用余额框之外的实际剩余宽度 -->
+    <div class="hud-top">
+      <div class="pixel-box hud-title">
+        <span class="owner">{{ island ? `${island.owner.nickname} 的岛` : '加载中…' }}</span>
+        <span v-if="island && !isOwner" class="tag">访客</span>
+        <small>世界第 {{ me.worldDay }} 天</small>
+      </div>
+      <div class="pixel-box hud-coins" :title="`${me.player.nickname} 的余额`">
+        <span class="coin" /><b data-testid="balance">{{ balance }}</b>
+        <button
+          v-if="dailyClaimable && canWrite"
+          class="btn daily"
+          :disabled="dailyBusy"
+          title="余额不足 10 币时，每个世界日可领一次"
+          data-testid="claim-daily"
+          @click="claimDaily"
+        >
+          <span class="full">领委托 +5</span><span class="short">委托</span>
+        </button>
+        <button
+          v-if="pending.length"
+          class="btn ai-badge"
+          :title="`有 ${pending.length} 个 AI 方案等你确认`"
+          data-testid="proposals-badge"
+          @click="openProposals"
+        >
+          <span class="full">AI 方案 {{ pending.length }}</span><span class="short">AI {{ pending.length }}</span>
+        </button>
+      </div>
     </div>
 
     <ReplayBar v-if="replaySeq !== null" class="replay-pos" :seq="replaySeq" :label="replayLabel" @exit="exitReplay" />
@@ -721,6 +796,27 @@ async function copyLink() {
         </div>
       </section>
 
+      <section v-if="panel === 'ai'" data-testid="proposals">
+        <h3>AI 提的方案</h3>
+        <p v-if="!pending.length" class="muted">
+          没有待确认的方案。AI 提交方案后会出现在这里，5 分钟内有效。
+          <button class="link" @click="agentOpen = true">连接 AI…</button>
+        </p>
+        <ProposalCard
+          v-for="p in pending"
+          :key="p.id"
+          :proposal="p"
+          :balance="balance"
+          :now-ms="nowMs"
+          :can-write="canWrite"
+          :island-id="islandId"
+          :own-island-id="me.member?.islandId ?? null"
+          :about="aboutSeq"
+          @settled="onProposalSettled"
+          @visit="(id) => emit('navigate', id)"
+        />
+      </section>
+
       <GuestbookPanel
         v-if="panel === 'guestbook' && island"
         :island-id="island.id"
@@ -815,16 +911,19 @@ async function copyLink() {
       @uncertain="refreshAfterBuy"
     />
 
+    <AgentPanel v-if="agentOpen" @close="agentOpen = false" @revoked="loadProposals" />
+
     <SummaryCard v-if="summary" class="summary-pos" :summary="summary" @close="closeSummary" />
 
     <nav class="pixel-box toolbar">
       <button v-if="isOwner" class="btn on" @click="goHome"><span aria-hidden="true">🏝</span>我的岛</button>
       <button v-else class="btn ghost" @click="goHome"><span aria-hidden="true">🏠</span>回家</button>
-      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span>世界地图</button>
+      <button class="btn ghost" :class="{ on: drawerOpen && panel === 'world' }" @click="openPanel('world')"><span aria-hidden="true">🗺</span><span class="full">世界地图</span><span class="short">地图</span></button>
       <button v-if="isOwner && canWrite" class="btn ghost" :class="{ on: drawerOpen && panel === 'build' }" @click="openPanel('build')"><span aria-hidden="true">🔨</span>建造</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'bag' }" data-testid="open-bag" @click="openPanel('bag')"><span aria-hidden="true">🎒</span>背包</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'guestbook' }" data-testid="open-guestbook" @click="openPanel('guestbook')"><span aria-hidden="true">📖</span>签名簿</button>
       <button class="btn ghost" :class="{ on: drawerOpen && panel === 'history' }" data-testid="open-history" @click="openPanel('history')"><span aria-hidden="true">📜</span>岛史</button>
+      <button class="btn ghost" :class="{ on: agentOpen }" data-testid="open-agent" @click="agentOpen = true"><span aria-hidden="true">🤖</span><span class="full">连接 AI</span><span class="short">AI</span></button>
     </nav>
   </div>
 </template>
@@ -834,12 +933,16 @@ async function copyLink() {
 .stage { position: absolute; inset: 0; background: var(--sea); }
 .game > .pixel-box { position: absolute; z-index: 1; }
 
-.hud-title { left: 20px; top: 20px; padding: 8px 14px; font-size: 24px; max-width: calc(100vw - 200px); }
+.hud-top {
+  position: absolute; z-index: 1; left: 20px; right: 20px; top: 20px;
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; pointer-events: none;
+}
+.hud-top > * { pointer-events: auto; }
+.hud-title { flex: 0 1 auto; min-width: 0; padding: 8px 14px; font-size: 24px; }
 .hud-title .owner { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-.hud-title.narrow { max-width: calc(100vw - 300px); }
 .hud-title small { display: block; font-size: 12px; opacity: .7; }
 .tag { margin-left: 8px; font-size: 12px; padding: 1px 6px; background: var(--line); color: var(--btn-ink); vertical-align: middle; }
-.hud-coins { right: 20px; top: 20px; padding: 8px 14px; font-size: 24px; display: flex; align-items: center; gap: 8px; }
+.hud-coins { flex: none; padding: 8px 14px; font-size: 24px; display: flex; align-items: center; gap: 8px; }
 .coin { width: 16px; height: 16px; background: #f6c445; box-shadow: inset -3px -3px 0 #c98a1b, inset 3px 3px 0 #fff1a8; }
 
 .drawer {
@@ -883,7 +986,9 @@ async function copyLink() {
 .rehearsal p { margin: 6px 0; }
 .rehearsal .actions { display: flex; gap: 12px; margin-top: 8px; }
 .badge { display: inline-block; margin-right: 6px; padding: 1px 6px; background: var(--accent); color: var(--btn-ink); }
-.daily { font-size: 12px; padding: 4px 8px; margin-left: 4px; }
+.daily, .ai-badge { font-size: 12px; padding: 4px 8px; margin-left: 4px; }
+.ai-badge { background: var(--accent); }
+.short { display: none; }
 
 .plan { border-top: 3px dashed var(--slot-line); margin-top: 12px; padding-top: 10px; line-height: 1.8; }
 .plan .row { display: flex; gap: 8px; align-items: baseline; }
@@ -920,15 +1025,18 @@ async function copyLink() {
 .toolbar { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 12px; display: flex; gap: 12px; font-size: 12px; }
 
 @media (max-width: 860px) {
-  .hud-title { left: 12px; top: 12px; max-width: calc(100vw - 190px); }
-  .hud-title.narrow { max-width: calc(100vw - 290px); }
-  .hud-coins { right: 12px; top: 12px; }
+  .hud-top { left: 12px; right: 12px; top: 12px; gap: 16px; }
+  /* 窄屏按钮用短文字 */
+  .full { display: none; }
+  .short { display: inline; }
+  .hud-coins { padding: 8px 10px; gap: 6px; }
+  .daily, .ai-badge { padding: 4px 6px; margin-left: 0; }
   .drawer { left: 12px; right: 12px; top: 100px; width: auto; max-height: 45vh; }
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }
   /* 窄屏抽屉占上半屏，横幅放在工具栏上方，提示再往上让 */
   .game > .replay-pos { left: 12px; right: 12px; top: auto; bottom: 92px; max-width: none; }
   .toast.lifted { bottom: 180px; }
-  .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 8px; padding: 8px; font-size: 12px; }
-  .toolbar .btn { flex-direction: column; gap: 2px; padding: 4px 2px; flex: 1; min-width: 0; }
+  .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 6px; padding: 8px; font-size: 12px; }
+  .toolbar .btn { flex-direction: column; gap: 2px; padding: 4px 0; flex: 1 1 0; min-width: 0; overflow: hidden; }
 }
 </style>

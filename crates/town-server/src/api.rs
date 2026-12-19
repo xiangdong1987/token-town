@@ -1,4 +1,7 @@
 //! /api/v1 路由。所有读写都要求登录；写入身份只取自会话，不信任客户端提交的主人或余额。
+//!
+//! 每个处理函数用提取器声明调用者：[`Session`]（只收浏览器会话，默认）、[`Reader`]（AI 可读接口，
+//! 会话或 Bearer）、[`agent::Proposer`]（只收 propose 范围的 Bearer，提交提案）、[`NoAgent`]（无需登录但拒绝 Bearer）。不要在处理函数里直接解析 cookie。
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -17,11 +20,13 @@ use tokio::sync::broadcast::error::RecvError;
 use town_core::island::{Action, EventPayload, IslandState};
 use town_core::{Kind, RULES_VERSION};
 
-use crate::AppState;
+use crate::agent::{self, NoAgent, Reader, Session};
 use crate::auth::{self, Player};
 use crate::commands::{self, load_island};
 use crate::content::{EventRow, content_text, render_events};
 use crate::error::{ApiError, ApiResult};
+use crate::proposals;
+use crate::{AppState, Notice};
 
 const PAGE_ISLANDS: i64 = 20;
 const PAGE_EVENTS: i64 = 50;
@@ -50,6 +55,21 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/islands/{id}/preview", post(preview))
         .route("/api/v1/commands", post(command))
         .route("/api/v1/stream", get(stream_events))
+        .route(
+            "/api/v1/agent-grants",
+            get(agent::list_grants).post(agent::create_grant),
+        )
+        .route(
+            "/api/v1/agent-grants/{id}/revoke",
+            post(agent::revoke_grant),
+        )
+        .route(
+            "/api/v1/proposals",
+            get(proposals::list).post(proposals::create),
+        )
+        .route("/api/v1/proposals/{id}", get(proposals::get))
+        .route("/api/v1/proposals/{id}/confirm", post(proposals::confirm))
+        .route("/api/v1/proposals/{id}/reject", post(proposals::reject))
 }
 
 async fn health() -> Json<Value> {
@@ -64,6 +84,7 @@ struct RedeemBody {
 
 async fn redeem(
     State(state): State<AppState>,
+    _: NoAgent,
     jar: CookieJar,
     Json(body): Json<RedeemBody>,
 ) -> ApiResult<(CookieJar, Json<Value>)> {
@@ -74,6 +95,7 @@ async fn redeem(
 
 async fn logout(
     State(state): State<AppState>,
+    _: NoAgent,
     jar: CookieJar,
 ) -> ApiResult<(CookieJar, Json<Value>)> {
     Ok((
@@ -111,17 +133,19 @@ async fn me_json(state: &AppState, player: &Player) -> ApiResult<Value> {
     }))
 }
 
-async fn me(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
-    let player = auth::current(&state, &jar).await?;
-    Ok(Json(me_json(&state, &player).await?))
+async fn me(State(state): State<AppState>, Reader(caller): Reader) -> ApiResult<Json<Value>> {
+    Ok(Json(me_json(&state, caller.player()).await?))
 }
 
 /// 购买编号、店名、商品名、图标、单价、卖家昵称、卖家岛、成交时间。
 type InventoryRow = (i64, String, String, String, i32, String, i64, String);
 
 /// 背包：本人在本世界买到的纪念品，最新的在前，最多 50 件。内容是成交时的快照。
-async fn inventory(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
-    let player = auth::current(&state, &jar).await?;
+async fn inventory(
+    State(state): State<AppState>,
+    Reader(caller): Reader,
+) -> ApiResult<Json<Value>> {
+    let player = caller.player();
     let rows: Vec<InventoryRow> = sqlx::query_as(
         "SELECT pu.id, pu.shop_name, pu.product_name, pu.icon, pu.unit_price, s.nickname, pu.seller_island_id,
                 to_char(pu.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')
@@ -159,10 +183,9 @@ struct Cursor {
 /// 世界目录：按岛编号游标分页，每页 20。
 async fn list_islands(
     State(state): State<AppState>,
-    jar: CookieJar,
+    _: Reader,
     Query(q): Query<Cursor>,
 ) -> ApiResult<Json<Value>> {
-    auth::current(&state, &jar).await?;
     let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
         "SELECT i.id, p.nickname, b.name FROM islands i
          JOIN players p ON p.id = i.owner_id
@@ -193,11 +216,11 @@ struct IslandQuery {
 /// 当前岛；带 `atSeq=n` 时返回第 n 条事件之后的只读快照（由事件回放得出，不写库）。
 async fn get_island(
     State(state): State<AppState>,
-    jar: CookieJar,
+    Reader(caller): Reader,
     Path(id): Path<i64>,
     Query(q): Query<IslandQuery>,
 ) -> ApiResult<Json<Value>> {
-    let player = auth::current(&state, &jar).await?;
+    let player = caller.player();
     let mut conn = state.pool.acquire().await?;
     let island = load_island(&mut conn, state.world_id, id, false).await?;
     let owner: String = sqlx::query_scalar("SELECT nickname FROM players WHERE id = $1")
@@ -302,11 +325,10 @@ struct EventsQuery {
 /// 岛史：按序号分页，每页最多 50 项。
 async fn island_events(
     State(state): State<AppState>,
-    jar: CookieJar,
+    _: Reader,
     Path(id): Path<i64>,
     Query(q): Query<EventsQuery>,
 ) -> ApiResult<Json<Value>> {
-    auth::current(&state, &jar).await?;
     let mut conn = state.pool.acquire().await?;
     load_island(&mut conn, state.world_id, id, false).await?;
     let rows: Vec<EventRow> = sqlx::query_as(
@@ -334,11 +356,10 @@ type GuestbookRow = (i64, String, String, String, String);
 /// 签名簿：本岛留言，新到旧，按留言编号游标分页，每页最多 50 条。被隐藏的只给占位符。
 async fn guestbook(
     State(state): State<AppState>,
-    jar: CookieJar,
+    _: Reader,
     Path(id): Path<i64>,
     Query(q): Query<GuestbookQuery>,
 ) -> ApiResult<Json<Value>> {
-    auth::current(&state, &jar).await?;
     let island: Option<i64> =
         sqlx::query_scalar("SELECT id FROM islands WHERE id = $1 AND world_id = $2")
             .bind(id)
@@ -380,11 +401,10 @@ struct PreviewBody {
 
 async fn preview(
     State(state): State<AppState>,
-    jar: CookieJar,
+    Session(player): Session,
     Path(id): Path<i64>,
     Json(body): Json<PreviewBody>,
 ) -> ApiResult<Json<Value>> {
-    let player = auth::current(&state, &jar).await?;
     Ok(Json(
         commands::preview(&state.pool, state.world_id, &player, id, &body.actions).await?,
     ))
@@ -392,31 +412,36 @@ async fn preview(
 
 async fn command(
     State(state): State<AppState>,
-    jar: CookieJar,
+    Session(player): Session,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    let player = auth::current(&state, &jar).await?;
     let key = headers.get("Idempotency-Key").and_then(|v| v.to_str().ok());
     Ok(Json(commands::execute(&state, &player, key, body).await?))
 }
 
-/// 实时通知（SSE）：本世界某座岛提交后版本变化时推送 `island`，data 只有岛编号与新版本。
+/// 实时通知（SSE）：本世界某座岛提交后版本变化时推送 `island`，data 只有岛编号与新版本；
+/// 本人的提案新建或状态变化时推送 `proposal`，data 只有提案编号与状态（别人的提案不推）。
 /// 客户端据此重新拉取，不靠通知累加任何数值。订阅者落后丢了通知时推送 `resync`，客户端应全量刷新。
 async fn stream_events(
     State(state): State<AppState>,
-    jar: CookieJar,
+    Session(player): Session,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    auth::current(&state, &jar).await?;
     // 在返回响应前订阅，之后提交的命令都能收到。
     let rx = state.events.subscribe();
     let world_id = state.world_id;
+    let player_id = player.id;
     let events = stream::unfold(rx, move |mut rx| async move {
         loop {
             let event = match rx.recv().await {
-                Ok(c) if c.world_id == world_id => Event::default()
+                Ok(Notice::Island(c)) if c.world_id == world_id => Event::default()
                     .event("island")
                     .data(json!({ "islandId": c.island_id, "version": c.version }).to_string()),
+                Ok(Notice::Proposal(p)) if p.world_id == world_id && p.player_id == player_id => {
+                    Event::default().event("proposal").data(
+                        json!({ "proposalId": p.proposal_id, "status": p.status }).to_string(),
+                    )
+                }
                 Ok(_) => continue,
                 Err(RecvError::Lagged(_)) => Event::default().event("resync").data("{}"),
                 Err(RecvError::Closed) => return None,
@@ -439,10 +464,9 @@ type ChronicleRow = (i64, i64, String, String, String, Value, Option<String>);
 /// 从 events 一次查询得出，按 (occurred_at, id) 倒序，以事件编号为游标，每页 50。
 async fn chronicle(
     State(state): State<AppState>,
-    jar: CookieJar,
+    _: Reader,
     Query(q): Query<ChronicleQuery>,
 ) -> ApiResult<Json<Value>> {
-    auth::current(&state, &jar).await?;
     let rows: Vec<ChronicleRow> = sqlx::query_as(
         "WITH firsts AS (
              SELECT DISTINCT ON (e.island_id, k.kind) e.id, e.island_id, k.kind, e.occurred_at, e.payload
@@ -505,11 +529,10 @@ struct ReadBody {
 /// 标记读到本岛第几条事件：只增不减，超过当前版本按当前版本记。天然幂等，不要幂等键。
 async fn mark_read(
     State(state): State<AppState>,
-    jar: CookieJar,
+    Session(player): Session,
     Path(id): Path<i64>,
     Json(body): Json<ReadBody>,
 ) -> ApiResult<Json<Value>> {
-    let player = auth::current(&state, &jar).await?;
     require_member(&state, player.id).await?;
     let last: Option<i64> = sqlx::query_scalar(
         "INSERT INTO island_reads (player_id, island_id, last_seq)
@@ -542,8 +565,10 @@ async fn require_member(state: &AppState, player_id: i64) -> ApiResult<()> {
 
 /// 离线摘要：自己不在时别人在自己岛上做了什么——已读之后、操作者不是岛主的事件按类型计数，
 /// 外加最近几条（新到旧，正文按屏蔽规则）。还没入驻时返回空摘要。只读。
-async fn summary(State(state): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
-    let player = auth::current(&state, &jar).await?;
+async fn summary(
+    State(state): State<AppState>,
+    Session(player): Session,
+) -> ApiResult<Json<Value>> {
     let mut conn = state.pool.acquire().await?;
     let row: Option<(i64, i64, i64)> = sqlx::query_as(
         "SELECT i.id, i.version, COALESCE(r.last_seq, 0) FROM islands i

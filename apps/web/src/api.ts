@@ -121,6 +121,71 @@ export interface InventoryItem {
   boughtAt: string
 }
 
+/** AI 凭据范围：只读，或读取＋提案（提案仍须本人确认）。 */
+export type GrantScope = 'read' | 'propose'
+
+/** 一条 AI 凭据（不含令牌）。时间均为 UTC ISO 文本。 */
+export interface AgentGrant {
+  id: number
+  scope: GrantScope
+  label: string
+  createdAt: string
+  expiresAt: string
+  revokedAt: string | null
+  lastUsedAt: string | null
+}
+
+/** 刚创建的凭据：明文令牌只在这里出现一次，不得持久化。 */
+export interface NewAgentGrant extends AgentGrant {
+  token: string
+}
+
+export type ProposalStatus = 'pending' | 'confirmed' | 'rejected' | 'expired' | 'revoked' | 'failed'
+
+/** 购买提案的预览：提案时的商品与价格。 */
+export interface BuyProposalPreview {
+  listingId: number
+  listingVersion: number
+  productName: string
+  icon: string
+  shopName: string | null
+  sellerNickname: string
+  sellerIslandId: number
+  price: number
+  balanceAfter: number
+}
+
+/** 手记提案的预览：不花钱。 */
+export interface NoteProposalPreview {
+  spent: number
+  aboutSeq: number
+  text: string
+}
+
+interface ProposalBase {
+  id: number
+  status: ProposalStatus
+  islandId: number
+  /** 内容摘要；确认时原样带回。 */
+  digest: string
+  result: unknown
+  grant: { id: number; label: string }
+  createdAt: string
+  expiresAt: string
+  decidedAt: string | null
+}
+
+export type Proposal = ProposalBase &
+  (
+    | {
+        kind: 'apply'
+        payload: { kind: 'apply'; islandId: number; expectedVersion: number; maxSpend: number; actions: Action[] }
+        preview: Preview
+      }
+    | { kind: 'buy'; payload: { kind: 'buy'; listingId: number; expectedPrice: number }; preview: BuyProposalPreview }
+    | { kind: 'note'; payload: { kind: 'note'; islandId: number; aboutSeq: number; text: string }; preview: NoteProposalPreview }
+  )
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -185,6 +250,17 @@ export const api = {
     request<{ contentId: number; hidden: true }>('POST', '/commands', { type: 'hide_message', contentId }, key),
   report: (key: string, contentId: number) =>
     request<{ contentId: number; reported: true }>('POST', '/commands', { type: 'report', contentId }, key),
+  /** 创建 AI 凭据；返回值里的 token 只此一次。 */
+  createGrant: (scope: GrantScope, label: string, ttlHours: number) =>
+    request<NewAgentGrant>('POST', '/agent-grants', { scope, label, ttlHours }),
+  grants: () => request<{ items: AgentGrant[] }>('GET', '/agent-grants'),
+  revokeGrant: (id: number) => request<AgentGrant>('POST', `/agent-grants/${id}/revoke`),
+  /** 仍可确认的提案（最新的在前）。 */
+  pendingProposals: () => request<{ items: Proposal[] }>('GET', '/proposals?status=pending'),
+  /** 确认：带上网页显示的那份内容的摘要。 */
+  confirmProposal: (id: number, digest: string) =>
+    request<{ status: 'confirmed'; result: unknown }>('POST', `/proposals/${id}/confirm`, { digest }),
+  rejectProposal: (id: number) => request<{ status: string }>('POST', `/proposals/${id}/reject`),
 }
 
 /** 一页岛史的条数上限（与服务端一致）。 */

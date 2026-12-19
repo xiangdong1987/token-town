@@ -119,11 +119,13 @@ fn session_cookie(token: String) -> Cookie<'static> {
         .http_only(true)
         .same_site(SameSite::Lax)
         .path("/")
+        // 与服务器端会话同为 30 天；不设的话浏览器关掉就丢了登录，而目前没有重新登录的入口。
+        .max_age(time::Duration::days(i64::from(SESSION_DAYS)))
         .build()
 }
 
-/// 从会话 cookie 解析当前玩家。
-pub async fn current(state: &AppState, jar: &CookieJar) -> ApiResult<Player> {
+/// 从会话 cookie 解析当前玩家。只供 `agent::current_caller` 调用；处理函数用 `agent` 里的提取器。
+pub(crate) async fn current(state: &AppState, jar: &CookieJar) -> ApiResult<Player> {
     let token = jar.get(SESSION_COOKIE).ok_or_else(ApiError::unauthorized)?;
     let row: Option<(i64, String)> = sqlx::query_as(
         "SELECT p.id, p.nickname FROM sessions s JOIN players p ON p.id = s.player_id
@@ -144,4 +146,17 @@ pub async fn logout(state: &AppState, jar: CookieJar) -> ApiResult<CookieJar> {
             .await?;
     }
     Ok(jar.remove(Cookie::build(SESSION_COOKIE).path("/")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_cookie_outlives_the_browser() {
+        let c = session_cookie("t".into());
+        assert_eq!(c.max_age(), Some(time::Duration::days(30)));
+        assert_eq!(c.http_only(), Some(true));
+        assert_eq!(c.path(), Some("/"));
+    }
 }

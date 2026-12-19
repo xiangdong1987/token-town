@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/town-core", "crates/town-server"]
+members = ["crates/town-core", "crates/town-server", "crates/town-mcp"]
 
 [workspace.package]
 version = "0.0.1"

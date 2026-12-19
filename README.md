@@ -13,7 +13,7 @@
 
 ## 本地构建
 
-当前处于 **M3**：留下痕迹。在 M2（第一笔生意）之上，访客可以在别人的店铺签名簿留下纯文本留言（店主可隐藏，成员可举报），岛主可给岛史事件写手记；「镇志」记录每座岛的第一座住宅、第一家店和第一笔成交；岛史里可以回放任一节点（只读）；回到自己的岛时能看到离线期间他人做了什么的摘要；页面通过实时通知自动刷新。构建不需要 Steam 账号、SDK 或任何模型密钥。
+当前处于 **M4**：自带 AI。在 M3（留下痕迹）之上，玩家可以在网页「连接 AI」面板创建 AI 凭据（只读或读取 + 提案，默认 24 小时到期，可随时撤销），用本地 MCP 适配器 `town-mcp` 把自己的 AI 客户端（如 Claude Code）接进来：AI 读取地图、商品与岛史，提交建造、上架、补货、调价、手记或购买的提案，玩家在网页上看过预览后确认才执行。游戏服务器不调用任何模型。构建不需要 Steam 账号、SDK 或任何模型密钥。
 
 **需要**　[just](https://github.com/casey/just)（`brew install just` 或 `cargo install just`；运行 `just` 列出全部命令）、[rustup](https://rustup.rs/)（`rust-toolchain.toml` 锁定 Rust 1.100.1，会自动安装）、Node.js 20、Docker（只用来跑本地 PostgreSQL）。
 
@@ -40,6 +40,8 @@
    just moderate show <内容编号>   # 只恢复被运营屏蔽的内容，岛主自己隐藏的不受影响
    ```
 
+4. M4 · 自带 AI：用自己的 AI 客户端（如 Claude Code）读取世界、为你提出建造或购买方案，你在网页上确认后才执行。本地适配器 `town-mcp` 用 `just mcp-build` 构建，凭据只存在系统钥匙串里；游戏服务器不调用任何模型。安装、登录、在 Claude Code 里配置与撤销见 [连接你自己的 AI](docs/connect-ai.md)。
+
 **检查**（与 CI 相同）：
 
 ```bash
@@ -61,6 +63,7 @@ just db && just test-db   # 连真实 PostgreSQL 的测试
 |---|---|
 | `crates/town-core` | 纯规则：地形生成、建造与上架校验、整数经济、事件 |
 | `crates/town-server` | 权威服务端：邀请、会话、命令幂等、事务、岛史；迁移在 `migrations/` |
+| `crates/town-mcp` | 本地 MCP 适配器：让玩家自己的 AI 客户端读取世界、提交待确认的提案（见 [docs/connect-ai.md](docs/connect-ai.md)） |
 | `apps/web` | Vue 3 + Phaser 3 网页，只发命令和渲染 |
 | `assets/ASSETS.md` | 素材清单：建筑贴图与商品图标由 PixelLab（AI）生成，地形由代码绘制，UI 字体为 Fusion Pixel（OFL） |
 | `CONTRIBUTING.md` | 贡献指南 |

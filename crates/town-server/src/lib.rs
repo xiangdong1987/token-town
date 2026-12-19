@@ -1,10 +1,12 @@
 //! Token Town 权威服务端：身份、授权、HTTP 接口、数据库事务。规则全部来自 town-core。
 
+mod agent;
 mod api;
 mod auth;
 mod commands;
 mod content;
 mod error;
+mod proposals;
 
 use std::path::PathBuf;
 
@@ -32,13 +34,29 @@ pub struct IslandChanged {
     pub version: i64,
 }
 
+/// 某位玩家的一个提案新建或状态变化。只带编号与状态，只推给该玩家自己的会话。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProposalChanged {
+    pub world_id: i64,
+    pub player_id: i64,
+    pub proposal_id: i64,
+    pub status: &'static str,
+}
+
+/// 实时通知；只在事务提交成功后发送。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Island(IslandChanged),
+    Proposal(ProposalChanged),
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
     pub world_id: i64,
     pub map_seed: i64,
-    /// 岛版本变化通知；只在事务提交成功后发送。
-    pub events: broadcast::Sender<IslandChanged>,
+    /// 岛版本与提案状态变化通知；只在事务提交成功后发送。
+    pub events: broadcast::Sender<Notice>,
 }
 
 pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
