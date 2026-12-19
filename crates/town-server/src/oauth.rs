@@ -11,7 +11,7 @@ use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -62,7 +62,14 @@ pub(crate) fn routes() -> Router<AppState> {
             "/.well-known/oauth-authorization-server",
             get(authorization_server),
         )
+        // 其余 /.well-known/ 路径一律 404，不落到网页的 index.html（客户端探测元数据时要看到 404）。
+        .route("/.well-known/", any(well_known_not_found))
+        .route("/.well-known/{*rest}", any(well_known_not_found))
         .route("/oauth/register", post(register))
+}
+
+async fn well_known_not_found() -> StatusCode {
+    StatusCode::NOT_FOUND
 }
 
 async fn no_store(mut res: Response) -> Response {
@@ -528,6 +535,11 @@ async fn authorize_post(
     .bind(CODE_TTL_MINUTES)
     .execute(&mut *tx)
     .await?;
+    // 顺手清掉过期超过一天的授权码（留一天，让过期后再出示的码仍能被认出来）。
+    // oauth_retired_refresh 不在这里清：它随连接最多存在 30 天。
+    sqlx::query("DELETE FROM oauth_codes WHERE expires_at < now() - interval '1 day'")
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     let redirect = redirect_with(&c.redirect, &[("code", &code)], state, iss);
     Ok(Json(json!({ "redirect": redirect })))
@@ -846,17 +858,28 @@ async fn refresh_grant(s: &AppState, p: &TokenParams) -> sqlx::Result<Response> 
     let Some((id, player_id, scope, replaced, current, in_grace, live, grant_client)) = row else {
         // 不是当前也不是上一个：若是这条连接更早作废的刷新令牌，说明令牌已外泄（例如有人在宽限内
         // 抢先用旧令牌换走了新令牌），撤销整条连接。
-        let retired: Option<(i64, i64)> = sqlx::query_as(
-            "SELECT g.id, g.player_id FROM oauth_retired_refresh r
+        // 例外：并发刷新时，A 用旧令牌换到新令牌，B 随后在宽限内用同一旧令牌再轮换，A 的新令牌就被
+        // 作废了。它被宽限内的再轮换作废、且在作废后 60 秒内出示，只拒绝、不撤销，免得正常客户端
+        // 把自己的连接断掉；超过 60 秒再出现仍按重放处理。
+        let retired: Option<(i64, i64, bool)> = sqlx::query_as(
+            "SELECT g.id, g.player_id,
+                    r.by_grace AND r.retired_at > now() - make_interval(secs => $3)
+             FROM oauth_retired_refresh r
              JOIN agent_grants g ON g.id = r.grant_id
              WHERE r.token_hash = $1 AND g.world_id = $2 AND g.revoked_at IS NULL
              FOR UPDATE OF g",
         )
         .bind(&hash)
         .bind(s.world_id)
+        .bind(REFRESH_GRACE_SECS)
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some((id, player_id)) = retired {
+        if let Some((_, _, true)) = retired {
+            return Ok(invalid_grant(
+                "刷新令牌已被同一连接的并发刷新替换，请使用最新的刷新令牌",
+            ));
+        }
+        if let Some((id, player_id, _)) = retired {
             let revoked = revoke_connection(&mut tx, id).await?;
             tx.commit().await?;
             notify_all(s, player_id, revoked);
@@ -901,12 +924,14 @@ async fn refresh_grant(s: &AppState, p: &TokenParams) -> sqlx::Result<Response> 
     .fetch_one(&mut *tx)
     .await?;
     // 记下被替换掉的当前刷新令牌：之后再有人出示它（且已不是 prev）就是重放。
+    // 宽限内再轮换（出示的是 prev）作废的令牌标记 by_grace，见上方的并发例外。
     sqlx::query(
-        "INSERT INTO oauth_retired_refresh (token_hash, grant_id) VALUES ($1, $2)
+        "INSERT INTO oauth_retired_refresh (token_hash, grant_id, by_grace) VALUES ($1, $2, $3)
          ON CONFLICT (token_hash) DO NOTHING",
     )
     .bind(&replaced)
     .bind(id)
+    .bind(!current)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

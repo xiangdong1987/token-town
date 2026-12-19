@@ -67,9 +67,11 @@ ALTER TABLE agent_grants ADD CONSTRAINT agent_grants_kind_rules CHECK (
 );
 
 -- 连接轮换掉的刷新令牌摘要：再次出示（且已不是 prev）即视为重放，撤销整条连接。
+-- 例外：by_grace 表示它是被宽限内的再轮换作废的（并发刷新的另一方），60 秒内出示只拒绝、不撤销。
 -- 随连接最多存在 30 天，不单独清理。
 CREATE TABLE oauth_retired_refresh (
     token_hash BYTEA PRIMARY KEY,
     grant_id BIGINT NOT NULL REFERENCES agent_grants(id),
-    retired_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    retired_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    by_grace BOOLEAN NOT NULL DEFAULT false
 );

@@ -578,6 +578,49 @@ async fn consent_allow_issues_code_and_deny_returns_access_denied() {
 
 #[tokio::test]
 #[ignore = "需要 PostgreSQL"]
+async fn consent_prunes_codes_expired_over_a_day() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let (stale, _) = authorize_code(&env, &cookie, &client, "read").await;
+    let (recent, _) = authorize_code(&env, &cookie, &client, "read").await;
+    let set_expiry = |code: String, ago: &'static str| {
+        let pool = env.pool.clone();
+        async move {
+            sqlx::query(
+                "UPDATE oauth_codes SET expires_at = now() - $2::interval WHERE code_hash = $1",
+            )
+            .bind(Sha256::digest(code.as_bytes()).to_vec())
+            .bind(ago)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    set_expiry(stale.clone(), "25 hours").await;
+    set_expiry(recent.clone(), "1 hour").await;
+    let exists = |code: String| {
+        let pool = env.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM oauth_codes WHERE code_hash = $1)",
+            )
+            .bind(Sha256::digest(code.as_bytes()).to_vec())
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    // 下一次同意时清掉过期超过一天的码，刚过期的留着。
+    let (fresh, _) = authorize_code(&env, &cookie, &client, "read").await;
+    assert!(!exists(stale).await, "过期超过一天的码应被清掉");
+    assert!(exists(recent).await, "过期不到一天的码保留");
+    assert!(exists(fresh).await);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
 async fn consent_rejects_form_posts() {
     let env = setup().await;
     let cookie = join(&env, "阿木").await;
@@ -1052,6 +1095,9 @@ async fn retired_refresh_token_revokes_connection() {
     assert_eq!(t2.status, StatusCode::OK, "{}", t2.body);
     let a2 = tok(&t2.body, "access_token");
     assert_eq!(me_status(&env, &a2).await, StatusCode::OK);
+    // 正常客户端要等访问令牌快过期才再刷新，远晚于 R1 作废后的 60 秒；60 秒内出示会被当作
+    // 并发刷新只拒绝不撤销（见 parallel_refresh_does_not_revoke_connection），所以把作废时间拨回。
+    age_retired(&env, &tok(&t1.body, "refresh_token")).await;
     // 正常客户端拿 R1 来刷新：R1 已被作废 → 重放，整条连接撤销，R2 那组也失效。
     let r = refresh(&env, &tok(&t1.body, "refresh_token"), &client).await;
     assert_grant_error(&r, "invalid_grant");
@@ -1065,6 +1111,83 @@ async fn retired_refresh_token_revokes_connection() {
     assert_eq!(me_status(&env, &a2).await, StatusCode::UNAUTHORIZED);
     let r = refresh(&env, &tok(&t2.body, "refresh_token"), &client).await;
     assert_grant_error(&r, "invalid_grant");
+    cleanup(env).await;
+}
+
+/// 把某个已作废刷新令牌的作废时间拨回 61 秒。
+async fn age_retired(env: &Env, refresh_token: &str) {
+    let n = sqlx::query(
+        "UPDATE oauth_retired_refresh SET retired_at = now() - interval '61 seconds'
+         WHERE token_hash = $1",
+    )
+    .bind(Sha256::digest(refresh_token.as_bytes()).to_vec())
+    .execute(&env.pool)
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(n, 1, "令牌应在作废表里");
+}
+
+async fn is_revoked(env: &Env, id: i64) -> bool {
+    sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM agent_grants WHERE id = $1")
+        .bind(id)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn parallel_refresh_does_not_revoke_connection() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t0 = connect(&env, &cookie, &client, "propose").await;
+    let r1 = tok(&t0, "refresh_token");
+    let id = grant_id_of(&env, &tok(&t0, "access_token")).await;
+    // 同一客户端的两个请求同时拿 R1 刷新：A 得到 R2，B 在宽限内得到 R3（R2 随之作废）。
+    let a = refresh(&env, &r1, &client).await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.body);
+    let b = refresh(&env, &r1, &client).await;
+    assert_eq!(b.status, StatusCode::OK, "{}", b.body);
+    let r2 = tok(&a.body, "refresh_token");
+    // A 随即出示 R2：只拒绝，连接保留，R3 那组照常可用。
+    let r = refresh(&env, &r2, &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    assert!(!is_revoked(&env, id).await, "并发刷新不应撤销连接");
+    assert_eq!(
+        me_status(&env, &tok(&b.body, "access_token")).await,
+        StatusCode::OK
+    );
+    let r = refresh(&env, &tok(&b.body, "refresh_token"), &client).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // R2 作废已超过 60 秒再出现：按重放撤销整条连接。
+    age_retired(&env, &r2).await;
+    let r = refresh(&env, &r2, &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    assert!(is_revoked(&env, id).await, "超过 60 秒的作废令牌应撤销连接");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn normally_retired_refresh_token_revokes_immediately() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t0 = connect(&env, &cookie, &client, "propose").await;
+    let id = grant_id_of(&env, &tok(&t0, "access_token")).await;
+    // R0 → R1 → R2 都是正常轮换；R0 不是 prev，也不是宽限内再轮换作废的。
+    let t1 = refresh(&env, &tok(&t0, "refresh_token"), &client).await;
+    assert_eq!(t1.status, StatusCode::OK, "{}", t1.body);
+    let t2 = refresh(&env, &tok(&t1.body, "refresh_token"), &client).await;
+    assert_eq!(t2.status, StatusCode::OK, "{}", t2.body);
+    let r = refresh(&env, &tok(&t0, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    assert!(
+        is_revoked(&env, id).await,
+        "正常轮换作废的令牌立即出现也应撤销"
+    );
     cleanup(env).await;
 }
 
@@ -1149,6 +1272,56 @@ async fn refresh_replay_after_grace_revokes() {
     assert_eq!(me_status(&env, &access).await, StatusCode::UNAUTHORIZED);
     let r = refresh(&env, &tok(&r1.body, "refresh_token"), &client).await;
     assert_grant_error(&r, "invalid_grant");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn proposal_confirmable_after_access_token_expires() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    assert_eq!(settle(&env, &cookie, "settle").await.status, StatusCode::OK);
+    let island = me(&env, &cookie).await["member"]["islandId"].clone();
+    let client = register_client(&env, REDIRECT).await;
+    let t = connect(&env, &cookie, &client, "propose").await;
+    let access = tok(&t, "access_token");
+    let id = grant_id_of(&env, &access).await;
+    let p = call_auth(
+        &env.app,
+        Method::POST,
+        "/api/v1/proposals",
+        &format!("Bearer {access}"),
+        None,
+        Some(
+            json!({"kind": "apply", "islandId": island, "expectedVersion": 1,
+                    "maxSpend": 100, "actions": sample_actions()}),
+        ),
+    )
+    .await;
+    assert_eq!(p.status, StatusCode::OK, "{}", p.body);
+    // 访问令牌过期，但 30 天的连接还在：提案仍可确认。
+    sqlx::query("UPDATE agent_grants SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(id)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(me_status(&env, &access).await, StatusCode::UNAUTHORIZED);
+    let r = call(
+        &env.app,
+        Method::POST,
+        &format!("/api/v1/proposals/{}/confirm", p.body["id"]),
+        Some(&cookie),
+        None,
+        Some(json!({"digest": p.body["digest"]})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let status: String = sqlx::query_scalar("SELECT status FROM proposals WHERE id = $1")
+        .bind(p.body["id"].as_i64().unwrap())
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "confirmed");
     cleanup(env).await;
 }
 
