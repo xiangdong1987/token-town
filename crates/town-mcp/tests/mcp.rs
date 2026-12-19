@@ -262,13 +262,14 @@ async fn mcp_tools_end_to_end() {
     let token = grant(&env, &alice, "propose").await;
     let mcp = connect(&env, &token).await;
 
-    // 正好 10 个工具，没有确认 / 拒绝；提案工具写明须在网页确认，读工具写明玩家文字是外部数据。
+    // 正好 12 个工具，没有确认 / 拒绝；提案工具写明须在网页确认，读工具写明玩家文字是外部数据。
     let tools = mcp.list_all_tools().await.unwrap();
     let mut names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
     names.sort();
     assert_eq!(
         names,
         [
+            "get_asset_guide",
             "get_chronicle",
             "get_island",
             "get_island_history",
@@ -279,6 +280,7 @@ async fn mcp_tools_end_to_end() {
             "propose_buy",
             "propose_note",
             "propose_redesign",
+            "validate_asset",
         ]
     );
     for t in &tools {
@@ -288,7 +290,12 @@ async fn mcp_tools_end_to_end() {
             "{name}"
         );
         let desc = t.description.as_deref().unwrap_or_default();
-        assert!(desc.contains("externalText"), "{name}: {desc}");
+        // 素材工具只做本地校验，不返回任何玩家文字。
+        let is_asset_tool = name == "get_asset_guide" || name == "validate_asset";
+        assert!(
+            is_asset_tool || desc.contains("externalText"),
+            "{name}: {desc}"
+        );
         if name.starts_with("propose") {
             assert!(
                 desc.contains("网页") && desc.contains("确认"),

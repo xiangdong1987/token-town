@@ -2876,12 +2876,14 @@ version = "0.0.1"
 dependencies = [
  "axum",
  "axum-extra",
+ "base64 0.23.1",
  "futures",
  "futures-util",
  "getrandom 0.4.4",
  "hex",
  "hmac",
  "http-body-util",
+ "png",
  "reqwest",
  "rmcp",
  "rustls",
@@ -2894,6 +2896,7 @@ dependencies = [
  "tokio",
  "tower",
  "tower-http 0.7.1",
+ "town-assets",
  "town-core",
  "town-tools",
 ]
@@ -2902,13 +2905,16 @@ dependencies = [
 name = "town-tools"
 version = "0.0.1"
 dependencies = [
+ "base64 0.23.1",
  "http",
+ "png",
  "reqwest",
  "rmcp",
  "rustls",
  "serde",
  "serde_json",
  "tokio",
+ "town-assets",
  "town-core",
 ]
 

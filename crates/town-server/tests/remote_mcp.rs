@@ -263,6 +263,7 @@ async fn mcp_tools_match_local_and_work() {
     assert_eq!(
         names,
         [
+            "get_asset_guide",
             "get_chronicle",
             "get_island",
             "get_island_history",
@@ -273,6 +274,7 @@ async fn mcp_tools_match_local_and_work() {
             "propose_buy",
             "propose_note",
             "propose_redesign",
+            "validate_asset",
         ]
     );
     assert!(
@@ -344,6 +346,70 @@ async fn mcp_tools_match_local_and_work() {
     .await;
     assert_eq!(redesign["status"], "pending", "{redesign}");
 
+    mcp.cancel().await.unwrap();
+    cleanup_served(served).await;
+}
+
+/// 一张合法图标：中间 10×10 色块，四角透明。
+fn icon_png() -> Vec<u8> {
+    let (w, h) = (32u32, 32u32);
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for y in 10..20 {
+        for x in 10..20 {
+            let i = ((y * w + x) * 4) as usize;
+            rgba[i..i + 4].copy_from_slice(&[0x6b, 0x3a, 0x22, 255]);
+        }
+    }
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    writer.write_image_data(&rgba).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+/// 素材工具在服务端本地计算：只读授权也能用，得到与直接调用校验模块相同的报告和预览图。
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn mcp_validate_asset_works_with_read_token() {
+    use base64::Engine as _;
+    let served = setup_served(None).await;
+    let (_, access) = authorized(&served.env, "read").await;
+    let mcp = mcp_client(&served.base, &access).await;
+
+    let png = icon_png();
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+    let params = CallToolRequestParams::new("validate_asset".to_owned()).with_arguments(
+        json!({"kind": "icon", "pngBase64": b64})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    let result = mcp.call_tool(params).await.unwrap();
+    assert_ne!(result.is_error, Some(true));
+    assert_eq!(result.content.len(), 2);
+    let report: Value = serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+    let expected = town_assets::validate(town_assets::AssetKind::Icon, &png, None).to_json();
+    assert_eq!(report, expected);
+    assert_eq!(report["passed"], true, "{report}");
+    assert_eq!(result.content[1].as_image().unwrap().mime_type, "image/png");
+
+    let (is_error, body, text) = call_tool(
+        &mcp,
+        "validate_asset",
+        json!({"kind": "icon", "pngBase64": "!!"}),
+    )
+    .await;
+    assert!(is_error, "{text}");
+    assert_eq!(body["error"]["code"], "INVALID_ASSET_INPUT");
+
+    let guide = mcp
+        .call_tool(CallToolRequestParams::new("get_asset_guide".to_owned()))
+        .await
+        .unwrap();
+    assert!(guide.content[0].as_text().unwrap().text.contains("32 × 48"));
     mcp.cancel().await.unwrap();
     cleanup_served(served).await;
 }
