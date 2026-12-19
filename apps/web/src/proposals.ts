@@ -1,6 +1,8 @@
 // AI 凭据与 AI 提案的展示逻辑（纯函数，可单测）。
 // 提案里的文字（店名、商品名、手记）来自 AI 或其他玩家：只能当作文本显示，不能当 HTML。
 import type { Action, AgentGrant, Building, GrantScope, Proposal } from './api'
+import { describeEdit } from './design'
+import { errorMessage } from './errors'
 import { kindName } from './events'
 import { locale, t } from './i18n'
 import type { MessageKey } from './locales'
@@ -28,6 +30,7 @@ export function proposalTitle(p: Proposal): string {
     const building = p.payload.actions.some((a) => a.type === 'build' || a.type === 'list')
     return building ? t('proposals.titleBuild') : t('proposals.titleManage')
   }
+  if (p.kind === 'redesign') return t('proposals.titleRedesign')
   return p.kind === 'buy' ? t('proposals.titleBuy') : t('proposals.titleNote')
 }
 
@@ -69,6 +72,13 @@ export function proposalLines(p: Proposal, ctx: NoteContext = {}): ProposalLine[
         { text: what ? t('proposals.noteAbout', { base, what }) : base, cost: null },
         { text: p.preview.text, cost: null },
       ]
+    }
+    case 'redesign': {
+      const text = describeEdit(p.preview.edit)
+      const b = p.preview.building
+      if (!b) return [{ text, cost: null }]
+      const what = b.name ? t('proposals.buildNamed', { kind: kindName(b.kind), name: b.name }) : kindName(b.kind)
+      return [{ text: t('proposals.redesignOn', { what, edit: text }), cost: null }]
     }
   }
 }
@@ -112,7 +122,8 @@ export function proposalBuildings(items: Proposal[], islandId: number | null): B
 /** 确认 / 拒绝失败时给玩家看的原因。 */
 export function proposalErrorText(code: string, message: string): string {
   if (code === 'OVER_MAX_SPEND') return t('proposals.errOverMax', { detail: message })
-  return Object.hasOwn(PROPOSAL_ERRORS, code) ? t(PROPOSAL_ERRORS[code]) : message
+  // 其余错误码（例如改造的 RENAME_LIMIT）与网页操作同一套文案：中文用服务端原文，英文按错误码翻译。
+  return Object.hasOwn(PROPOSAL_ERRORS, code) ? t(PROPOSAL_ERRORS[code]) : errorMessage(code, message, 0)
 }
 
 const PROPOSAL_ERRORS: Record<string, MessageKey> = {

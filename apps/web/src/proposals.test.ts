@@ -72,6 +72,19 @@ const note: Proposal = {
   preview: { spent: 0, aboutSeq: 4, text: '开张那天下着雨' },
 }
 
+const redesign: Proposal = {
+  ...base,
+  id: 4,
+  kind: 'redesign',
+  payload: { kind: 'redesign', islandId: 7, expectedVersion: 3, edit: { type: 'move', x: 4, y: 5, to: [6, 7] } },
+  preview: {
+    spent: 0,
+    expectedVersion: 3,
+    edit: { type: 'move', x: 4, y: 5, to: [6, 7] },
+    building: { kind: 'shop', name: '<b>猫咖</b>' },
+  },
+}
+
 describe('proposal 展示', () => {
   it('建造提案逐项列出地块、商品与花费，文字原样保留', () => {
     expect(proposalTitle(apply)).toBe('建造 / 上架')
@@ -119,8 +132,27 @@ describe('proposal 展示', () => {
     expect(proposalBalanceAfter(note, 30)).toBe(30)
   })
 
+  it('改造提案写明改哪座建筑、怎么改，不花钱', () => {
+    expect(proposalTitle(redesign)).toBe('布局改造')
+    expect(proposalLines(redesign)).toEqual([{ text: '店铺「<b>猫咖</b>」：搬迁建筑 (4,5) → (6,7)', cost: null }])
+    expect(proposalTotal(redesign)).toBe(0)
+    expect(proposalBalanceAfter(redesign, 30)).toBe(30)
+    // 不指向建筑的改造只显示改造本身（用预览里清理过的名称）
+    const rename = {
+      ...redesign,
+      payload: { ...redesign.payload, edit: { type: 'rename', target: 'town', name: ' 秋港镇 ' } },
+      preview: { ...redesign.preview, edit: { type: 'rename', target: 'town', name: '秋港镇' }, building: null },
+    } as Proposal
+    expect(proposalLines(rename)).toEqual([{ text: '小镇改名为「秋港镇」', cost: null }])
+    setLocale('en')
+    expect(proposalTitle(redesign)).toBe('Redesign')
+    expect(proposalErrorText('RENAME_LIMIT', '这个名称今天已修改')).toBe('This name was already changed today, try again next world day')
+    setLocale('zh')
+    expect(proposalErrorText('RENAME_LIMIT', '这个名称今天已修改')).toBe('这个名称今天已修改')
+  })
+
   it('地图预览只取本岛建造提案里的建筑', () => {
-    expect(proposalBuildings([apply, buy, note], 7)).toEqual([
+    expect(proposalBuildings([apply, buy, note, redesign], 7)).toEqual([
       { kind: 'shop', x: 4, y: 5, name: '<b>猫咖</b>' },
       { kind: 'tree', x: 1, y: 2, name: null },
     ])

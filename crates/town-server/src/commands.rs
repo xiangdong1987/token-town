@@ -15,6 +15,8 @@ use crate::{AppState, IslandChanged, Notice};
 mod design;
 mod economy;
 
+pub use design::preview_redesign;
+
 const MAX_KEY_LEN: usize = 128;
 /// 提案确认专用的幂等键前缀（`proposal:<编号>`），玩家自己的请求不能用。
 pub const PROPOSAL_KEY_PREFIX: &str = "proposal:";
