@@ -115,3 +115,12 @@ OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为透明 PNG。路径
 |---|---|---|
 | sprites/launchpad.png | 发射台与塔架（不含火箭） | 32×48 |
 | sprites/rocket.png | 火箭本体（黑色），由网页代码移动 | 16×29 |
+
+## 网页图标
+
+由 `apps/web/public/assets/icons/sprout.png`（盆栽）最近邻放大得到，来源与许可同该文件。
+
+| 文件 | 内容 | 尺寸 |
+|---|---|---|
+| apps/web/public/favicon.png、apps/admin/public/favicon.png | 浏览器标签页图标 | 64×64 |
+| apps/web/public/apple-touch-icon.png | 添加到主屏幕的图标（米色底） | 180×180 |
