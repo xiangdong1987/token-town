@@ -4,7 +4,7 @@
 #
 # 安装（把 ens3 换成你的公网网卡，`ip -o -4 addr show scope global` 可查）：
 #   sudo cp deploy/swarm/vxlan-firewall.service /etc/systemd/system/token-town-swarm-firewall.service
-#   sudo sed -i 's/@IFACE@/ens3/' /etc/systemd/system/token-town-swarm-firewall.service
+#   sudo sed -i 's/@IFACE@/ens3/g' /etc/systemd/system/token-town-swarm-firewall.service
 #   sudo systemctl daemon-reload && sudo systemctl enable --now token-town-swarm-firewall
 [Unit]
 Description=Drop external Docker Swarm traffic (VXLAN 4789, 7946, 2377) on @IFACE@
