@@ -15,7 +15,7 @@ use crate::error::{ApiError, ApiResult};
 pub const GITHUB: &str = "github";
 const LOGIN_LINK_MINUTES: i32 = 15;
 const DEFAULT_GITHUB_OAUTH_BASE: &str = "https://github.com";
-const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com";
+pub const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com";
 
 /// GitHub OAuth App 配置。`client_id` 或 `client_secret` 缺失时整个 GitHub 登录不启用。
 #[derive(Clone)]

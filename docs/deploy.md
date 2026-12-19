@@ -299,6 +299,15 @@ town-server admin disable alice         # 停用并踢掉所有会话；处置�
 
 TOTP 密钥必须以原文存在数据库里（验证时要用），所以数据库备份要按敏感数据保管。
 
+给合并的贡献 PR 发奖（作者须已在游戏里绑定 GitHub 并入驻）：
+
+```bash
+town-server award 123 50 --admin ops                    # 给 PR #123 的作者发 50 币
+town-server award 124 80 --admin ops --reason "首张贡献图"
+```
+
+`--admin` 须是未停用的 operator。仓库由 `TOWN_CONTRIB_REPO` 指定（默认 `xiangdong1987/token-town`）；公开仓库不需要令牌，`TOWN_GITHUB_TOKEN` 可选，只用来提高 GitHub 限额。同一个 PR 只能发一次，发错了用后台的调整单扣回。
+
 ### 3. 升级说明
 
 第一次带后台的版本会执行迁移 `0013_admin.sql`：新建后台相关的表，把 `ledger.command_id` 改成可以为空，并加上只追加触发器。这个迁移兼容旧版本，可以照常滚动更新。滚动更新期间旧容器还在服务，它不检查冻结，所以别在发版那一两分钟里冻结账号。

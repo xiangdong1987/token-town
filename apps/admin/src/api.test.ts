@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, actionLabel, adjustError, api, reasonLabel, signed } from './api'
+import { ApiError, actionAmount, actionLabel, adjustError, api, reasonLabel, signed } from './api'
 
 describe('adjustError', () => {
   it('接受补发与不会让余额为负的扣回', () => {
@@ -25,6 +25,14 @@ describe('labels', () => {
     expect(signed(5)).toBe('+5')
     expect(signed(-5)).toBe('-5')
     expect(signed(0)).toBe('0')
+  })
+
+  it('发奖有中文名，调整单与发奖显示金额', () => {
+    expect(reasonLabel('pr_award')).toBe('贡献奖励')
+    expect(actionLabel('award')).toBe('贡献奖励')
+    expect(actionAmount({ action: 'award', payload: { amount: 50 } })).toBe('+50')
+    expect(actionAmount({ action: 'adjust', payload: { amount: -3 } })).toBe('-3')
+    expect(actionAmount({ action: 'freeze', payload: {} })).toBe('')
   })
 })
 

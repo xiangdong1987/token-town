@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   ApiError,
+  actionAmount,
   actionLabel,
   adjustError,
   api,
@@ -210,7 +211,7 @@ async function submit() {
             <td>{{ formatTime(a.createdAt) }}</td>
             <td>{{ actionLabel(a.action) }}</td>
             <td class="num">
-              {{ a.action === 'adjust' ? signed(Number(a.payload.amount)) : '' }}
+              {{ actionAmount(a) }}
             </td>
             <td>{{ a.reason }}</td>
             <td class="muted">{{ a.admin }}</td>

@@ -541,7 +541,7 @@ struct TokenReply {
 }
 
 /// 进程内共用的 HTTP 客户端：10 秒超时、不跟随重定向、ring TLS。
-fn http() -> Option<&'static reqwest::Client> {
+pub(crate) fn http() -> Option<&'static reqwest::Client> {
     static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {

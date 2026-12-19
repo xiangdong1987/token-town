@@ -14,7 +14,7 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
 town-server ── HTTPS ──> GitHub（可选，仅登录与绑定）
 ~~~
 
-游戏服务不调用模型，不收模型密钥，不接收整段对话。服务器的对外 HTTP 请求只发给已配置的身份提供方（GitHub：`TOWN_GITHUB_OAUTH_BASE`、`TOWN_GITHUB_API_BASE`），超时 10 秒、不跟随重定向；没配置 GitHub 时不发任何对外请求。模型调用发生在玩家选择的客户端，额度由玩家管理。服务器、数据库、备份和网络仍有成本。纯手机玩家可全程手动操作。
+游戏服务不调用模型，不收模型密钥，不接收整段对话。服务器的对外 HTTP 请求只发给已配置的身份提供方（GitHub：`TOWN_GITHUB_OAUTH_BASE`、`TOWN_GITHUB_API_BASE`），超时 10 秒、不跟随重定向；没配置 GitHub 时不发任何对外请求。例外是运营手动执行的发奖命令 `town-server award`：它向 GitHub（`TOWN_GITHUB_API_BASE`）读取贡献仓库公开的 PR 信息，不需要配置 GitHub 登录，只在命令运行时发生。模型调用发生在玩家选择的客户端，额度由玩家管理。服务器、数据库、备份和网络仍有成本。纯手机玩家可全程手动操作。
 
 ### 1.1 独立仓库布局与依赖方向
 

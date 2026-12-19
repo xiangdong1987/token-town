@@ -7,6 +7,9 @@
 //! - `town-server admin create <用户名> [viewer|operator]`：新建运营后台账号，打印密码与 TOTP 链接
 //! - `town-server admin reset <用户名>`：重置运营账号的密码与 TOTP，撤销其会话
 //! - `town-server admin disable <用户名>`：停用运营账号，撤销其会话
+//! - `town-server award <PR 编号> <金额> --admin <运营用户名> [--reason <说明>]`：给合并 PR 的作者发奖
+//!   （仓库 TOWN_CONTRIB_REPO，默认 xiangdong1987/token-town；可选 TOWN_GITHUB_TOKEN 提高限额；
+//!   API 基址 TOWN_GITHUB_API_BASE）。同一 PR 只发一次
 //!
 //! 运营后台前端：设置 TOWN_ADMIN_DIR（apps/admin 的构建产物）后挂在 /admin/ 下。
 //!
@@ -86,6 +89,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().map(String::as_str) == Some("admin") {
         return admin_command(&state.pool, &args[1..]).await;
     }
+    if args.first().map(String::as_str) == Some("award") {
+        award_command(&state, &args[1..]).await;
+    }
 
     let web_dir = PathBuf::from(env_or("TOWN_WEB_DIR", "apps/web/dist"));
     let web_dir = web_dir.join("index.html").exists().then_some(web_dir);
@@ -153,6 +159,55 @@ async fn admin_command(
         "以上信息只显示这一次。请存进密码管理器，并把验证器链接（或密钥）添加到手机验证器 App。"
     );
     Ok(())
+}
+
+/// 给合并 PR 的作者发奖，结束进程：成功退出码 0，参数错误 2，其他失败 1。
+/// 只向 GitHub 读取公开的 PR 信息，不需要配置 GitHub 登录；`TOWN_GITHUB_TOKEN` 只放进请求头，从不打印。
+async fn award_command(state: &town_server::AppState, args: &[String]) -> ! {
+    use town_server::award::{self, DEFAULT_CONTRIB_REPO, fetch_pr, normalize_repo, parse_args};
+    let args = match parse_args(args) {
+        Ok(a) => a,
+        Err(usage) => {
+            eprintln!("{usage}");
+            std::process::exit(2);
+        }
+    };
+    let repo = env_or("TOWN_CONTRIB_REPO", DEFAULT_CONTRIB_REPO);
+    let Some(repo) = normalize_repo(&repo) else {
+        eprintln!("TOWN_CONTRIB_REPO 须写成 owner/name，只含字母、数字和 . _ -");
+        std::process::exit(1);
+    };
+    let token = std::env::var("TOWN_GITHUB_TOKEN").ok();
+    let api_base = std::env::var("TOWN_GITHUB_API_BASE")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| town_server::accounts::DEFAULT_GITHUB_API_BASE.to_owned());
+    let result = async {
+        let pr = fetch_pr(&repo, args.number, token.as_deref(), &api_base).await?;
+        award::award(
+            &state.pool,
+            state.world_id,
+            &pr,
+            args.amount,
+            &args.admin,
+            args.reason.as_deref(),
+        )
+        .await
+    }
+    .await;
+    match result {
+        Ok(out) => {
+            println!(
+                "已给 {} 发放 {} 币，余额 {}（处置记录 #{}）",
+                out.nickname, out.amount, out.balance, out.action_id
+            );
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
 }
 
 /// 收到 Ctrl-C 或 SIGTERM（docker stop）时停止接受新连接，等进行中的请求处理完再退出。
