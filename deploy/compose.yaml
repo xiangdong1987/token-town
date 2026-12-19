@@ -1,0 +1,63 @@
+# Token Town 生产部署：PostgreSQL + town-server + Caddy（自动 HTTPS）。
+# 用法见 docs/deploy.md。所有密钥放在同目录的 .env（不提交，模板见 env.example）。
+name: token-town
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: town
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在 deploy/.env 里设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: town
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U town -d town"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # 不对外开放端口，只有同一网络里的 server 能连。
+
+  server:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: token-town:${TOWN_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    # tini 作为 1 号进程，docker stop 时能正常结束 town-server
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TOWN_DATABASE_URL: postgres://town:${POSTGRES_PASSWORD}@db:5432/town
+      TOWN_ADDR: 0.0.0.0:8080
+      TOWN_WEB_DIR: /app/web
+      TOWN_PUBLIC_URL: ${TOWN_PUBLIC_URL:-https://${TOWN_DOMAIN:?在 deploy/.env 里设置 TOWN_DOMAIN}}
+      TOWN_MAP_SEED: ${TOWN_MAP_SEED:-20261218}
+      # 两个都非空才启用 GitHub 登录
+      TOWN_GITHUB_CLIENT_ID: ${TOWN_GITHUB_CLIENT_ID:-}
+      TOWN_GITHUB_CLIENT_SECRET: ${TOWN_GITHUB_CLIENT_SECRET:-}
+    # 不对外开放端口，由 caddy 反向代理。
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - server
+    environment:
+      TOWN_DOMAIN: ${TOWN_DOMAIN}
+    ports:
+      - "${TOWN_HTTP_PORT:-80}:80"
+      - "${TOWN_HTTPS_PORT:-443}:443"
+      - "${TOWN_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

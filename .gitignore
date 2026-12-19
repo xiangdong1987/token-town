@@ -7,3 +7,6 @@ node_modules/
 # 本机预览配置（含绝对路径）
 /.claude/
 /.superpowers/
+
+# 生产部署：服务器上的密钥与数据库备份
+/deploy/backups/
