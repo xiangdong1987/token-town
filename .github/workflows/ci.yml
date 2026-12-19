@@ -1,14 +1,24 @@
 name: ci
 
+# PR 只跑最快的一轮（Ubuntu），挡住合并出错；发版（推 v* 标签）时跑全套三系统。
+# 需要时可在 Actions 页面手动运行（workflow_dispatch），手动运行也跑三系统。
 on:
-  push:
   pull_request:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# 同一个 PR 推了新提交，取消还在跑的旧一轮
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rust:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
