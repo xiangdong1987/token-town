@@ -328,6 +328,22 @@ async fn mcp_tools_match_local_and_work() {
     let after = call_ok(&mcp, "get_proposal", json!({"proposalId": id})).await;
     assert_eq!(after["status"], "confirmed", "{after}");
 
+    // propose_redesign 也用本次请求的 Bearer：只得到待确认提案。
+    let version = island(env, &cookie, &json!(island_id)).await["version"]
+        .as_i64()
+        .unwrap();
+    let redesign = call_ok(
+        &mcp,
+        "propose_redesign",
+        json!({
+            "islandId": island_id,
+            "expectedVersion": version,
+            "edit": {"type": "rename", "target": "town", "name": "风车镇"},
+        }),
+    )
+    .await;
+    assert_eq!(redesign["status"], "pending", "{redesign}");
+
     mcp.cancel().await.unwrap();
     cleanup_served(served).await;
 }
