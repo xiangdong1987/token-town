@@ -184,6 +184,15 @@ export interface BuyProposalPreview {
 }
 
 /** 手记提案的预览：不花钱。 */
+export interface RedesignProposalPreview {
+  spent: number
+  expectedVersion: number
+  /** 清理后的改造（改名去掉了首尾空白）。 */
+  edit: Edit
+  /** 搬迁 / 换色 / 拆除所指的建筑；其余改造为 null。 */
+  building: { kind: Kind; name: string | null } | null
+}
+
 export interface NoteProposalPreview {
   spent: number
   aboutSeq: number
@@ -212,6 +221,11 @@ export type Proposal = ProposalBase &
       }
     | { kind: 'buy'; payload: { kind: 'buy'; listingId: number; expectedPrice: number }; preview: BuyProposalPreview }
     | { kind: 'note'; payload: { kind: 'note'; islandId: number; aboutSeq: number; text: string }; preview: NoteProposalPreview }
+    | {
+        kind: 'redesign'
+        payload: { kind: 'redesign'; islandId: number; expectedVersion: number; edit: Edit }
+        preview: RedesignProposalPreview
+      }
   )
 
 export class ApiError extends Error {

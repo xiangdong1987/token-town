@@ -1027,6 +1027,165 @@ async fn t06_proposals() {
     cleanup(env).await;
 }
 
+/// 改造提案：AI 只能提交，预演按网页改造的规则（版本、归属、改造规则、每日改名额度），
+/// 本人确认后走同一条改造路径，记 redesigned。
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn t06_redesign_proposals() {
+    let env = setup().await;
+    let a = join(&env, "阿橘").await;
+    let b = join(&env, "小白").await;
+    for (cookie, key) in [(&a, "a-settle"), (&b, "b-settle")] {
+        assert_eq!(settle(&env, cookie, key).await.status, StatusCode::OK);
+    }
+    let a_island = me(&env, &a).await["member"]["islandId"].clone();
+    let r = apply(&env, &a, "a-build", &a_island, 1, sample_actions()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let (_, a_auth) = propose_token(&env, &a, "提案").await;
+    let (_, b_auth) = propose_token(&env, &b, "B 的提案").await;
+    let redesign = |v: i64, edit: Value| json!({"kind": "redesign", "islandId": a_island, "expectedVersion": v, "edit": edit});
+
+    // 预演失败都不建提案：别人的岛、版本不对、规则不过（店铺不能拆）、没有变化。
+    let v = island(&env, &a, &a_island).await["version"]
+        .as_i64()
+        .unwrap();
+    let paint = json!({"type": "paint", "x": 7, "y": 9, "tone": "mint"});
+    let r = propose(&env, &b_auth, redesign(v, paint.clone())).await;
+    assert_err(&r, StatusCode::FORBIDDEN, "NOT_OWNER");
+    let r = propose(&env, &a_auth, redesign(v + 5, paint.clone())).await;
+    assert_err(&r, StatusCode::CONFLICT, "STATE_CHANGED");
+    let r = propose(
+        &env,
+        &a_auth,
+        redesign(v, json!({"type": "remove", "x": 8, "y": 9})),
+    )
+    .await;
+    assert_err(&r, StatusCode::BAD_REQUEST, "BAD_REQUEST");
+    let r = propose(
+        &env,
+        &a_auth,
+        redesign(
+            v,
+            json!({"type": "paint", "x": 7, "y": 9, "tone": "original"}),
+        ),
+    )
+    .await;
+    assert_err(&r, StatusCode::BAD_REQUEST, "BAD_REQUEST");
+    assert_eq!(proposal_count(&env).await, 0);
+
+    // 换色：预览写明所指建筑、不花钱，提交时什么都不写；确认后记 redesigned。
+    let before = snapshot(&env).await;
+    let r = propose(&env, &a_auth, redesign(v, paint.clone())).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body["preview"],
+        json!({"spent": 0, "expectedVersion": v, "edit": paint,
+               "building": {"kind": "tree", "name": null}}),
+        "{}",
+        r.body
+    );
+    assert_eq!(snapshot(&env).await, before);
+    let (id, digest) = (
+        r.body["id"].as_i64().unwrap(),
+        r.body["digest"].as_str().unwrap().to_owned(),
+    );
+    let got = get_proposal(&env, &a, id).await;
+    assert_eq!(got.body["kind"], "redesign", "{}", got.body);
+    let r = confirm(&env, &a, id, &digest).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["result"]["version"], v + 1, "{}", r.body);
+    let shown = island(&env, &a, &a_island).await;
+    assert_eq!(shown["tones"]["7,9"], "mint", "{shown}");
+    let (kind, actor, payload): (String, String, Value) = sqlx::query_as(
+        "SELECT e.type, p.nickname, e.payload FROM events e JOIN players p ON p.id = e.actor_id
+         WHERE e.island_id = $1 ORDER BY e.seq DESC LIMIT 1",
+    )
+    .bind(a_island.as_i64().unwrap())
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!((kind.as_str(), actor.as_str()), ("redesigned", "阿橘"));
+    assert_eq!(payload["edit"], paint);
+
+    // 改名：预览里是去掉首尾空白的名称；确认后同一个名称当天不能再改，再提案在预演时就被拒绝。
+    let v = island(&env, &a, &a_island).await["version"]
+        .as_i64()
+        .unwrap();
+    let r = propose(
+        &env,
+        &a_auth,
+        redesign(
+            v,
+            json!({"type": "rename", "target": "shop", "name": "  潮汐咖啡 "}),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body["preview"]["edit"],
+        json!({"type": "rename", "target": "shop", "name": "潮汐咖啡"})
+    );
+    let (id, digest) = (
+        r.body["id"].as_i64().unwrap(),
+        r.body["digest"].as_str().unwrap().to_owned(),
+    );
+    let r = confirm(&env, &a, id, &digest).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let shown = island(&env, &a, &a_island).await;
+    assert_eq!(shown["shop"]["name"], "潮汐咖啡", "{shown}");
+    let v = island(&env, &a, &a_island).await["version"]
+        .as_i64()
+        .unwrap();
+    let r = propose(
+        &env,
+        &a_auth,
+        redesign(
+            v,
+            json!({"type": "rename", "target": "shop", "name": "云朵咖啡"}),
+        ),
+    )
+    .await;
+    assert_err(&r, StatusCode::CONFLICT, "RENAME_LIMIT");
+
+    // 拆除：确认时岛已变（玩家自己在网页上改了别处）→ 提案 failed，不拆；按新版本重提后确认才拆。
+    let remove = json!({"type": "remove", "x": 6, "y": 9});
+    let (stale, stale_digest) = propose_ok(&env, &a_auth, redesign(v, remove.clone())).await;
+    let r = call(
+        &env.app,
+        Method::POST,
+        "/api/v1/commands",
+        Some(&a),
+        Some("a-pave"),
+        Some(
+            json!({"type": "redesign", "islandId": a_island, "expectedVersion": v,
+                    "edit": {"type": "pave", "surface": "stone", "tiles": [[7, 10]]}}),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let before = snapshot(&env).await;
+    let r = confirm(&env, &a, stale, &stale_digest).await;
+    assert_err(&r, StatusCode::CONFLICT, "STATE_CHANGED");
+    assert_eq!(get_proposal(&env, &a, stale).await.body["status"], "failed");
+    assert_eq!(snapshot(&env).await, before);
+    let v = island(&env, &a, &a_island).await["version"]
+        .as_i64()
+        .unwrap();
+    let (id, digest) = propose_ok(&env, &a_auth, redesign(v, remove)).await;
+    let r = confirm(&env, &a, id, &digest).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let shown = island(&env, &a, &a_island).await;
+    let homes = shown["buildings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["kind"] == "home")
+        .count();
+    assert_eq!(homes, 0, "{shown}");
+
+    cleanup(env).await;
+}
+
 #[tokio::test]
 #[ignore = "需要 PostgreSQL"]
 async fn t06_grant_list_keeps_every_active_grant() {
