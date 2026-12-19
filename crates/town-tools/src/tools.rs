@@ -417,14 +417,19 @@ impl TownTools {
     async fn propose_redesign(
         &self,
         Parameters(args): Parameters<ProposeRedesignArgs>,
+        ctx: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let client = match self.client(&ctx) {
+            Ok(c) => c,
+            Err(e) => return respond(Err(e)),
+        };
         let body = json!({
             "kind": "redesign",
             "islandId": args.island_id,
             "expectedVersion": args.expected_version,
             "edit": args.edit,
         });
-        respond(self.client.propose(&body).await)
+        respond(client.propose(&body).await)
     }
 
     #[tool(
