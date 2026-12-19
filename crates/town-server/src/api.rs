@@ -43,6 +43,7 @@ const STREAM_KEEP_ALIVE: Duration = Duration::from_secs(25);
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/health", get(health))
+        .merge(crate::oauth::routes())
         // GitHub OAuth 是浏览器跳转，不在 /api/v1 下；未启用时两条路由都返回 404。
         .route("/auth/github/start", get(auth_github::start))
         .route("/auth/github/callback", get(auth_github::callback))

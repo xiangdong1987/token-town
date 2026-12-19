@@ -27,9 +27,21 @@ pub async fn boot_with(
     db_url: &str,
     github: Option<town_server::GithubConfig>,
 ) -> (PgPool, Router) {
+    boot_full(db_url, github, None).await
+}
+
+/// 同 [`boot_with`]，可覆盖对外地址 `public_url`（默认 `http://127.0.0.1:8080`）。
+pub async fn boot_full(
+    db_url: &str,
+    github: Option<town_server::GithubConfig>,
+    public_url: Option<&str>,
+) -> (PgPool, Router) {
     let pool = town_server::connect(db_url).await.unwrap();
     let mut state = town_server::prepare(pool.clone(), 20261218).await.unwrap();
     state.github = github;
+    if let Some(u) = public_url {
+        state.public_url = u.to_owned();
+    }
     (pool, town_server::app(state, None))
 }
 
@@ -57,6 +69,15 @@ pub async fn setup_github(github: &FakeGithub) -> Env {
 }
 
 pub async fn setup_with(github: Option<town_server::GithubConfig>) -> Env {
+    setup_full(github, None).await
+}
+
+/// 新建临时库并启动服务，对外地址设为 `public_url`。
+pub async fn setup_public(public_url: &str) -> Env {
+    setup_full(None, Some(public_url)).await
+}
+
+async fn setup_full(github: Option<town_server::GithubConfig>, public_url: Option<&str>) -> Env {
     let admin_url = std::env::var("TOWN_TEST_DATABASE_URL").expect(NEEDS_DB);
     let admin = PgPool::connect(&admin_url).await.unwrap();
     let mut buf = [0u8; 6];
@@ -68,7 +89,7 @@ pub async fn setup_with(github: Option<town_server::GithubConfig>) -> Env {
         .unwrap();
     let (base, _) = admin_url.rsplit_once('/').unwrap();
     let db_url = format!("{base}/{name}");
-    let (pool, app) = boot_with(&db_url, github).await;
+    let (pool, app) = boot_full(&db_url, github, public_url).await;
     Env { db_url, pool, app }
 }
 
@@ -172,6 +193,64 @@ pub async fn join(env: &Env, nickname: &str) -> String {
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     r.cookie.expect("set-cookie")
+}
+
+/// `application/x-www-form-urlencoded` POST（OAuth 令牌端点等）。
+pub async fn form(env: &Env, uri: &str, pairs: &[(&str, &str)]) -> Reply {
+    let encoded = pairs
+        .iter()
+        .map(|(k, v)| format!("{}={}", pct(k), pct(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(encoded))
+        .unwrap();
+    let res = env.app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let cookie = res
+        .headers()
+        .get(header::SET_COOKIE)
+        .map(|v| v.to_str().unwrap().split(';').next().unwrap().to_owned());
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    Reply {
+        status,
+        body,
+        cookie,
+    }
+}
+
+fn pct(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// 动态注册一个公共客户端，返回 client_id。
+pub async fn register_client(env: &Env, redirect: &str) -> String {
+    let r = call(
+        &env.app,
+        Method::POST,
+        "/oauth/register",
+        None,
+        None,
+        Some(json!({"redirect_uris": [redirect], "client_name": "测试客户端"})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    r.body["client_id"].as_str().unwrap().to_owned()
 }
 
 pub async fn settle(env: &Env, cookie: &str, key: &str) -> Reply {

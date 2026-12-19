@@ -9,6 +9,7 @@ mod auth_github;
 mod commands;
 mod content;
 mod error;
+mod oauth;
 mod proposals;
 
 use std::path::PathBuf;
@@ -30,6 +31,8 @@ pub const BUILD_VERSION: &str = match option_env!("TOWN_BUILD_SHA") {
     Some(sha) => sha,
     None => "dev",
 };
+/// `prepare` 给的默认对外地址；`main` 用 `TOWN_PUBLIC_URL` 覆盖。
+pub const DEFAULT_PUBLIC_URL: &str = "http://127.0.0.1:8080";
 /// 首版只有一个世界。
 const WORLD_NAME: &str = "default";
 
@@ -69,6 +72,10 @@ pub struct AppState {
     pub events: broadcast::Sender<Notice>,
     /// GitHub 登录配置；None 表示未启用，所有 GitHub 入口隐藏。由 main 从环境变量设置。
     pub github: Option<GithubConfig>,
+    /// 对外地址（`TOWN_PUBLIC_URL`，不带末尾 `/`）：OAuth 元数据、`/mcp` 的资源标识都由它推出。
+    pub public_url: String,
+    /// 远程 MCP 回调本机用的地址（`/mcp` 把工具调用转回自己）；None 表示用默认回环地址。
+    pub self_url: Option<String>,
 }
 
 pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
@@ -96,6 +103,8 @@ pub async fn prepare(pool: PgPool, map_seed: i64) -> Result<AppState, sqlx::Erro
         map_seed,
         events: broadcast::channel(EVENTS_CAPACITY).0,
         github: None,
+        public_url: DEFAULT_PUBLIC_URL.to_owned(),
+        self_url: None,
     })
 }
 
@@ -167,6 +176,8 @@ mod tests {
             map_seed: 1,
             events: broadcast::channel(1).0,
             github: None,
+            public_url: DEFAULT_PUBLIC_URL.to_owned(),
+            self_url: None,
         };
         let response = app(state, None)
             .oneshot(Request::get("/api/v1/health").body(Body::empty()).unwrap())
@@ -205,6 +216,8 @@ mod tests {
             map_seed: 1,
             events: broadcast::channel(1).0,
             github: None,
+            public_url: DEFAULT_PUBLIC_URL.to_owned(),
+            self_url: None,
         }
     }
 
