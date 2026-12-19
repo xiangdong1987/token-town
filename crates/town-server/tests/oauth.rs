@@ -243,6 +243,23 @@ async fn grant_kind_constraints() {
             .is_err(),
         "expires_at 不得晚于 connection_expires_at"
     );
+    // 旧的 7 天 CHECK 已被拆掉：oauth 行的访问令牌只受连接到期约束。
+    assert!(
+        sqlx::query(
+            "INSERT INTO agent_grants (world_id, player_id, scope, label, token_hash, created_at, expires_at,
+                                       kind, oauth_client_id, refresh_token_hash, connection_expires_at)
+             VALUES ($1, $2, 'read', 'o', $3, now(), now() + interval '10 days',
+                     'oauth', $4, $5, now() + interval '30 days')",
+        )
+        .bind(world)
+        .bind(player)
+        .bind(vec![110u8; 32])
+        .bind(client_pk)
+        .bind(vec![11u8; 32])
+        .execute(&env.pool)
+        .await
+        .is_ok()
+    );
     // manual 行不得带 oauth 列。
     assert!(
         sqlx::query(
