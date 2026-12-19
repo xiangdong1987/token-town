@@ -34,7 +34,7 @@ impl ClientError {
     /// 稳定的错误码：服务器错误用服务器的 code。
     pub fn code(&self) -> &str {
         match self {
-            ClientError::Token(TokenError::Missing) => "NOT_LOGGED_IN",
+            ClientError::Token(TokenError::Missing | TokenError::MissingBearer) => "NOT_LOGGED_IN",
             ClientError::Token(TokenError::Store(_)) => "KEYCHAIN_UNAVAILABLE",
             ClientError::Api { code, .. } => code,
             ClientError::Transport(_) => "SERVER_UNREACHABLE",

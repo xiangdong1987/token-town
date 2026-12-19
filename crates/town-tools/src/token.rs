@@ -9,6 +9,8 @@ use std::fmt;
 pub enum TokenError {
     /// 钥匙串里没有这个服务器的凭据。
     Missing,
+    /// 远程 MCP 请求没带可用的 `Authorization: Bearer` 头。
+    MissingBearer,
     /// 钥匙串不可用或读写失败。
     Store(String),
 }
@@ -21,6 +23,9 @@ impl fmt::Display for TokenError {
                     f,
                     "还没有登录：请先在网页「连接 AI」面板创建凭据，再运行 `town-mcp login`"
                 )
+            }
+            TokenError::MissingBearer => {
+                write!(f, "缺少 AI 凭据：请在 AI 客户端里重新授权 Token Town")
             }
             TokenError::Store(e) => write!(f, "系统钥匙串不可用：{e}"),
         }

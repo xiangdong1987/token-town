@@ -9,6 +9,7 @@ mod auth_github;
 mod commands;
 mod content;
 mod error;
+mod mcp;
 mod oauth;
 mod proposals;
 
@@ -74,7 +75,8 @@ pub struct AppState {
     pub github: Option<GithubConfig>,
     /// 对外地址（`TOWN_PUBLIC_URL`，不带末尾 `/`）：OAuth 元数据、`/mcp` 的资源标识都由它推出。
     pub public_url: String,
-    /// 远程 MCP 回调本机用的地址（`/mcp` 把工具调用转回自己）；None 表示用默认回环地址。
+    /// 远程 MCP 回调本机用的地址（`/mcp` 把工具调用转回自己的 `/api/v1`）。由 `main` 按实际监听端口设为
+    /// `http://127.0.0.1:<端口>`；None（只在测试里不监听端口时）则 `/mcp` 返回 503。
     pub self_url: Option<String>,
 }
 
@@ -120,7 +122,7 @@ pub fn app_with_admin(
     web_dir: Option<PathBuf>,
     admin_dir: Option<PathBuf>,
 ) -> Router {
-    let mut router = api::routes().merge(admin::routes());
+    let mut router = api::routes(&state).merge(admin::routes());
     router = match admin_dir {
         Some(dir) => {
             let index = dir.join("index.html");

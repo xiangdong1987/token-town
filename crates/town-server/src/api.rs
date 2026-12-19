@@ -40,10 +40,12 @@ const SUMMARY_RECENT: i64 = 5;
 /// 实时通知的注释心跳间隔，防止代理断开空闲连接。
 const STREAM_KEEP_ALIVE: Duration = Duration::from_secs(25);
 
-pub fn routes() -> Router<AppState> {
+pub fn routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/api/v1/health", get(health))
         .merge(crate::oauth::routes())
+        // 远程 MCP：只认 Bearer，工具回调本机 /api/v1。
+        .merge(crate::mcp::routes(state))
         // GitHub OAuth 是浏览器跳转，不在 /api/v1 下；未启用时两条路由都返回 404。
         .route("/auth/github/start", get(auth_github::start))
         .route("/auth/github/callback", get(auth_github::callback))

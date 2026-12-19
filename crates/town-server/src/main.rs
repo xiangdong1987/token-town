@@ -100,6 +100,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("运营后台前端挂在 /admin/");
     }
     let listener = tokio::net::TcpListener::bind(&addr).await?;
+    // 远程 MCP 的工具带着玩家的 Bearer 回调本机 /api/v1：走回环地址与实际监听端口，不出本机。
+    state.self_url = Some(format!(
+        "http://127.0.0.1:{}",
+        listener.local_addr()?.port()
+    ));
     println!("town-server listening on http://{addr}");
     axum::serve(
         listener,

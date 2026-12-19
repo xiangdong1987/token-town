@@ -224,7 +224,7 @@ impl TownTools {
         }
     }
 
-    /// 按请求取令牌模式：每次工具调用用该请求的 Bearer 令牌；取不到则返回 `NOT_LOGGED_IN`。
+    /// 按请求取令牌模式：每次工具调用用该请求的 Bearer 令牌；取不到则返回 `NOT_LOGGED_IN`（提示在 AI 客户端里重新授权）。
     pub fn per_request(client: TownClient) -> Self {
         TownTools {
             client: Arc::new(client),
@@ -235,14 +235,17 @@ impl TownTools {
 
     /// 本次调用该用的客户端。
     fn client(&self, ctx: &RequestContext<RoleServer>) -> ClientResult<TownClient> {
+        self.client_for(ctx.extensions.get::<http::request::Parts>())
+    }
+
+    /// 按本次 HTTP 请求头（远程模式）选客户端；固定令牌模式忽略 `parts`。
+    fn client_for(&self, parts: Option<&http::request::Parts>) -> ClientResult<TownClient> {
         match self.mode {
             TokenMode::Fixed => Ok(self.client.as_ref().clone()),
             TokenMode::PerRequest => {
-                let token = ctx
-                    .extensions
-                    .get::<http::request::Parts>()
+                let token = parts
                     .and_then(bearer_from_parts)
-                    .ok_or(ClientError::Token(TokenError::Missing))?;
+                    .ok_or(ClientError::Token(TokenError::MissingBearer))?;
                 Ok(self.client.with_token(Arc::new(StaticToken::new(token))))
             }
         }
@@ -705,6 +708,33 @@ mod tests {
             names
                 .iter()
                 .all(|n| !n.contains("confirm") && !n.contains("reject"))
+        );
+    }
+
+    /// 远程模式缺 Bearer 时的提示只让玩家回 AI 客户端重新授权，不提本地工具；错误码仍是 NOT_LOGGED_IN。
+    #[test]
+    fn per_request_without_parts_asks_to_reauthorize() {
+        let client = TownClient::new(
+            "http://127.0.0.1:1",
+            Arc::new(StaticToken::new("tt_unused")),
+        )
+        .unwrap();
+        let tools = TownTools::per_request(client);
+        let err = tools.client_for(None).err().expect("缺 Bearer 应失败");
+        assert_eq!(err.code(), "NOT_LOGGED_IN");
+        let text = err.to_string();
+        assert_eq!(text, "缺少 AI 凭据：请在 AI 客户端里重新授权 Token Town");
+        assert!(!text.contains("town-mcp"), "{text}");
+
+        let parts = http::Request::builder().body(()).unwrap().into_parts().0;
+        let err = tools.client_for(Some(&parts)).err().expect("无头应失败");
+        assert_eq!(err.to_string(), text);
+
+        // 本地 stdio 的提示不变。
+        assert!(
+            ClientError::Token(TokenError::Missing)
+                .to_string()
+                .contains("town-mcp login")
         );
     }
 
