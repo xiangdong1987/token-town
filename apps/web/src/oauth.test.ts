@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { setLocale } from './i18n'
 import { authorizeQuery, githubReturnTo, grantKindLabel, mcpCommand } from './oauth'
 
 describe('oauth', () => {
@@ -18,5 +19,12 @@ describe('oauth', () => {
   it('grantKindLabel', () => {
     expect(grantKindLabel('oauth')).toBe('授权连接')
     expect(grantKindLabel('manual')).toBe('手动凭据')
+    setLocale('en', false)
+    try {
+      expect(grantKindLabel('oauth')).toBe('Authorized connection')
+      expect(grantKindLabel('manual')).toBe('Manual credential')
+    } finally {
+      setLocale('zh', false)
+    }
   })
 })

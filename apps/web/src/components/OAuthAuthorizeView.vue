@@ -3,6 +3,7 @@
 // 参数错误不跳转（防开放重定向）；只有服务器返回的 redirect 才会 location.assign。
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ApiError, type GrantScope, api } from '../api'
+import { t } from '../i18n'
 import { authorizeParams, authorizeQuery, githubReturnTo } from '../oauth'
 
 type State = 'loading' | 'error' | 'guest' | 'consent'
@@ -48,7 +49,7 @@ onMounted(async () => {
       }
       state.value = 'guest'
     } else {
-      error.value = e instanceof ApiError ? e.message : '网络错误，没能读取授权请求。'
+      error.value = e instanceof ApiError ? e.message : t('auth.oauthNet')
       state.value = 'error'
     }
   }
@@ -62,8 +63,8 @@ async function decide(decision: 'allow' | 'deny') {
     const r = await api.oauthDecide(params, scope.value, decision)
     location.assign(r.redirect)
   } catch (e) {
-    if (e instanceof ApiError && e.code === 'OAUTH_TOO_MANY') submitError.value = '授权连接太多，先在『连接 AI』里撤销一些'
-    else submitError.value = e instanceof ApiError ? e.message : '网络中断，请重试'
+    if (e instanceof ApiError && e.code === 'OAUTH_TOO_MANY') submitError.value = t('auth.oauthTooMany')
+    else submitError.value = e instanceof ApiError ? e.message : t('auth.oauthNetDecide')
     busy.value = false
   }
 }
@@ -73,36 +74,36 @@ async function decide(decision: 'allow' | 'deny') {
   <main class="center">
     <div class="pixel-box card" data-testid="oauth-authorize">
       <h1>Token Town</h1>
-      <p v-if="state === 'loading'" aria-live="polite">正在读取授权请求…</p>
+      <p v-if="state === 'loading'" aria-live="polite">{{ t('auth.oauthLoading') }}</p>
 
       <template v-else-if="state === 'error'">
         <p class="error" role="alert" data-testid="oauth-error">{{ error }}</p>
-        <p class="muted">请回到 AI 客户端重新发起连接。</p>
-        <a class="btn ghost" href="/">回首页</a>
+        <p class="muted">{{ t('auth.oauthRetry') }}</p>
+        <a class="btn ghost" href="/">{{ t('auth.home') }}</a>
       </template>
 
       <template v-else-if="state === 'guest'">
-        <p>先进入你的岛，再回来授权。</p>
+        <p>{{ t('auth.oauthGuest') }}</p>
         <template v-if="github">
-          <a class="btn" :href="loginUrl" data-testid="oauth-login-github">用 GitHub 登录</a>
+          <a class="btn" :href="loginUrl" data-testid="oauth-login-github">{{ t('app.loginGithub') }}</a>
         </template>
-        <p v-else class="muted" data-testid="oauth-login-hint">请用你平时玩的浏览器打开这个页面，或找运营要登录链接。</p>
+        <p v-else class="muted" data-testid="oauth-login-hint">{{ t('auth.oauthGuestHint') }}</p>
       </template>
 
       <template v-else>
         <p class="lead">
-          <strong class="name">{{ clientName }}</strong> 想连接 <strong>{{ nickname }}</strong> 的岛
+          <strong class="name">{{ clientName }}</strong> {{ t('auth.oauthWants') }} <strong>{{ nickname }}</strong>{{ t('auth.oauthWantsPost') }}
         </p>
-        <p class="muted">名字由客户端自报。授权后会回到：{{ redirectHost }}</p>
-        <div class="field" role="radiogroup" aria-label="授权范围">
-          <label class="radio"><input v-model="scope" type="radio" value="read" /> 只读：AI 只能查看</label>
-          <label class="radio"><input v-model="scope" type="radio" value="propose" /> 读取＋提案：AI 还能提交方案（仍要你确认）</label>
+        <p class="muted">{{ t('auth.oauthClientNote', { host: redirectHost }) }}</p>
+        <div class="field" role="radiogroup" :aria-label="t('auth.oauthScope')">
+          <label class="radio"><input v-model="scope" type="radio" value="read" /> {{ t('agent.scopeReadDesc') }}</label>
+          <label class="radio"><input v-model="scope" type="radio" value="propose" /> {{ t('agent.scopeProposeDesc') }}</label>
         </div>
-        <p class="muted">AI 提出的每个方案都要你在网页上确认才会执行。连接有效 30 天，可随时在『连接 AI』里撤销。</p>
+        <p class="muted">{{ t('auth.oauthNote') }}</p>
         <p v-if="submitError" class="error" role="alert">{{ submitError }}</p>
         <div class="actions">
-          <button class="btn" :disabled="busy" data-testid="oauth-allow" @click="decide('allow')">允许</button>
-          <button class="btn ghost" :disabled="busy" data-testid="oauth-deny" @click="decide('deny')">拒绝</button>
+          <button class="btn" :disabled="busy" data-testid="oauth-allow" @click="decide('allow')">{{ t('auth.oauthAllow') }}</button>
+          <button class="btn ghost" :disabled="busy" data-testid="oauth-deny" @click="decide('deny')">{{ t('auth.oauthDeny') }}</button>
         </div>
       </template>
     </div>

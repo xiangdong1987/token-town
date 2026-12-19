@@ -212,6 +212,7 @@ describe('英文', () => {
       expect(scopeName('read')).toBe('Read only')
       expect(TTL_OPTIONS[0].label).toBe('1 hour')
       expect(formatTime(new Date(2026, 11, 19, 8, 5).toISOString())).toBe('Dec 19, 08:05')
+      expect(formatDate(new Date(2027, 0, 18, 23, 59).toISOString())).toBe('Jan 18')
     } finally {
       setLocale('zh', false)
     }

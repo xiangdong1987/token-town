@@ -1,4 +1,5 @@
 // 远程 MCP 授权页与「连接 AI」面板的纯函数（便于测试，视图只做展示）。
+import { t } from './i18n'
 
 /** 授权请求里允许透传的 OAuth 参数。 */
 const OAUTH_PARAMS = [
@@ -45,5 +46,5 @@ export function mcpCommand(origin: string): string {
 export type GrantKind = 'manual' | 'oauth'
 
 export function grantKindLabel(kind: GrantKind): string {
-  return kind === 'oauth' ? '授权连接' : '手动凭据'
+  return kind === 'oauth' ? t('agent.kindOauth') : t('agent.kindManual')
 }

@@ -150,10 +150,11 @@ export function formatTime(iso: string): string {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`
 }
 
-/** UTC ISO 时间 → 本地「MM-DD」。 */
+/** UTC ISO 时间 → 本地「MM-DD」（英文为「Jan 18」）。 */
 export function formatDate(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
+  if (locale.value === 'en') return `${MONTHS_EN[d.getMonth()]} ${d.getDate()}`
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
