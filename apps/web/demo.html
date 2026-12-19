@@ -5,12 +5,13 @@
 <style>
 body{overflow:hidden}#town{position:fixed;inset:0;touch-action:none}header,nav{position:fixed;left:50%;transform:translateX(-50%);white-space:nowrap;display:flex;align-items:center;gap:14px;padding:14px 18px}
 header{top:22px}header img{image-rendering:pixelated;width:32px}h1{margin:0}nav{bottom:24px;gap:12px}button img{width:24px;height:30px;object-fit:cover;image-rendering:pixelated}button[aria-pressed=true]{background:#8c4026;color:white} .btn:hover{filter:brightness(1.12)}
-@media(max-width:600px){header{flex-direction:column;gap:5px;padding:9px}header img{display:none}nav{gap:9px;padding:10px}.btn{padding:7px 5px;flex-direction:column}button img{display:none}}
+@media(max-width:600px){header{flex-direction:column;gap:5px;padding:9px}header img{display:none}nav{gap:8px;padding:8px;max-width:96vw;flex-wrap:wrap;justify-content:center;width:max-content}.btn{padding:7px 5px;flex-direction:column}button img{display:none}}
 </style></head>
 <body><main id="town"></main>
 <header class="pixel-box"><img src="/assets/icons/sprout.png" alt=""><h1>居民的一天</h1><span>点居民聊天 · 拖动地图 · 演示岛不存档</span></header>
 <nav class="pixel-box" aria-label="演示控制">
 <button class="btn ghost" data-focus="all" aria-pressed="true">全景</button>
+<button class="btn ghost" data-focus="desk"><img src="/assets/people/programmer.png" alt="">编程</button>
 <button class="btn ghost" data-focus="shop"><img src="/assets/sprites/shop.png" alt="">进店</button>
 <button class="btn ghost" data-focus="bench"><img src="/assets/sprites/bench.png" alt="">休息</button>
 <button class="btn ghost" data-focus="planter"><img src="/assets/sprites/planter.png" alt="">浇花</button>

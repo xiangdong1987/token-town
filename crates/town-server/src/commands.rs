@@ -440,6 +440,14 @@ pub(crate) fn kind_str(kind: Kind) -> &'static str {
         Kind::Bench => "bench",
         Kind::Lamp => "lamp",
         Kind::Planter => "planter",
+        Kind::Desk => "desk",
+        Kind::Studio => "studio",
+        Kind::Fountain => "fountain",
+        Kind::Fruitstall => "fruitstall",
+        Kind::Mailbox => "mailbox",
+        Kind::Maple => "maple",
+        Kind::Signpost => "signpost",
+        Kind::Mushrooms => "mushrooms",
     }
 }
 

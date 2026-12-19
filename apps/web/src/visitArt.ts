@@ -44,7 +44,20 @@ export function drawVisit(w: Walker, g: Graphics) {
     const t = Math.min(1, elapsed / approachMs, remaining / approachMs)
     const leaving = remaining < approachMs
     depth = 10 + target.x + target.y + 0.9
-    if (target.kind === 'planter') {
+    if (target.kind === 'desk') {
+      // 固定在显示器右下方，双手与键盘对齐，离座时原路退回。
+      sx += (center.sx + 8 - sx) * t
+      sy += (center.sy + 7 - sy) * t
+      flip = !leaving
+      if (t === 1) {
+        flip = false
+        frame = 10 + Math.floor(elapsed / 140) % 2
+        const col = Math.floor(elapsed / 260) % 6
+        g.fillStyle(0x95ffbc).fillRect(center.sx - 6 + col, center.sy - 12 - Math.floor(col / 3), 2, 1)
+      } else if (!w.speech) {
+        frame = 1 + Math.floor(elapsed / 100) % 8
+      }
+    } else if (target.kind === 'planter') {
       const dir = flip ? -1 : 1
       sx += dir * 3 * t
       sy -= 2 * t
