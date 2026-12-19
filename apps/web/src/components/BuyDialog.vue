@@ -5,6 +5,7 @@
 import { computed, ref } from 'vue'
 import { ApiError, type BuyResult, type Island, api, newKey } from '../api'
 import { t } from '../i18n'
+import { bylineOf } from '../contrib'
 import { ICON_URL } from '../sprites'
 
 const props = defineProps<{
@@ -119,6 +120,7 @@ async function onError(e: unknown, old: Offer) {
         <div>
           <p class="name">{{ offer.name }}</p>
           <p class="muted">{{ t('shop.stockLeft', { n: stock }) }}</p>
+          <p v-if="bylineOf(offer.icon, 'icon')" class="muted byline" data-testid="byline">{{ t('kinds.byline', { byline: bylineOf(offer.icon, 'icon') ?? '' }) }}</p>
         </div>
       </div>
       <dl v-if="offer" class="bill">
@@ -145,6 +147,7 @@ async function onError(e: unknown, old: Offer) {
 .dialog h3 { font-size: 24px; color: var(--btn); }
 .goods { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
 .goods p { margin: 0; }
+.goods > div { min-width: 0; overflow-wrap: anywhere; }
 .goods .name { font-size: 24px; }
 .pix { image-rendering: pixelated; }
 .bill { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 8px 0; padding: 8px 0; border-top: 3px dashed var(--slot-line); border-bottom: 3px dashed var(--slot-line); }

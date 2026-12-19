@@ -1,4 +1,5 @@
-import type { Building, Kind } from './api'
+import type { Building } from './api'
+import type { BuiltinKind } from './sprites'
 
 const roles = {
   home: 'resident', shop: 'baker', barn: 'farmer', windmill: 'farmer',
@@ -7,7 +8,7 @@ const roles = {
   desk: 'programmer', studio: 'programmer', fountain: 'resident', fruitstall: 'farmer',
   mailbox: 'postman', maple: 'traveler', signpost: 'traveler', mushrooms: 'gardener',
   lighthouse: 'traveler', boathouse: 'fisher', fishstall: 'fisher', fishcrate: 'fisher', lifebuoy: 'traveler',
-} as const satisfies Record<Kind, string>
+} as const satisfies Record<BuiltinKind, string>
 
 export const RESIDENTS = [...new Set(Object.values(roles))]
 export type Resident = typeof RESIDENTS[number]
@@ -19,8 +20,9 @@ export function placeResidents(terrain: string[], buildings: Building[], draft: 
   // 有专属工作地点的居民优先在工位旁出现。
   const workplace = (b: Building) => Number(b.kind === 'desk' || b.kind === 'fishstall')
   for (const b of [...buildings].sort((a, b) => workplace(b) - workplace(a))) {
-    const role = roles[b.kind]
-    if (people.has(role)) continue
+    // 贡献装饰不引来居民
+    const role = roles[b.kind as BuiltinKind] as Resident | undefined
+    if (!role || people.has(role)) continue
     const front = b.kind === 'desk' ? [[1, 0], [0, 1]] : [[0, 1], [1, 0]]
     for (const [dx, dy] of [...front, [1, 1], [-1, 0], [0, -1]]) {
       const x = b.x + dx

@@ -9,6 +9,8 @@ WORKDIR /src/apps/web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/web/ ./
+# 构建前的脚本读 ../../contrib（即 /src/contrib），把贡献素材并入网页
+COPY contrib /src/contrib
 RUN npm run build
 
 # ---- 运营后台前端（apps/admin） ----

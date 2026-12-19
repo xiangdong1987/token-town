@@ -2,6 +2,7 @@
 // 背包：本人买到的纪念品（成交当时的快照），点击回访卖家的岛并定位到那笔成交。
 import { ref, watch } from 'vue'
 import { ApiError, type InventoryItem, api } from '../api'
+import { bylineOf } from '../contrib'
 import { ICON_URL } from '../sprites'
 import { t } from '../i18n'
 
@@ -41,7 +42,8 @@ function when(at: string): string {
           <span class="text">
             {{ t('panels.itemPrice', { name: it.productName, price: it.price }) }}<br />
             <span class="muted">{{ t('panels.shopOwner', { shop: it.shopName, owner: it.sellerNickname }) }}</span><br />
-            <span class="muted">{{ when(it.boughtAt) }}</span>
+            <span class="muted">{{ when(it.boughtAt) }}</span><template v-if="bylineOf(it.icon, 'icon')"><br />
+            <span class="muted" data-testid="byline">{{ t('kinds.byline', { byline: bylineOf(it.icon, 'icon') ?? '' }) }}</span></template>
           </span>
         </button>
       </li>

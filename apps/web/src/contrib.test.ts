@@ -1,0 +1,104 @@
+// 贡献素材目录由 pretest 以 crates/town-core/tests/fixtures/contrib 生成。
+import { afterEach, describe, expect, it } from 'vitest'
+import { CONTRIB_DECOR, CONTRIB_ICONS, bylineOf, contribOf, isContrib } from './contrib'
+import { errorMessage } from './errors'
+import { setLocale } from './i18n'
+import { iconLabel, kindLabel } from './labels'
+import { placeResidents } from './residents'
+import { ICON_URL, SPRITE_KINDS, anchorOf, spriteUrl } from './sprites'
+
+afterEach(() => setLocale('zh', false))
+
+describe('目录', () => {
+  it('读到 fixtures 里的装饰与图标，含已下架的', () => {
+    expect(CONTRIB_DECOR.map((a) => a.id).sort()).toEqual(['test-crate', 'test-old'])
+    expect(CONTRIB_ICONS.map((a) => a.id).sort()).toEqual(['test-faded', 'test-star'])
+    expect(CONTRIB_DECOR.find((a) => a.id === 'test-old')?.retired).toBe(true)
+    expect(CONTRIB_DECOR.find((a) => a.id === 'test-crate')?.retired).toBe(false)
+  })
+  it('isContrib 看 c- 前缀；contribOf 只认目录里有的', () => {
+    expect(isContrib('c-test-crate')).toBe(true)
+    expect(isContrib('bench')).toBe(false)
+    expect(contribOf('c-test-crate')?.titleEn).toBe('Test Crate')
+    expect(contribOf('c-test-star')?.id).toBe('test-star')
+    expect(contribOf('c-from-future')).toBeUndefined()
+    expect(contribOf('bench')).toBeUndefined()
+  })
+})
+
+describe('bylineOf', () => {
+  it('内置返回 null，贡献素材返回 @作者', () => {
+    expect(bylineOf('bench')).toBeNull()
+    expect(bylineOf('coffee')).toBeNull()
+    expect(bylineOf('c-test-crate')).toBe('@fixture-bot')
+    expect(bylineOf('c-test-star')).toBe('@fixture-bot')
+  })
+  it('已下架的照样有署名', () => {
+    expect(bylineOf('c-test-old')).toBe('@fixture-bot')
+    expect(bylineOf('c-test-faded')).toBe('@fixture-bot')
+  })
+  it('c-unknown 与目录里没有的返回 null', () => {
+    expect(bylineOf('c-unknown')).toBeNull()
+    expect(bylineOf('c-from-future')).toBeNull()
+  })
+})
+
+describe('贴图地址与锚点', () => {
+  it('贡献素材走 /assets/contrib/', () => {
+    expect(spriteUrl('c-test-crate')).toBe('/assets/contrib/decor/test-crate.png')
+    expect(ICON_URL('c-test-star')).toBe('/assets/contrib/icons/test-star.png')
+    expect(spriteUrl('bench')).toBe('/assets/sprites/bench.png')
+    expect(ICON_URL('coffee')).toBe('/assets/icons/coffee.png')
+  })
+  it('目录里没有的贡献图标退回通用图标，不指向不存在的文件', () => {
+    expect(ICON_URL('c-from-future')).toBe('/assets/icons/gift.png')
+  })
+  it('锚点取自 anchor_y', () => {
+    expect(anchorOf('c-test-crate')).toEqual({ x: 16, y: 38 })
+    expect(anchorOf('bench')).toEqual({ x: 16, y: 39 })
+  })
+  it('建造菜单只列未下架的贡献装饰', () => {
+    expect(SPRITE_KINDS).toContain('c-test-crate')
+    expect(SPRITE_KINDS).not.toContain('c-test-old')
+    expect(SPRITE_KINDS).toContain('bench')
+  })
+})
+
+describe('名称', () => {
+  it('按界面语言取贡献素材标题', () => {
+    expect(kindLabel('c-test-crate')).toBe('测试木箱')
+    setLocale('en', false)
+    expect(kindLabel('c-test-crate')).toBe('Test Crate')
+    expect(iconLabel('c-test-star')).toBe('Test Star')
+  })
+  it('c-unknown 与未收录的装饰显示未知装饰', () => {
+    expect(kindLabel('c-unknown')).toBe('未知装饰')
+    expect(kindLabel('c-from-future')).toBe('未知装饰')
+    setLocale('en', false)
+    expect(kindLabel('c-unknown')).toBe('Unknown decoration')
+  })
+  it('内置种类仍走原词条', () => {
+    expect(kindLabel('bench')).toBe('长椅')
+  })
+  it('未收录的图标显示未知图标', () => {
+    expect(iconLabel('c-from-future')).toBe('未知图标')
+  })
+})
+
+describe('错误码', () => {
+  it('贡献装饰上限与下架有中英文说明', () => {
+    expect(errorMessage('CONTRIB_LIMIT_REACHED', null, 409)).toBe('岛上贡献装饰已达 20 件')
+    expect(errorMessage('RETIRED', null, 409)).toBe('这件素材已下架，不能再新建')
+    setLocale('en', false)
+    expect(errorMessage('CONTRIB_LIMIT_REACHED', null, 409)).toContain('20')
+    expect(errorMessage('RETIRED', null, 409)).toMatch(/retired/i)
+  })
+})
+
+describe('居民', () => {
+  it('贡献装饰不引来居民，也不崩', () => {
+    const terrain = ['...', '...', '...']
+    const people = placeResidents(terrain, [{ kind: 'c-test-crate', x: 1, y: 1, name: null }], [])
+    expect(people.size).toBe(0)
+  })
+})

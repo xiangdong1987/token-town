@@ -10,7 +10,7 @@ import { HARBOR_ART, moorings } from './harbor'
 import { ResidentLayer } from './ResidentLayer'
 import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
-import { SPRITE_ANCHOR, SPRITE_KINDS, spriteKeyFor, spriteUrl } from './sprites'
+import { PRELOAD_KINDS, anchorOf, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
 
 export interface SceneView {
@@ -60,13 +60,13 @@ export class IslandScene extends Phaser.Scene {
   preload() {
     for (const art of HARBOR_ART) this.load.image(art, `/assets/sprites/${art}.png`)
     for (const role of RESIDENTS) this.load.image(`person-${role}`, `/assets/people/${role}.png`)
-    for (const k of SPRITE_KINDS) this.load.image(`sprite-${k}`, spriteUrl(k))
+    for (const k of PRELOAD_KINDS) this.load.image(`sprite-${k}`, spriteUrl(k))
     // 失败的文件不会进入纹理表，下面 create 里据此得到已加载集合
     this.load.on('loaderror', (file: Phaser.Loader.File) => console.warn('素材加载失败：', file.key))
   }
 
   create() {
-    for (const k of SPRITE_KINDS) if (this.textures.exists(`sprite-${k}`)) this.loadedSprites.add(`sprite-${k}`)
+    for (const k of PRELOAD_KINDS) if (this.textures.exists(`sprite-${k}`)) this.loadedSprites.add(`sprite-${k}`)
     this.ground = this.add.graphics()
     this.objects = this.add.graphics()
     this.hoverLayer = this.add.graphics()
@@ -232,7 +232,7 @@ export class IslandScene extends Phaser.Scene {
       let labelY = top - 14
       if (key) {
         // 贴图底座中心（锚点）落在地块中心，坐标取整以配合 roundPixels
-        const a = SPRITE_ANCHOR[b.kind]
+        const a = anchorOf(b.kind)
         const px = Math.round(cx)
         const py = Math.round(top + TILE_H / 2)
         const img = this.add.image(px, py, key)

@@ -20,7 +20,9 @@ import {
   textLength,
 } from '../api'
 import { paintBuilding } from '../buildingArt'
+import { CONTRIB_ICONS, bylineOf } from '../contrib'
 import { describeEvent, findSoldSeq, historyRows, kindName, replayNodes } from '../events'
+import { iconLabel } from '../labels'
 import { describeAction, proposalBuildings, unexpired } from '../proposals'
 import { type RehearsalStep, rehearse } from '../rehearsal'
 import { ICON_URL, SPRITE_KINDS, spriteUrl } from '../sprites'
@@ -98,6 +100,14 @@ const ICONS: { value: Icon; label: MessageKey }[] = [
   { value: 'book', label: 'island.iconBook' },
   { value: 'sprout', label: 'island.iconSprout' },
 ]
+/** 图标选择：内置图标，加上未下架的贡献图标（带署名）。 */
+const iconChoices = computed(() => [
+  ...ICONS.map((i) => ({ value: i.value as Icon, label: t(i.label), byline: null as string | null })),
+  ...CONTRIB_ICONS.filter((a) => !a.retired).map((a) => {
+    const value: Icon = `c-${a.id}`
+    return { value, label: iconLabel(value), byline: bylineOf(value, 'icon') }
+  }),
+])
 const product = ref({ name: '', description: '', icon: 'coffee' as Icon, price: 5, stock: 5 })
 
 const SHOP_REF = 'shop1'
@@ -332,7 +342,17 @@ async function runPreview() {
   }
 }
 
+/** 点中的建筑：显示信息牌（名称与署名）。建造或改造时点地块是放置，不弹。 */
+const inspectedAt = ref<{ x: number; y: number } | null>(null)
+const inspected = computed(() => {
+  const at = inspectedAt.value
+  const b = at && view.value?.buildings.find((b) => b.x === at.x && b.y === at.y)
+  return b ? { title: kindName(b.kind), name: b.name, byline: bylineOf(b.kind, 'decor') } : null
+})
+watch(() => props.islandId, () => (inspectedAt.value = null))
+
 function onTile(x: number, y: number) {
+  if (!tool.value && !designer.value) inspectedAt.value = { x, y }
   if (!isOwner.value || !canWrite.value) return
   if (designer.value) return designer.value.tile(x, y)
   if (!tool.value) return
@@ -821,6 +841,7 @@ async function copyLink() {
             <img v-if="!failedKinds.has(k)" class="pix" :src="spriteUrl(k)" width="32" height="48" alt="" @error="failedKinds.add(k)" />
             <canvas v-else :ref="(el) => paintIcon(el, k)" width="32" height="48" />
             {{ kindName(k) }} · {{ price(k) }}
+            <span v-if="bylineOf(k, 'decor')" class="by muted">{{ bylineOf(k, 'decor') }}</span>
           </button>
         </div>
         <label v-if="tool === 'shop'">
@@ -836,7 +857,7 @@ async function copyLink() {
             {{ t('island.icon') }}
             <div class="icons" role="group" :aria-label="t('island.icon')">
               <button
-                v-for="i in ICONS"
+                v-for="i in iconChoices"
                 :key="i.value"
                 type="button"
                 class="icon-btn"
@@ -845,7 +866,8 @@ async function copyLink() {
                 @click="product.icon = i.value"
               >
                 <img class="pix" :src="ICON_URL(i.value)" width="32" height="32" alt="" />
-                {{ t(i.label) }}
+                {{ i.label }}
+                <span v-if="i.byline" class="by muted">{{ i.byline }}</span>
               </button>
             </div>
           </div>
@@ -962,6 +984,11 @@ async function copyLink() {
 
     </aside>
 
+    <div v-if="inspected" class="pixel-box info-card" data-testid="building-info">
+      <button class="close" :aria-label="t('island.closePanel')" @click="inspectedAt = null">×</button>
+      <b>{{ inspected.title }}</b><template v-if="inspected.name"> · {{ inspected.name }}</template>
+      <span v-if="inspected.byline" class="by muted" data-testid="byline">{{ t('kinds.byline', { byline: inspected.byline }) }}</span>
+    </div>
     <div v-if="loadError" class="pixel-box toast error" :class="{ lifted: replaying }">{{ loadError }}</div>
     <div v-else-if="notice" class="pixel-box toast" :class="{ lifted: replaying }">{{ notice }}</div>
     <div v-else-if="isOwner && tool && canWrite" class="pixel-box toast">{{ t('island.placeHint') }}</div>
@@ -1039,6 +1066,11 @@ async function copyLink() {
   white-space: nowrap; font-size: 12px; text-align: center; padding: 8px 4px 6px; color: var(--ink);
   background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
 }
+.by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.item { min-width: 0; }
+.info-card { left: 20px; bottom: 150px; padding: 8px 32px 8px 12px; font-size: 12px; max-width: 300px; overflow-wrap: anywhere; }
+.info-card .by { margin-top: 2px; }
+.info-card .close { font-size: 20px; top: 2px; right: 2px; }
 .item.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
 .item canvas { image-rendering: pixelated; }
 .item img, .item canvas { width: 32px; height: 48px; display: block; margin: 0 auto 4px; }
@@ -1114,6 +1146,7 @@ async function copyLink() {
   .daily, .ai-badge { padding: 4px 6px; margin-left: 0; }
   .drawer { left: 12px; right: 12px; top: 100px; width: auto; max-height: 45vh; }
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }
+  .info-card { left: 12px; right: 12px; bottom: 140px; max-width: none; }
   /* 窄屏抽屉占上半屏，横幅放在工具栏上方，提示再往上让 */
   .game > .replay-pos { left: 12px; right: 12px; top: auto; bottom: 92px; max-width: none; }
   .toast.lifted { bottom: 180px; }

@@ -5,9 +5,13 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/contrib.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/contrib.mjs",
     "build": "vue-tsc --noEmit && vite build",
+    "pretypecheck": "node scripts/contrib.mjs",
     "typecheck": "vue-tsc --noEmit",
+    "pretest": "TOWN_CONTRIB_DIR=../../crates/town-core/tests/fixtures/contrib node scripts/contrib.mjs",
     "test": "vitest run"
   },
   "dependencies": {
@@ -16,6 +20,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.4",
+    "smol-toml": "^1.9.1",
     "typescript": "^6.0.3",
     "vite": "^6.4.6",
     "vitest": "^4.1.12",
