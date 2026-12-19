@@ -2,14 +2,13 @@
 //!
 //! 正式构建读仓库根目录的 `contrib/`；开启 `contrib-fixtures` 时读 `tests/fixtures/contrib/`。
 //! 目录不存在或有任何不合规的素材时构建失败：缺目录绝不当作空目录。
+//! 除目录与说明文件外，每张图片也按 `check-all` 的同一套规则重新检查一遍（`load_checked`），
+//! 即使 PR 检查没拦住（或被绕过），不合规的图片也进不了正式构建。
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use town_assets::{AssetKind, Entry};
-
-/// `Kind::UnknownDecor` 对外写作 `c-unknown`，这个 id 不能留给贡献素材。
-const RESERVED_ID: &str = "unknown";
+use town_assets::{AssetKind, Entry, Finding};
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -27,30 +26,23 @@ fn main() {
         );
     }
 
-    let entries = match town_assets::load(&dir) {
-        Ok(entries) => entries,
-        Err(findings) => {
-            let mut msg = format!("贡献目录 {} 有不合规的素材：\n", dir.display());
-            for f in &findings {
-                let _ = writeln!(msg, "  ✗ {}：{}", f.rule, f.message);
-                for d in &f.details {
-                    let _ = writeln!(msg, "      {d}");
-                }
-            }
-            panic!("{msg}");
-        }
-    };
-
-    if let Some(e) = entries.iter().find(|e| e.id == RESERVED_ID) {
-        panic!(
-            "贡献目录 {} 里的 {:?} 素材 id 为「{RESERVED_ID}」：这个 id 保留给未知装饰，请换一个。",
-            dir.display(),
-            e.kind
-        );
-    }
+    // load_checked：配对、id（含与内置名字、unknown 重名）、说明文件，外加每张图片的全部规则。
+    let entries = town_assets::load_checked(&dir).unwrap_or_else(|findings| fail(&dir, &findings));
 
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     std::fs::write(out.join("contrib_table.rs"), table(&entries)).expect("写 contrib_table.rs");
+}
+
+/// 列出全部违规后让构建失败。
+fn fail(dir: &std::path::Path, findings: &[Finding]) -> ! {
+    let mut msg = format!("贡献目录 {} 有不合规的素材：\n", dir.display());
+    for f in findings {
+        let _ = writeln!(msg, "  ✗ {}：{}", f.rule, f.message);
+        for d in &f.details {
+            let _ = writeln!(msg, "      {d}");
+        }
+    }
+    panic!("{msg}");
 }
 
 /// 生成两张按 id 升序的表，外加对应的 `c-<id>` 字符串表。

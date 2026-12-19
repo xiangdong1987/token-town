@@ -25,7 +25,8 @@ function collect(dir, isDecor) {
   const list = []
   if (!existsSync(src)) return list
   mkdirSync(join(out, dir), { recursive: true })
-  for (const file of readdirSync(src).filter((f) => f.endsWith('.toml')).sort()) {
+  // 隐藏文件（.gitkeep、.x.toml 之类）一律跳过：town-assets 会把它们判为不合规，这里也绝不发出去。
+  for (const file of readdirSync(src).filter((f) => !f.startsWith('.') && f.endsWith('.toml')).sort()) {
     const id = file.slice(0, -'.toml'.length)
     const meta = parse(readFileSync(join(src, file), 'utf8'))
     const png = join(src, `${id}.png`)

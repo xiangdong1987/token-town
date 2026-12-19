@@ -5,7 +5,8 @@ use std::path::Path;
 use std::process::Command;
 
 use town_assets::{
-    AssetKind, CheckOptions, CheckResult, Finding, PALETTE, check_all, load, parse_meta,
+    AssetKind, CheckOptions, CheckResult, Finding, PALETTE, check_all, load, load_checked,
+    parse_meta,
 };
 
 const OK_ICON: &str = r#"
@@ -27,6 +28,11 @@ fn icon_toml(author: &str) -> String {
 }
 
 fn png(kind: AssetKind, shade: usize) -> Vec<u8> {
+    png_rgb(kind, PALETTE[shade % 16])
+}
+
+/// 与 `png` 同形状，颜色任意（可以不在调色板里）。
+fn png_rgb(kind: AssetKind, c: [u8; 3]) -> Vec<u8> {
     let (w, h) = kind.size();
     let mut rgba = Vec::new();
     for y in 0..h {
@@ -36,7 +42,6 @@ fn png(kind: AssetKind, shade: usize) -> Vec<u8> {
                 AssetKind::Decor => (8..24).contains(&x) && (17..=40).contains(&y),
             };
             if inside {
-                let c = PALETTE[shade % 16];
                 rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
             } else {
                 rgba.extend_from_slice(&[0, 0, 0, 0]);
@@ -117,8 +122,8 @@ fn commit_tag(root: &Path, tag: &str) {
 
 fn repo_with_icon() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    put_icon(dir.path(), "apple", "alice");
-    put_decor(dir.path(), "lamp", "alice");
+    put_icon(dir.path(), "plum", "alice");
+    put_decor(dir.path(), "torch", "alice");
     commit_tag(dir.path(), "v0.0.1");
     dir
 }
@@ -219,27 +224,96 @@ fn rejects_author_with_at_sign() {
     assert!(msg.contains("author"), "{msg}");
 }
 
+#[test]
+fn rejects_model_over_100_chars() {
+    let msg = meta_err(
+        AssetKind::Icon,
+        &OK_ICON.replace("claude-x", &"m".repeat(101)),
+    );
+    assert!(msg.contains("model") && msg.contains("100"), "{msg}");
+    assert!(
+        parse_meta(
+            AssetKind::Icon,
+            &OK_ICON.replace("claude-x", &"m".repeat(100))
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn rejects_control_and_format_characters() {
+    // TOML 基本字符串里的 \uXXXX 转义：零宽空格、双向覆盖、响铃、换行、BOM
+    for (field, from, bad) in [
+        ("title_zh", "测试", r"测\u200B试"),
+        ("title_en", "\"Test\"", r#""Te\u202Est""#),
+        ("model", "claude-x", r"claude\u0007x"),
+        ("title_zh", "测试", r"测\n试"),
+        ("model", "claude-x", r"\uFEFFclaude"),
+    ] {
+        let msg = meta_err(AssetKind::Icon, &OK_ICON.replacen(from, bad, 1));
+        assert!(
+            msg.contains(field) && msg.contains("控制字符"),
+            "{field} 含 {bad} 应失败：{msg}"
+        );
+    }
+}
+
 // ---- load ----
 
 #[test]
 fn load_sorts_and_pairs() {
     let dir = tempfile::tempdir().unwrap();
     let r = dir.path();
-    put_decor(r, "lamp", "alice");
+    put_decor(r, "torch", "alice");
     put_icon(r, "pear", "alice");
-    put_icon(r, "apple", "bob");
+    put_icon(r, "fig", "bob");
     let entries = load(&r.join("contrib")).unwrap();
     let order: Vec<_> = entries.iter().map(|e| (e.kind, e.id.as_str())).collect();
     assert_eq!(
         order,
         [
-            (AssetKind::Icon, "apple"),
+            (AssetKind::Icon, "fig"),
             (AssetKind::Icon, "pear"),
-            (AssetKind::Decor, "lamp")
+            (AssetKind::Decor, "torch")
         ]
     );
     assert_eq!(entries[0].meta.author, "bob");
     assert!(!entries[0].png.is_empty());
+}
+
+#[test]
+fn load_checked_also_runs_image_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "plum", "alice");
+    put_decor(dir.path(), "torch", "alice");
+    let contrib = dir.path().join("contrib");
+    assert_eq!(load_checked(&contrib).unwrap(), load(&contrib).unwrap());
+
+    // 图标画布放进装饰，再加一处调色板外的颜色：load 只看配对与说明文件，照样通过
+    put(
+        dir.path(),
+        "contrib/decor/torch.png",
+        &png(AssetKind::Icon, 0),
+    );
+    put(
+        dir.path(),
+        "contrib/icons/plum.png",
+        &png_rgb(AssetKind::Icon, [1, 2, 3]),
+    );
+    assert!(load(&contrib).is_ok());
+    let errs = load_checked(&contrib).unwrap_err();
+    let msgs: Vec<_> = errs.iter().map(|f| (f.rule, f.message.as_str())).collect();
+    assert!(
+        errs.iter()
+            .any(|f| f.rule == "canvas" && f.message.starts_with("decor/torch.png")),
+        "{msgs:?}"
+    );
+    assert!(
+        errs.iter()
+            .any(|f| f.rule == "palette" && f.message.starts_with("icons/plum.png")),
+        "{msgs:?}"
+    );
+    assert!(errs.iter().all(|f| !f.ok));
 }
 
 #[test]
@@ -251,10 +325,10 @@ fn load_without_contrib_dir_is_empty() {
 #[test]
 fn load_reports_meta_errors_with_file_name() {
     let dir = tempfile::tempdir().unwrap();
-    put_icon(dir.path(), "apple", "@bad");
+    put_icon(dir.path(), "plum", "@bad");
     let errs = load(&dir.path().join("contrib")).unwrap_err();
     assert!(
-        errs[0].message.contains("icons/apple.toml"),
+        errs[0].message.contains("icons/plum.toml"),
         "{}",
         errs[0].message
     );
@@ -267,22 +341,22 @@ fn png_without_toml_fails() {
     let dir = tempfile::tempdir().unwrap();
     put(
         dir.path(),
-        "contrib/icons/apple.png",
+        "contrib/icons/plum.png",
         &png(AssetKind::Icon, 0),
     );
     let r = check_all(dir.path(), &CheckOptions::default());
     let f = contrib(&r, "pairing");
-    assert!(!f.ok && f.details[0].contains("apple.toml"), "{f:?}");
+    assert!(!f.ok && f.details[0].contains("plum.toml"), "{f:?}");
     assert!(load(&dir.path().join("contrib")).is_err());
 }
 
 #[test]
 fn toml_without_png_fails() {
     let dir = tempfile::tempdir().unwrap();
-    put(dir.path(), "contrib/icons/apple.toml", OK_ICON.as_bytes());
+    put(dir.path(), "contrib/icons/plum.toml", OK_ICON.as_bytes());
     let r = check_all(dir.path(), &CheckOptions::default());
     let f = contrib(&r, "pairing");
-    assert!(!f.ok && f.details[0].contains("apple.png"), "{f:?}");
+    assert!(!f.ok && f.details[0].contains("plum.png"), "{f:?}");
 }
 
 #[test]
@@ -299,12 +373,12 @@ fn bad_id_fails() {
 #[test]
 fn same_id_in_icons_and_decor_is_allowed() {
     let dir = tempfile::tempdir().unwrap();
-    put_icon(dir.path(), "lamp", "alice");
-    put_decor(dir.path(), "lamp", "alice");
+    put_icon(dir.path(), "torch", "alice");
+    put_decor(dir.path(), "torch", "alice");
     let r = check_all(dir.path(), &CheckOptions::default());
     assert!(r.iter().all(|x| x.passed()), "{r:?}");
-    assert!(r.iter().any(|x| x.key == "icons/lamp"));
-    assert!(r.iter().any(|x| x.key == "decor/lamp"));
+    assert!(r.iter().any(|x| x.key == "icons/torch"));
+    assert!(r.iter().any(|x| x.key == "decor/torch"));
 }
 
 #[test]
@@ -323,21 +397,165 @@ fn stray_files_fail_pairing_but_dotfiles_are_ignored() {
 #[test]
 fn check_all_runs_image_rules_per_asset() {
     let dir = tempfile::tempdir().unwrap();
-    put_icon(dir.path(), "apple", "alice");
-    put_decor(dir.path(), "lamp", "alice");
+    put_icon(dir.path(), "plum", "alice");
+    put_decor(dir.path(), "torch", "alice");
     // 换成画布错误的图，确认图片规则确实被执行。
     put(
         dir.path(),
-        "contrib/icons/apple.png",
+        "contrib/icons/plum.png",
         &png(AssetKind::Decor, 0),
     );
     let r = check_all(dir.path(), &CheckOptions::default());
-    assert!(finding(&r, "icons/apple", "meta").ok);
-    assert!(!finding(&r, "icons/apple", "canvas").ok);
+    assert!(finding(&r, "icons/plum", "meta").ok);
+    assert!(!finding(&r, "icons/plum", "canvas").ok);
     assert!(
-        finding(&r, "decor/lamp", "anchor").ok,
+        finding(&r, "decor/torch", "anchor").ok,
         "应把 meta 的 anchor_y 传给 validate"
     );
+}
+
+#[test]
+fn builtin_icon_names_are_reserved() {
+    for id in ["lantern", "book", "gift", "coffee", "unknown"] {
+        let dir = tempfile::tempdir().unwrap();
+        put_icon(dir.path(), id, "alice");
+        let r = check_all(dir.path(), &CheckOptions::default());
+        let f = contrib(&r, "id");
+        assert!(
+            !f.ok && f.details.len() == 1 && f.details[0].contains(&format!("「{id}」")),
+            "图标 id {id} 应当失败：{f:?}"
+        );
+        assert!(load(&dir.path().join("contrib")).is_err(), "{id}");
+    }
+}
+
+#[test]
+fn builtin_decor_names_are_reserved() {
+    for id in ["lamp", "home", "lifebuoy", "unknown"] {
+        let dir = tempfile::tempdir().unwrap();
+        put_decor(dir.path(), id, "alice");
+        let r = check_all(dir.path(), &CheckOptions::default());
+        let f = contrib(&r, "id");
+        assert!(
+            !f.ok && f.details.len() == 1 && f.details[0].contains(&format!("「{id}」")),
+            "装饰 id {id} 应当失败：{f:?}"
+        );
+        assert!(load(&dir.path().join("contrib")).is_err(), "{id}");
+    }
+}
+
+#[test]
+fn builtin_name_of_the_other_kind_is_allowed() {
+    // 图标里没有 windmill，装饰里没有 lantern：跨种类不算重名
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "windmill", "alice");
+    put_decor(dir.path(), "lantern", "alice");
+    let r = check_all(dir.path(), &CheckOptions::default());
+    assert!(r.iter().all(|x| x.passed()), "{r:?}");
+}
+
+#[test]
+fn hidden_files_other_than_gitkeep_fail_pairing() {
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "plum", "alice");
+    put(dir.path(), "contrib/icons/.gitkeep", b"");
+    put(dir.path(), "contrib/decor/.gitkeep", b"");
+    let r = check_all(dir.path(), &CheckOptions::default());
+    assert!(contrib(&r, "pairing").ok, "{:?}", contrib(&r, "pairing"));
+
+    put(dir.path(), "contrib/icons/.x.toml", OK_ICON.as_bytes());
+    put(dir.path(), "contrib/decor/.DS_Store", b"x");
+    let r = check_all(dir.path(), &CheckOptions::default());
+    let f = contrib(&r, "pairing");
+    assert!(!f.ok && f.details.len() == 2, "{f:?}");
+    assert!(
+        f.details.iter().any(|d| d.contains("icons/.x.toml")),
+        "{f:?}"
+    );
+    assert!(
+        f.details.iter().any(|d| d.contains("decor/.DS_Store")),
+        "{f:?}"
+    );
+    assert!(load(&dir.path().join("contrib")).is_err());
+}
+
+#[test]
+fn unexpected_entries_under_contrib_fail_pairing() {
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "plum", "alice");
+    for ok in ["palette.hex", "README.md", "PROMPT.md", ".gitkeep"] {
+        put(dir.path(), &format!("contrib/{ok}"), b"x");
+    }
+    let r = check_all(dir.path(), &CheckOptions::default());
+    assert!(contrib(&r, "pairing").ok, "{:?}", contrib(&r, "pairing"));
+
+    put(dir.path(), "contrib/notes.txt", b"x");
+    put(dir.path(), "contrib/sounds/a.ogg", b"x");
+    put(dir.path(), "contrib/.env", b"x");
+    let r = check_all(dir.path(), &CheckOptions::default());
+    let f = contrib(&r, "pairing");
+    assert!(!f.ok && f.details.len() == 3, "{f:?}");
+    for name in ["contrib/notes.txt", "contrib/sounds", "contrib/.env"] {
+        assert!(f.details.iter().any(|d| d.contains(name)), "{name}：{f:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_png_fails_pairing() {
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "plum", "alice");
+    let real = dir.path().join("real.png");
+    fs::write(&real, png(AssetKind::Icon, 0)).unwrap();
+    let link = dir.path().join("contrib/icons/plum.png");
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let r = check_all(dir.path(), &CheckOptions::default());
+    let f = contrib(&r, "pairing");
+    assert!(
+        !f.ok && f.details.iter().any(|d| d.contains("icons/plum.png")),
+        "{f:?}"
+    );
+    assert!(load(&dir.path().join("contrib")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_kind_dir_fails_pairing() {
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "plum", "alice");
+    let elsewhere = dir.path().join("elsewhere");
+    fs::rename(dir.path().join("contrib/icons"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.path().join("contrib/icons")).unwrap();
+    let r = check_all(dir.path(), &CheckOptions::default());
+    let f = contrib(&r, "pairing");
+    assert!(
+        !f.ok && f.details.iter().any(|d| d.contains("contrib/icons")),
+        "{f:?}"
+    );
+    assert!(load(&dir.path().join("contrib")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn frozen_asset_replaced_by_symlink_fails() {
+    let dir = repo_with_icon();
+    // 链接指向同样的字节：跟随链接比较会误判为“没改动”
+    let real = dir.path().join("real.png");
+    fs::copy(dir.path().join("contrib/icons/plum.png"), &real).unwrap();
+    let link = dir.path().join("contrib/icons/plum.png");
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let r = check_all(dir.path(), &base_opts("v0.0.1"));
+    let f = contrib(&r, "frozen");
+    assert!(
+        !f.ok
+            && f.details
+                .iter()
+                .any(|d| d.contains("contrib/icons/plum.png")),
+        "{f:?}"
+    );
+    assert!(!contrib(&r, "pairing").ok);
 }
 
 // ---- frozen ----
@@ -347,13 +565,13 @@ fn frozen_asset_cannot_change_png() {
     let dir = repo_with_icon();
     put(
         dir.path(),
-        "contrib/icons/apple.png",
+        "contrib/icons/plum.png",
         &png(AssetKind::Icon, 3),
     );
     let r = check_all(dir.path(), &base_opts("v0.0.1"));
     let f = contrib(&r, "frozen");
     assert!(
-        !f.ok && f.details[0].contains("contrib/icons/apple.png"),
+        !f.ok && f.details[0].contains("contrib/icons/plum.png"),
         "{f:?}"
     );
 }
@@ -363,13 +581,13 @@ fn frozen_asset_cannot_change_author() {
     let dir = repo_with_icon();
     put(
         dir.path(),
-        "contrib/icons/apple.toml",
+        "contrib/icons/plum.toml",
         icon_toml("mallory").as_bytes(),
     );
     let r = check_all(dir.path(), &base_opts("v0.0.1"));
     let f = contrib(&r, "frozen");
     assert!(
-        !f.ok && f.details[0].contains("apple.toml") && f.details[0].contains("author"),
+        !f.ok && f.details[0].contains("plum.toml") && f.details[0].contains("author"),
         "{f:?}"
     );
 }
@@ -378,11 +596,11 @@ fn frozen_asset_cannot_change_author() {
 fn frozen_asset_cannot_change_anchor() {
     let dir = repo_with_icon();
     let toml = decor_toml("alice").replace("36", "37");
-    put(dir.path(), "contrib/decor/lamp.toml", toml.as_bytes());
+    put(dir.path(), "contrib/decor/torch.toml", toml.as_bytes());
     let r = check_all(dir.path(), &base_opts("v0.0.1"));
     let f = contrib(&r, "frozen");
     assert!(
-        !f.ok && f.details[0].contains("lamp.toml") && f.details[0].contains("anchor_y"),
+        !f.ok && f.details[0].contains("torch.toml") && f.details[0].contains("anchor_y"),
         "{f:?}"
     );
 }
@@ -390,12 +608,12 @@ fn frozen_asset_cannot_change_anchor() {
 #[test]
 fn frozen_asset_cannot_be_deleted() {
     let dir = repo_with_icon();
-    fs::remove_file(dir.path().join("contrib/icons/apple.png")).unwrap();
-    fs::remove_file(dir.path().join("contrib/icons/apple.toml")).unwrap();
+    fs::remove_file(dir.path().join("contrib/icons/plum.png")).unwrap();
+    fs::remove_file(dir.path().join("contrib/icons/plum.toml")).unwrap();
     let r = check_all(dir.path(), &base_opts("v0.0.1"));
     let f = contrib(&r, "frozen");
     assert!(
-        !f.ok && f.details.iter().any(|d| d.contains("apple.png")),
+        !f.ok && f.details.iter().any(|d| d.contains("plum.png")),
         "{f:?}"
     );
 }
@@ -404,12 +622,12 @@ fn frozen_asset_cannot_be_deleted() {
 fn frozen_asset_cannot_be_renamed() {
     let dir = repo_with_icon();
     let c = dir.path().join("contrib/icons");
-    fs::rename(c.join("apple.png"), c.join("pear.png")).unwrap();
-    fs::rename(c.join("apple.toml"), c.join("pear.toml")).unwrap();
+    fs::rename(c.join("plum.png"), c.join("pear.png")).unwrap();
+    fs::rename(c.join("plum.toml"), c.join("pear.toml")).unwrap();
     let r = check_all(dir.path(), &base_opts("v0.0.1"));
     let f = contrib(&r, "frozen");
     assert!(
-        !f.ok && f.details.iter().any(|d| d.contains("apple.toml")),
+        !f.ok && f.details.iter().any(|d| d.contains("plum.toml")),
         "{f:?}"
     );
 }
@@ -418,7 +636,7 @@ fn frozen_asset_cannot_be_renamed() {
 fn frozen_asset_may_change_titles_and_retire() {
     let dir = repo_with_icon();
     let toml = icon_toml("alice").replace("测试", "新名字") + "retired = true\n";
-    put(dir.path(), "contrib/icons/apple.toml", toml.as_bytes());
+    put(dir.path(), "contrib/icons/plum.toml", toml.as_bytes());
     let r = check_all(dir.path(), &base_opts("v0.0.1"));
     assert!(contrib(&r, "frozen").ok, "{:?}", contrib(&r, "frozen"));
 }
@@ -426,13 +644,13 @@ fn frozen_asset_may_change_titles_and_retire() {
 #[test]
 fn retired_cannot_be_reverted() {
     let dir = tempfile::tempdir().unwrap();
-    put_icon(dir.path(), "apple", "alice");
+    put_icon(dir.path(), "plum", "alice");
     let toml = icon_toml("alice") + "retired = true\n";
-    put(dir.path(), "contrib/icons/apple.toml", toml.as_bytes());
+    put(dir.path(), "contrib/icons/plum.toml", toml.as_bytes());
     commit_tag(dir.path(), "v0.0.1");
     put(
         dir.path(),
-        "contrib/icons/apple.toml",
+        "contrib/icons/plum.toml",
         icon_toml("alice").as_bytes(),
     );
     let r = check_all(dir.path(), &base_opts("v0.0.1"));
@@ -465,7 +683,7 @@ fn base_without_contrib_dir_passes() {
     let dir = tempfile::tempdir().unwrap();
     put(dir.path(), "README.md", b"hi");
     commit_tag(dir.path(), "v0.0.1");
-    put_icon(dir.path(), "apple", "alice");
+    put_icon(dir.path(), "plum", "alice");
     let r = check_all(dir.path(), &base_opts("v0.0.1"));
     assert!(contrib(&r, "frozen").ok);
 }
@@ -492,11 +710,11 @@ fn new_asset_author_must_match_pr_author() {
     let r = check_all(dir.path(), &opts("Bob"));
     let f = contrib(&r, "pr_author");
     assert!(!f.ok && f.details[0].contains("icons/pear"), "{f:?}");
-    // 大小写不敏感；基线里已有的素材（apple、lamp 同为 alice）不受影响
+    // 大小写不敏感；基线里已有的素材（plum、torch 同为 alice）不受影响
     let r = check_all(dir.path(), &opts("ALICE"));
     assert!(contrib(&r, "pr_author").ok);
     // 基线里已有的别人素材不受影响
-    put_icon(dir.path(), "apple", "alice");
+    put_icon(dir.path(), "plum", "alice");
     let r = check_all(dir.path(), &opts("alice"));
     assert!(contrib(&r, "pr_author").ok);
     let r = check_all(dir.path(), &opts("bob"));
@@ -551,6 +769,86 @@ fn merged_but_unreleased_asset_by_someone_else_is_not_checked_for_pr_author() {
     assert!(!contrib(&r, "pr_author").ok);
 }
 
+/// carol 的 pear 已合并进主分支（`merged-main`）但未发布；返回以 `who` 身份检查的结果。
+fn unreleased_pear_by_carol() -> tempfile::TempDir {
+    let dir = repo_with_icon();
+    put_icon(dir.path(), "pear", "carol");
+    commit_tag(dir.path(), "merged-main");
+    dir
+}
+
+fn check_as(dir: &Path, who: &str) -> Vec<CheckResult> {
+    check_all(
+        dir,
+        &CheckOptions {
+            base: Some("v0.0.1"),
+            pr_base: Some("merged-main"),
+            pr_author: Some(who),
+        },
+    )
+}
+
+#[test]
+fn third_party_cannot_change_unreleased_png() {
+    let dir = unreleased_pear_by_carol();
+    put(
+        dir.path(),
+        "contrib/icons/pear.png",
+        &png(AssetKind::Icon, 4),
+    );
+    let r = check_as(dir.path(), "alice");
+    let f = contrib(&r, "pr_author");
+    assert!(
+        !f.ok && f.details.len() == 1 && f.details[0].contains("icons/pear"),
+        "{f:?}"
+    );
+}
+
+#[test]
+fn third_party_cannot_take_over_unreleased_author() {
+    let dir = unreleased_pear_by_carol();
+    put(
+        dir.path(),
+        "contrib/icons/pear.toml",
+        icon_toml("alice").as_bytes(),
+    );
+    let r = check_as(dir.path(), "alice");
+    let f = contrib(&r, "pr_author");
+    assert!(
+        !f.ok && f.details.len() == 1 && f.details[0].contains("carol"),
+        "{f:?}"
+    );
+}
+
+#[test]
+fn original_author_may_change_own_unreleased_png() {
+    let dir = unreleased_pear_by_carol();
+    put(
+        dir.path(),
+        "contrib/icons/pear.png",
+        &png(AssetKind::Icon, 4),
+    );
+    let r = check_as(dir.path(), "Carol");
+    assert!(
+        contrib(&r, "pr_author").ok,
+        "{:?}",
+        contrib(&r, "pr_author")
+    );
+}
+
+#[test]
+fn anyone_may_edit_unreleased_titles() {
+    let dir = unreleased_pear_by_carol();
+    let toml = icon_toml("carol").replace("测试", "梨子");
+    put(dir.path(), "contrib/icons/pear.toml", toml.as_bytes());
+    let r = check_as(dir.path(), "alice");
+    assert!(
+        contrib(&r, "pr_author").ok,
+        "{:?}",
+        contrib(&r, "pr_author")
+    );
+}
+
 // ---- 命令行 ----
 
 fn cli(dir: &Path, args: &[&str]) -> (i32, String) {
@@ -572,13 +870,13 @@ fn cli_check_all_empty_and_json() {
     assert_eq!(code, 0);
     assert!(out.contains("contrib：0 件素材，全部通过"), "{out}");
 
-    put_icon(dir.path(), "apple", "alice");
+    put_icon(dir.path(), "plum", "alice");
     let (code, out) = cli(dir.path(), &["check-all", "--json"]);
     assert_eq!(code, 0);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["contrib"]["passed"], true);
-    assert_eq!(v["icons/apple"]["passed"], true);
-    assert!(v["icons/apple"]["findings"].as_array().unwrap().len() > 1);
+    assert_eq!(v["icons/plum"]["passed"], true);
+    assert!(v["icons/plum"]["findings"].as_array().unwrap().len() > 1);
 }
 
 #[test]
@@ -589,7 +887,7 @@ fn cli_exit_codes() {
     assert_eq!(cli(dir.path(), &["check-all", "--base"]).0, 2);
     put(
         dir.path(),
-        "contrib/icons/apple.png",
+        "contrib/icons/plum.png",
         &png(AssetKind::Icon, 0),
     );
     assert_eq!(cli(dir.path(), &["check-all"]).0, 1);
@@ -616,4 +914,28 @@ fn cli_exit_codes() {
         &["check", "decor", png_path.to_str().unwrap(), "--json"],
     );
     assert_eq!(code, 1, "图标图放进装饰应失败");
+}
+
+#[test]
+fn cli_check_rejects_builtin_name_from_contrib_path() {
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "lantern", "alice");
+    put_icon(dir.path(), "plum", "alice");
+    let run = |id: &str| {
+        cli(
+            dir.path(),
+            &[
+                "check",
+                "icon",
+                &format!("contrib/icons/{id}.png"),
+                "--meta",
+                &format!("contrib/icons/{id}.toml"),
+            ],
+        )
+    };
+    let (code, out) = run("lantern");
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("「lantern」"), "{out}");
+    let (code, out) = run("plum");
+    assert_eq!(code, 0, "{out}");
 }

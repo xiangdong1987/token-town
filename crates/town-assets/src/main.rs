@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use town_assets::{
-    AssetKind, CheckOptions, Finding, check_all, check_asset, load, parse_meta, preview,
-    results_to_json,
+    AssetKind, CheckOptions, Finding, check_all, check_asset, id_finding, load, parse_meta,
+    preview, results_to_json,
 };
 
 const USAGE: &str = "\
@@ -97,11 +97,14 @@ fn check(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
         },
     };
-    let report = check_asset(
+    let mut report = check_asset(
         kind,
         &png,
         meta.as_ref().map(|m| m.as_ref().map_err(Clone::clone)),
     );
+    if let Some(id) = contrib_id(kind, Path::new(&png_path)) {
+        report.findings.push(id_finding(kind, &id));
+    }
 
     if json {
         println!(
@@ -140,6 +143,19 @@ fn check(mut args: impl Iterator<Item = String>) -> ExitCode {
     } else {
         ExitCode::from(1)
     }
+}
+
+/// PNG 放在 `contrib/<icons|decor>/<id>.png` 这样的位置时，从文件名取出 id；
+/// 其他位置（草稿、临时文件）不知道将来的 id，返回 `None`。
+fn contrib_id(kind: AssetKind, png: &Path) -> Option<String> {
+    let dir = png.parent()?;
+    let group = match kind {
+        AssetKind::Icon => "icons",
+        AssetKind::Decor => "decor",
+    };
+    let in_contrib = dir.file_name()? == group && dir.parent()?.file_name()? == "contrib";
+    (in_contrib && png.extension()? == "png")
+        .then(|| png.file_stem()?.to_str().map(str::to_string))?
 }
 
 /// 从当前目录向上找含 `contrib/palette.hex` 的仓库根；找不到就用当前目录。

@@ -11,7 +11,8 @@ pub mod preview;
 mod rules;
 
 pub use catalog::{
-    CheckOptions, CheckResult, Entry, check_all, check_asset, load, results_to_json,
+    CheckOptions, CheckResult, Entry, check_all, check_asset, id_finding, load, load_checked,
+    results_to_json,
 };
 pub use meta::{License, Meta, parse_meta};
 pub use palette::PALETTE;
@@ -54,3 +55,61 @@ impl FromStr for AssetKind {
         }
     }
 }
+
+/// 内置商品图标的名字（与 `town-core` 的 `Icon::ALL` 一致，由那边的测试守住）。贡献图标不能重名。
+pub const RESERVED_ICON_IDS: &[&str] = &[
+    "coffee",
+    "tea",
+    "cake",
+    "bread",
+    "flower",
+    "gift",
+    "apple",
+    "pumpkin",
+    "cherries",
+    "mushroom",
+    "croissant",
+    "donut",
+    "cookie",
+    "pancakes",
+    "honey",
+    "jam",
+    "milk",
+    "juice",
+    "lantern",
+    "letter",
+    "book",
+    "sprout",
+];
+
+/// 内置建筑与装饰的名字（与 `town-core` 的 `Kind::ALL` 一致，由那边的测试守住）。贡献装饰不能重名。
+pub const RESERVED_DECOR_IDS: &[&str] = &[
+    "home",
+    "tree",
+    "shop",
+    "windmill",
+    "barn",
+    "greenhouse",
+    "clocktower",
+    "well",
+    "gazebo",
+    "bench",
+    "lamp",
+    "planter",
+    "desk",
+    "studio",
+    "fountain",
+    "fruitstall",
+    "mailbox",
+    "maple",
+    "signpost",
+    "mushrooms",
+    "lighthouse",
+    "boathouse",
+    "fishstall",
+    "fishcrate",
+    "lifebuoy",
+];
+
+/// 两种素材都不能用的 id：`c-unknown` 留给目录里已不存在的贡献装饰。
+pub const RESERVED_UNKNOWN_ID: &str = "unknown";

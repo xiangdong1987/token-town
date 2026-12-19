@@ -190,7 +190,23 @@ mod tests {
             );
         }
 
-        // 测试总是开着样例素材，所以另读一次仓库里真实的 contrib/：PR 检查靠这条测试守住重名规则。
+        // town-assets 的保留名单（check-all、build.rs 据此拒绝重名）必须与内置名字逐个一致。
+        assert_eq!(
+            town_assets::RESERVED_DECOR_IDS,
+            kinds.iter().map(String::as_str).collect::<Vec<_>>(),
+            "town_assets::RESERVED_DECOR_IDS 与 Kind::ALL 不一致"
+        );
+        assert_eq!(
+            town_assets::RESERVED_ICON_IDS,
+            icons.iter().map(String::as_str).collect::<Vec<_>>(),
+            "town_assets::RESERVED_ICON_IDS 与 Icon::ALL 不一致"
+        );
+        assert_eq!(
+            town_assets::RESERVED_UNKNOWN_ID,
+            Kind::UnknownDecor.as_str().trim_start_matches("c-")
+        );
+
+        // 测试总是开着样例素材，所以另读一次仓库里真实的 contrib/（双保险，town-assets 也查）。
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contrib");
         let entries = town_assets::load(&dir).unwrap_or_else(|findings| {
             let msg: Vec<String> = findings
