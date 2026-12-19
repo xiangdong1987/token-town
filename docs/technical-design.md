@@ -14,7 +14,7 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
 town-server ── HTTPS ──> GitHub（可选，仅登录与绑定）
 ~~~
 
-游戏服务不调用模型，不收模型密钥，不接收整段对话。服务器的对外 HTTP 请求只发给已配置的身份提供方（GitHub：`TOWN_GITHUB_OAUTH_BASE`、`TOWN_GITHUB_API_BASE`），超时 10 秒、不跟随重定向；没配置 GitHub 时不发任何对外请求。例外是运营手动执行的发奖命令 `town-server award`：它向 GitHub（`TOWN_GITHUB_API_BASE`）读取贡献仓库公开的 PR 信息，不需要配置 GitHub 登录，只在命令运行时发生。模型调用发生在玩家选择的客户端，额度由玩家管理。服务器、数据库、备份和网络仍有成本。纯手机玩家可全程手动操作。
+游戏服务不调用模型，不收模型密钥，不接收整段对话。服务器的对外 HTTP 请求只发给已配置的身份提供方（GitHub：`TOWN_GITHUB_OAUTH_BASE`、`TOWN_GITHUB_API_BASE`），超时 10 秒、不跟随重定向；没配置 GitHub 时不发任何对外请求。例外是运营手动执行的发奖命令 `town-server award`：它向 GitHub（`TOWN_GITHUB_API_BASE`）读取贡献仓库公开的 PR 信息（作者、是否已合并），不需要配置 GitHub 登录，只在命令运行时发生。模型调用发生在玩家选择的客户端，额度由玩家管理。服务器、数据库、备份和网络仍有成本。纯手机玩家可全程手动操作。
 
 ### 1.1 独立仓库布局与依赖方向
 
@@ -25,6 +25,7 @@ town-server ── HTTPS ──> GitHub（可选，仅登录与绑定）
 | apps/web | 浏览器与桌面共享的画面及交互，从服务端契约生成或校验 TS 类型。用服务端预览显示费用和合法性 | M1 |
 | apps/desktop | Tauri Rust 外壳候选，装载本地打包的前端，通过受限接口提供窗口和可选平台能力 | D1 试验 |
 | crates/town-mcp | 独立 Rust 可执行文件，工具参数映射到公开 API，不能直连数据库或代玩家批准 | M4 |
+| crates/town-assets | 贡献素材（`contrib/` 下的 PNG 与说明文件）的校验、预览与目录检查，命令行 `town-assets check` / `check-all`；`town-core`、`town-mcp` 复用同一套校验。与 PR 自动检查同源，见 [co-creation-ops.md](co-creation-ops.md) | M5b |
 
 按阶段创建目录。根 Cargo workspace 默认只构建跨平台公共目标，桌面实验独立清单和 CI。锁定 Rust 工具链、Cargo.lock 和前端依赖锁文件。核心输出是事件与变更集，事务成功后才广播。相同输入和规则版本必须产生稳定结果，回放按事件落地，不依赖哈希表遍历顺序、浮点金钱或本机时区。M1 用固定种子覆盖地形、费用和结果事件的回归测试。暂不为浏览器引入第二份规则或 WASM 构建。
 
@@ -45,8 +46,13 @@ town-server ── HTTPS ──> GitHub（可选，仅登录与绑定）
 | external_identities | player_id、provider（目前只有 `github`）、subject（提供方的不可变数字 id）、login（仅用于展示，每次登录刷新）、created_at。唯一约束 (provider, subject) 与 (player_id, provider)，以后 Steam 复用。迁移 0010_accounts.sql |
 | login_links | player_id、token_hash（只存 SHA-256）、expires_at（15 分钟）、used_at。只能用一次，由运营命令生成。迁移 0010_accounts.sql |
 | oauth_states_used | state_hash 主键、expires_at。防止 OAuth state 重放，过期行在下一次回调时清理。迁移 0011_oauth_states.sql |
+| pr_awards | repo（小写 owner/name）、pr_number、admin_action_id、player_id、amount（1–100 000）、created_at。主键 (repo, pr_number)：同一仓库同一 PR 只发一次。只追加（触发器禁止改删）。迁移 0019_pr_awards.sql |
 
-**迁移编号**　0009 是工作室（workshop），0010、0011 是账号与 OAuth。sqlx 会补跑编号较小但尚未执行的迁移，所以合并顺序不影响已部署的库；共用的本地开发库在迁移不同的分支间切换会报 VersionMissing，见 [GitHub 登录](github-login.md)。
+**贡献素材**　玩家贡献的图标与装饰建筑由 `contrib/` 目录定义，合并并随版本发布后才生效，没有按需加载的服务器目录接口：网页在构建时由 `apps/web/scripts/contrib.mjs` 读取目录，服务端由 `crates/town-core/build.rs` 编进程序，两个 Docker 构建阶段都复制 `contrib/`。贡献装饰以 `c-<id>` 存进 `buildings.kind`（迁移 0018_contrib_kinds.sql 把枚举约束放宽为内置名或 `c-` 前缀，`c-unknown` 不得入库），贡献图标 `c-<id>` 直接存进商品与成交记录的图标列。读取时宽容：当前岛、背包、交易遇到本版不认识的贡献种类，按「未知装饰」（对外 `c-unknown`）显示而不是报错；只有对包含这类素材的事件做历史回放（`?atSeq=n`）仍会失败，见 [co-creation-ops.md](co-creation-ops.md) 的已知限制。素材一经随版本标签发布即冻结，只允许改标题或标 `retired`。
+
+**发奖**　运营处置类型新增 `award`（`admin_actions.action`，迁移 0019），账本原因新增 `pr_award`，两者与 `admin_adjust` 一样必须关联处置记录。命令行 `town-server award` 在一个事务里写一条 `award` 处置记录、一行账本、增加余额、写一行 `pr_awards`。
+
+**迁移编号**　0009 是工作室（workshop），0010、0011 是账号与 OAuth，0018 是贡献素材种类，0019 是发奖。sqlx 会补跑编号较小但尚未执行的迁移，所以合并顺序不影响已部署的库；共用的本地开发库在迁移不同的分支间切换会报 VersionMissing，见 [GitHub 登录](github-login.md)。
 
 昵称和作品只展示公开字段，世界目录按游标每页 20 岛，事件和留言每页最多 50 项。首版单一世界，每座岛是有访问权限的独立场景。任何写入从会话解析身份，禁止相信客户端提交的 owner_id 或余额。跨岛读取按同一世界校验，私有背包和账本只对本人开放。
 
@@ -154,7 +160,7 @@ Rust 规则及服务端用 cargo test，前端组件用 Vitest，事务测试使
 | 表 | 核心字段与约束 |
 |---|---|
 | admin_users、admin_sessions | 运营账号、角色、第二因素状态、会话。只存密钥摘要 |
-| admin_actions | id、admin_id、action（freeze、unfreeze、adjust、takedown、set_param）、target、reason（必填）、payload、created_at。只追加，不可修改或删除 |
+| admin_actions | id、admin_id、action（freeze、unfreeze、adjust、takedown、set_param；M5b 起另有 award，见上文「发奖」）、target、reason（必填）、payload、created_at。只追加，不可修改或删除 |
 | economy_params | version、effective_from、params（初始余额、建筑价格、转卖倍数上限、作者分成比例、每日交易对上限、自动接单上限等）、admin_action_id。按版本只追加，town-core 以显式传入的规则版本计算 |
 | pending_settlements | id、member、amount、source（resale、royalty、job）、release_day、status。转卖和零工收入先入此表，到 release_day 后在下一次写入或登录时转入余额并记账 |
 | member_flags | member、frozen、reason、admin_action_id。冻结只禁止经济写入，不影响浏览和画画 |

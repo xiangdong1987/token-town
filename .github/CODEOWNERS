@@ -1,0 +1,10 @@
+# 规则与守护：改动这些路径需要维护者审核。
+# 只有在 main 的分支保护里开启「Require review from Code Owners」后才会真正拦住合并，
+# 步骤见 docs/co-creation-ops.md。
+/crates/town-core/ @xiangdong1987
+/crates/town-server/ @xiangdong1987
+/crates/town-assets/ @xiangdong1987
+/.github/ @xiangdong1987
+/contrib/palette.hex @xiangdong1987
+/contrib/README.md @xiangdong1987
+/contrib/PROMPT.md @xiangdong1987

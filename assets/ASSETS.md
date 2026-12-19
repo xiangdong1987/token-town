@@ -106,3 +106,16 @@ OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为透明 PNG。路径
 | sprites/sailboat.png | 帆船 | 32×48 |
 | sprites/rowboat.png | 划艇 | 32×48 |
 | sprites/gull.png | 海鸥 | 32×48 |
+
+## 贡献素材
+
+玩家贡献的图标与装饰建筑放在 `contrib/icons/` 与 `contrib/decor/`，每件由 `<id>.png` 和 `<id>.toml` 组成。它们的作者、授权（`CC0-1.0` 或 `CC-BY-4.0`）和所用 AI 模型以各自的说明文件为准，不在本表逐件登记；规范见 [contrib/README.md](../contrib/README.md)。
+
+`town-assets` 为生成预览图，把下列四张内置素材编进了程序（`include_bytes!`），它们的来源和许可已在上文登记：
+
+| 文件 | 用途 |
+|---|---|
+| apps/web/public/assets/sprites/home.png | 预览里的住宅，作为尺寸参照 |
+| apps/web/public/assets/sprites/tree.png | 预览里的树，作为尺寸参照 |
+| apps/web/public/assets/icons/coffee.png | 预览里的商品图标参照 |
+| apps/web/public/assets/icons/bread.png | 预览里的商品图标参照 |
