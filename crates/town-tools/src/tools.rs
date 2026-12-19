@@ -371,7 +371,7 @@ impl TownTools {
         name = "propose_actions",
         description = concat!(
             "为玩家自己的岛提交一批建造 / 经营动作的提案。actions 每项是以下之一：",
-            "{\"type\":\"build\",\"kind\":\"home|tree|shop|windmill|barn|greenhouse|clocktower|well|gazebo|bench|lamp|planter|desk|studio|fountain|fruitstall|mailbox|maple|signpost|mushrooms|lighthouse|boathouse|fishstall|fishcrate|lifebuoy\",\"x\":列,\"y\":行,\"name\":\"店名（仅 shop）\",\"ref\":\"同批引用名（可选）\"}；",
+            "{\"type\":\"build\",\"kind\":\"home|tree|shop|windmill|barn|greenhouse|clocktower|well|gazebo|bench|lamp|planter|desk|studio|fountain|fruitstall|mailbox|maple|signpost|mushrooms|lighthouse|boathouse|fishstall|fishcrate|lifebuoy|launchpad\",\"x\":列,\"y\":行,\"name\":\"店名（仅 shop）\",\"ref\":\"同批引用名（可选）\"}；",
             "{\"type\":\"list\",\"shopRef\":\"同批新店的 ref（可选，省略用已有店）\",\"name\":\"商品名\",\"description\":\"描述（可选）\",",
             "\"icon\":\"coffee|tea|cake|bread|flower|gift|apple|pumpkin|cherries|mushroom|croissant|donut|cookie|pancakes|honey|jam|milk|juice|lantern|letter|book|sprout\",\"price\":单价,\"stock\":库存}；",
             "{\"type\":\"restock\",\"stock\":补货数量}；{\"type\":\"set_price\",\"price\":新单价}。",

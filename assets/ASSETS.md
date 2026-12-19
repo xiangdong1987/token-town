@@ -106,3 +106,12 @@ OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为透明 PNG。路径
 | sprites/sailboat.png | 帆船 | 32×48 |
 | sprites/rowboat.png | 划艇 | 32×48 |
 | sprites/gull.png | 海鸥 | 32×48 |
+
+## 火箭发射台
+
+用脚本逐像素手绘（`assets/launchpad-sprites.py`，Pillow；未使用 AI 生成或第三方素材），随代码同一许可。路径相对于 `apps/web/public/assets/`。
+
+| 文件 | 内容 | 尺寸 |
+|---|---|---|
+| sprites/launchpad.png | 发射台与塔架（不含火箭） | 32×48 |
+| sprites/rocket.png | 火箭本体（黑色），由网页代码移动 | 16×29 |
