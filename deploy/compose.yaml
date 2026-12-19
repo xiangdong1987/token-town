@@ -1,24 +1,10 @@
-# Token Town 生产部署：PostgreSQL + town-server + Caddy（自动 HTTPS）。
-# 用法见 docs/deploy.md。所有密钥放在同目录的 .env（不提交，模板见 env.example）。
+# Token Town 服务部署：town-server（含网页）+ Caddy（自动 HTTPS）。
+# 数据库不在这个栈里：PostgreSQL 由你在同一台机器上用 docker run 单独起，
+# 两者通过共享的 docker 网络连接（默认 town-net）。详见 docs/deploy.md。
+# 密钥放在同目录的 .env（不提交，模板见 env.example）。
 name: token-town
 
 services:
-  db:
-    image: postgres:17-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: town
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在 deploy/.env 里设置 POSTGRES_PASSWORD}
-      POSTGRES_DB: town
-    volumes:
-      - db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U town -d town"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    # 不对外开放端口，只有同一网络里的 server 能连。
-
   server:
     build:
       context: ..
@@ -27,11 +13,9 @@ services:
     restart: unless-stopped
     # tini 作为 1 号进程，docker stop 时能正常结束 town-server
     init: true
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
-      TOWN_DATABASE_URL: postgres://town:${POSTGRES_PASSWORD}@db:5432/town
+      # 例：postgres://town:<密码>@town-db:5432/town（town-db 是数据库容器名）
+      TOWN_DATABASE_URL: ${TOWN_DATABASE_URL:?在 deploy/.env 里设置 TOWN_DATABASE_URL}
       TOWN_ADDR: 0.0.0.0:8080
       TOWN_WEB_DIR: /app/web
       TOWN_PUBLIC_URL: ${TOWN_PUBLIC_URL:-https://${TOWN_DOMAIN:?在 deploy/.env 里设置 TOWN_DOMAIN}}
@@ -39,6 +23,9 @@ services:
       # 两个都非空才启用 GitHub 登录
       TOWN_GITHUB_CLIENT_ID: ${TOWN_GITHUB_CLIENT_ID:-}
       TOWN_GITHUB_CLIENT_SECRET: ${TOWN_GITHUB_CLIENT_SECRET:-}
+    networks:
+      - default
+      - db
     # 不对外开放端口，由 caddy 反向代理。
 
   caddy:
@@ -56,8 +43,14 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    # caddy 只在 default 网络，碰不到数据库。
+
+networks:
+  # 数据库所在的网络，由 `docker network create` 事先建好，本栈只加入不管理。
+  db:
+    external: true
+    name: ${TOWN_DB_NETWORK:-town-net}
 
 volumes:
-  db-data:
   caddy-data:
   caddy-config:

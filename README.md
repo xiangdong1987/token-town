@@ -66,7 +66,7 @@ just db && just test-db   # 连真实 PostgreSQL 的测试
 | `TOWN_PUBLIC_URL` | `http://{TOWN_ADDR}` | 生成邀请链接和 GitHub 回调地址用的地址 |
 | `TOWN_GITHUB_CLIENT_ID`、`TOWN_GITHUB_CLIENT_SECRET` | 无 | GitHub 登录，两个都设了才启用，见 [GitHub 登录与找回](docs/github-login.md) |
 
-部署到自己的服务器（Docker Compose + Caddy 自动 HTTPS、邀请、升级、备份恢复）见 [部署](docs/deploy.md)。
+部署到自己的服务器（PostgreSQL 单独 `docker run`，服务用 Docker Compose + Caddy 自动 HTTPS；邀请、升级、备份恢复）见 [部署](docs/deploy.md)。
 
 | 路径 | 说明 |
 |---|---|
