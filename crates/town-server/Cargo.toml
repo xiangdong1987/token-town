@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 axum = "0.8.9"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
+time = { version = "0.3.55", default-features = false }
 futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.4"
 hex = "0.4.3"

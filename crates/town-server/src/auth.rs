@@ -119,6 +119,8 @@ fn session_cookie(token: String) -> Cookie<'static> {
         .http_only(true)
         .same_site(SameSite::Lax)
         .path("/")
+        // 与服务器端会话同为 30 天；不设的话浏览器关掉就丢了登录，而目前没有重新登录的入口。
+        .max_age(time::Duration::days(i64::from(SESSION_DAYS)))
         .build()
 }
 
@@ -144,4 +146,17 @@ pub async fn logout(state: &AppState, jar: CookieJar) -> ApiResult<CookieJar> {
             .await?;
     }
     Ok(jar.remove(Cookie::build(SESSION_COOKIE).path("/")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_cookie_outlives_the_browser() {
+        let c = session_cookie("t".into());
+        assert_eq!(c.max_age(), Some(time::Duration::days(30)));
+        assert_eq!(c.http_only(), Some(true));
+        assert_eq!(c.path(), Some("/"));
+    }
 }
