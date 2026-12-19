@@ -5,3 +5,5 @@ CREATE TABLE oauth_states_used (
     state_hash BYTEA PRIMARY KEY,
     expires_at TIMESTAMPTZ NOT NULL
 );
+
+CREATE INDEX oauth_states_used_expires_at ON oauth_states_used (expires_at);

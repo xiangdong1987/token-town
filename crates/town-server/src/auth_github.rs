@@ -124,9 +124,12 @@ impl Pending {
         consistent.then_some(pending)
     }
 
-    /// 回调带回的 state 与 cookie 一致且未过期。
+    /// 回调带回的 state 与 cookie 一致且未过期。cookie 没有签名，到期时间可被伪造：
+    /// 超过「现在 + 10 分钟」的一律拒绝，不让伪造的远期记录进库。
     fn accepts(&self, state: &str, now: i64) -> bool {
-        digest(state) == self.state_hash && now <= self.expires_at
+        now <= self.expires_at
+            && self.expires_at <= now.saturating_add(STATE_TTL_SECS)
+            && digest(state) == self.state_hash
     }
 }
 
@@ -341,7 +344,11 @@ async fn finish(
     let Some(pending) = pending else {
         return Ok((None, with_auth("/", "AUTH_STATE_INVALID")));
     };
-    let session = session_player(state, jar).await?;
+    // 只有 bind 需要会话。
+    let session = match pending.intent {
+        Intent::Bind => session_player(state, jar).await?,
+        _ => None,
+    };
     let home = match pending.intent {
         Intent::Login => "/".to_owned(),
         Intent::Bind => match session {
@@ -384,11 +391,13 @@ async fn consume_state(state: &AppState, pending: &Pending) -> Result<bool, sqlx
         .execute(&state.pool)
         .await?;
     let fresh: Option<i32> = sqlx::query_scalar(
-        "INSERT INTO oauth_states_used (state_hash, expires_at) VALUES ($1, to_timestamp($2))
+        "INSERT INTO oauth_states_used (state_hash, expires_at)
+         VALUES ($1, LEAST(to_timestamp($2), now() + make_interval(secs => $3)))
          ON CONFLICT DO NOTHING RETURNING 1",
     )
     .bind(&pending.state_hash)
     .bind(pending.expires_at as f64)
+    .bind(STATE_TTL_SECS as f64)
     .fetch_optional(&state.pool)
     .await?;
     Ok(fresh.is_some())
@@ -637,6 +646,12 @@ mod tests {
         assert!(!p.accepts("s3cret-state", 1_001), "过期");
         assert!(!p.accepts("other", 500), "不符");
         assert!(!p.accepts("", 500));
+        // 到期时间超过「现在 + 10 分钟」视为伪造。
+        assert!(!p.accepts("s3cret-state", 1_000 - STATE_TTL_SECS - 1));
+        assert!(p.accepts("s3cret-state", 1_000 - STATE_TTL_SECS));
+        let mut huge = sample(Intent::Login);
+        huge.expires_at = i64::MAX;
+        assert!(!huge.accepts("s3cret-state", 1_000));
     }
 
     #[test]

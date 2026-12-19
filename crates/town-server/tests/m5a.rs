@@ -727,3 +727,81 @@ async fn github_failures_redirect_with_github_failed() {
     assert!(nav.cookie("town_session").is_none());
     cleanup(env).await;
 }
+
+async fn used_states(env: &Env) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM oauth_states_used")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn forged_far_future_state_cookie_is_rejected_without_db_rows() {
+    use sha2::{Digest, Sha256};
+    let gh = FakeGithub::start().await;
+    let env = setup_github(&gh).await;
+    let state = "forged-state";
+    let hash = hex::encode(Sha256::digest(state.as_bytes()));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    for exp in [
+        (now + 3600).to_string(),
+        i64::MAX.to_string(),
+        "99999999999999999999999".to_owned(),
+        "-1".to_owned(),
+    ] {
+        let cookie = format!("town_oauth=v1.{hash}.login.{exp}...");
+        // 不带 code：若通过校验会落到 GITHUB_FAILED 并写库。
+        let nav = callback(&env, &format!("state={state}"), &[&cookie]).await;
+        assert_eq!(nav.location(), "/?auth=AUTH_STATE_INVALID", "exp={exp}");
+    }
+    assert_eq!(used_states(&env).await, 0, "伪造的 cookie 不留库记录");
+    assert_eq!(gh.exchanges(), 0);
+
+    // 正常 state 写入的到期时间不超过 10 分钟。
+    let (st, oc) = start(&env, &gh, "intent=login", None).await;
+    callback(&env, &format!("state={st}"), &[&oc]).await;
+    let within: bool = sqlx::query_scalar(
+        "SELECT bool_and(expires_at <= now() + interval '600 seconds') FROM oauth_states_used",
+    )
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert!(within);
+    assert_eq!(used_states(&env).await, 1);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn tampered_nickname_in_state_cookie_is_rechecked() {
+    let gh = FakeGithub::start().await;
+    let env = setup_github(&gh).await;
+    let code = town_server::create_invites(&env.pool, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    let (state, oc) = start(
+        &env,
+        &gh,
+        &format!("intent=join&code={code}&nickname=amu"),
+        None,
+    )
+    .await;
+    // 把昵称字段改成三个空格。
+    let mut parts: Vec<String> = oc.split('.').map(str::to_owned).collect();
+    parts[6] = hex::encode("   ");
+    let tampered = parts.join(".");
+    gh.grant("c1", 1001, "amu");
+    let nav = callback(&env, &format!("code=c1&state={state}"), &[&tampered]).await;
+    assert_eq!(
+        nav.location(),
+        format!("/join?code={code}&auth=INVALID_TEXT")
+    );
+    assert_eq!(players(&env).await, 0);
+    assert!(identities(&env).await.is_empty());
+    cleanup(env).await;
+}
