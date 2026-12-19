@@ -54,6 +54,8 @@ function center() {
   const b = buildings.find(b => b.kind === focus)
   const { sx, sy } = b ? tileToScreen(b.x, b.y) : tileToScreen(17, 15)
   const zoom = Math.min(innerWidth / 530, innerHeight / 255)
+  // 发射台：镜头拉远一点、上移，留出火箭升空的高度。
+  if (focus === 'launchpad' && b) return void scene.cameras.main.setZoom(Math.max(2, Math.min(3, Math.floor(innerHeight / 250)))).centerOn(sx, sy - 70)
   scene.cameras.main.setZoom(focus === 'fishstall' ? Math.max(2, Math.min(5, Math.floor(innerWidth / 234))) : b ? Math.max(4, Math.min(7, Math.floor(innerWidth / 135))) : Math.max(1.5, Math.round(zoom)))
     .centerOn(sx, sy - 8)
 }
