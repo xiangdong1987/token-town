@@ -15,6 +15,14 @@ export const SPRITE_ANCHOR: Record<Kind, { x: number; y: number }> = {
   bench: { x: 16, y: 39 },
   lamp: { x: 16, y: 41 },
   planter: { x: 16, y: 39 },
+  desk: { x: 16, y: 38 },
+  studio: { x: 16, y: 36 },
+  fountain: { x: 16, y: 37 },
+  fruitstall: { x: 16, y: 37 },
+  mailbox: { x: 16, y: 41 },
+  maple: { x: 16, y: 40 },
+  signpost: { x: 16, y: 41 },
+  mushrooms: { x: 16, y: 40 },
 }
 
 export const SPRITE_KINDS = Object.keys(SPRITE_ANCHOR) as Kind[]

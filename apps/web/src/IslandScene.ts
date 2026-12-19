@@ -32,6 +32,7 @@ export class IslandScene extends Phaser.Scene {
   private objects!: Phaser.GameObjects.Graphics
   private hoverLayer!: Phaser.GameObjects.Graphics
   private labels: Phaser.GameObjects.Text[] = []
+  private accents: { kind: Kind; g: Phaser.GameObjects.Graphics }[] = []
   private sprites: Phaser.GameObjects.Image[] = []
   /** 成功加载的建筑贴图键；加载失败的种类回退到代码绘制 */
   private loadedSprites = new Set<string>()
@@ -142,6 +143,22 @@ export class IslandScene extends Phaser.Scene {
   update(time: number, delta: number) {
     if (!this.ready) return
     this.residents.update(delta)
+    if (!this.view.replaying) {
+      for (const { kind, g } of this.accents) {
+        g.clear()
+        if (kind === 'fountain') {
+          const y = Math.floor(time / 95) % 6
+          g.fillStyle(0xdfffff).fillRect(-3, -19 + y, 1, 2).fillRect(3, -18 + (y + 3) % 6, 1, 2)
+          g.fillStyle(0x87f6ea).fillRect(5, -6 + y, 1, 2).fillRect(-6, -6 + (y + 2) % 6, 1, 2)
+        } else {
+          const phase = ((time + g.x * 17) % 4300) / 4300
+          const x = Math.round(7 + Math.sin(phase * 11) * 4)
+          const y = Math.round(-19 + phase * 22)
+          g.fillStyle(0xac421b, 1 - phase ** 5).fillRect(x, y, 3, 1)
+          g.fillStyle(0xffaf35, 1 - phase ** 5).fillRect(x + 1, y - 1, 1, 1)
+        }
+      }
+    }
     // 水面动画：亮纹与闪光换相位时才重画地形
     const key = `${Math.floor(time / 300)}:${Math.floor(time / 400)}`
     if (key !== this.animKey) {
@@ -173,6 +190,8 @@ export class IslandScene extends Phaser.Scene {
     this.labels = []
     this.sprites.forEach((i) => i.destroy())
     this.sprites = []
+    this.accents.forEach(a => a.g.destroy())
+    this.accents = []
     const all = [
       ...this.view.buildings.map((b) => ({ b, alpha: 1 })),
       ...this.view.draft.map((b) => ({ b, alpha: 0.5 })),
@@ -190,6 +209,10 @@ export class IslandScene extends Phaser.Scene {
         img.setOrigin(a.x / img.width, a.y / img.height).setAlpha(alpha)
         img.setDepth(10 + b.x + b.y)
         this.sprites.push(img)
+        if (alpha === 1 && (b.kind === 'maple' || b.kind === 'fountain')) {
+          const g = this.add.graphics().setPosition(px, py).setDepth(img.depth + 0.1)
+          this.accents.push({ kind: b.kind, g })
+        }
         labelY = py - a.y + 8 - 2
       } else {
         paintBuilding(graphicsPainter(g, alpha), b.kind, cx, top)

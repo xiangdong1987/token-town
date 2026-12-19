@@ -3,6 +3,7 @@ import type { EventPayload, IslandEvent, Kind } from './api'
 const KIND_NAMES: Record<Kind, string> = {
   home: '住宅', tree: '树', shop: '店铺',
   windmill: '风车', barn: '谷仓', greenhouse: '温室', clocktower: '钟楼', well: '水井', gazebo: '凉亭', bench: '长椅', lamp: '路灯', planter: '花箱',
+  desk: '电脑桌', studio: '工作室', fountain: '喷泉', fruitstall: '水果摊', mailbox: '邮筒', maple: '红枫', signpost: '路牌', mushrooms: '蘑菇丛',
 }
 
 export function kindName(kind: Kind): string {

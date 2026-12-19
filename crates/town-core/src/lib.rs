@@ -46,10 +46,18 @@ pub enum Kind {
     Bench,
     Lamp,
     Planter,
+    Desk,
+    Studio,
+    Fountain,
+    Fruitstall,
+    Mailbox,
+    Maple,
+    Signpost,
+    Mushrooms,
 }
 
 impl Kind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 20] = [
         Self::Home,
         Self::Tree,
         Self::Shop,
@@ -62,15 +70,39 @@ impl Kind {
         Self::Bench,
         Self::Lamp,
         Self::Planter,
+        Self::Desk,
+        Self::Studio,
+        Self::Fountain,
+        Self::Fruitstall,
+        Self::Mailbox,
+        Self::Maple,
+        Self::Signpost,
+        Self::Mushrooms,
     ];
 
     /// 建造价格（游戏设计 §4）。
     pub const fn cost(self) -> u32 {
         match self {
             Kind::Home => 20,
-            Kind::Tree | Kind::Well | Kind::Gazebo | Kind::Bench | Kind::Lamp | Kind::Planter => 5,
+            Kind::Tree
+            | Kind::Well
+            | Kind::Gazebo
+            | Kind::Bench
+            | Kind::Lamp
+            | Kind::Planter
+            | Kind::Desk
+            | Kind::Mailbox
+            | Kind::Maple
+            | Kind::Signpost
+            | Kind::Mushrooms => 5,
             Kind::Shop => 30,
-            Kind::Windmill | Kind::Barn | Kind::Greenhouse | Kind::Clocktower => 10,
+            Kind::Windmill
+            | Kind::Barn
+            | Kind::Greenhouse
+            | Kind::Clocktower
+            | Kind::Studio
+            | Kind::Fountain
+            | Kind::Fruitstall => 10,
         }
     }
 
@@ -82,8 +114,21 @@ impl Kind {
             | Kind::Windmill
             | Kind::Barn
             | Kind::Greenhouse
-            | Kind::Clocktower => 1,
-            Kind::Tree | Kind::Well | Kind::Gazebo | Kind::Bench | Kind::Lamp | Kind::Planter => 5,
+            | Kind::Clocktower
+            | Kind::Studio
+            | Kind::Fountain
+            | Kind::Fruitstall => 1,
+            Kind::Tree
+            | Kind::Well
+            | Kind::Gazebo
+            | Kind::Bench
+            | Kind::Lamp
+            | Kind::Planter
+            | Kind::Desk
+            | Kind::Mailbox
+            | Kind::Maple
+            | Kind::Signpost
+            | Kind::Mushrooms => 5,
         }
     }
 }
