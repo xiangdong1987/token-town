@@ -12,7 +12,14 @@ export type { Kind }
 export interface Me {
   player: { id: number; nickname: string }
   member: { balance: number; islandId: number; dailyClaimable: boolean } | null
+  /** 已绑定的 GitHub；未绑定为 null。 */
+  github: { login: string } | null
   worldDay: number
+}
+
+/** 本服启用的登录方式。 */
+export interface Providers {
+  github: boolean
 }
 
 export interface Island {
@@ -219,6 +226,11 @@ async function request<T>(method: string, path: string, body?: unknown, key?: st
 export const api = {
   me: () => request<Me>('GET', '/me'),
   redeem: (code: string, nickname: string) => request<Me>('POST', '/invites/redeem', { code, nickname }),
+  /** 未登录也可查询。 */
+  providers: () => request<Providers>('GET', '/auth/providers'),
+  /** 兑换运营发的一次性登录链接；失败统一为 401 LOGIN_LINK_INVALID。 */
+  redeemLoginLink: (token: string) => request<Me>('POST', '/login-links/redeem', { token }),
+  logout: () => request<{ ok: true }>('POST', '/logout'),
   settle: (key: string) => request<{ balance: number; islandId: number }>('POST', '/commands', { type: 'settle' }, key),
   islands: () => request<{ islands: IslandSummary[] }>('GET', '/islands'),
   island: (id: number) => request<Island>('GET', `/islands/${id}`),
