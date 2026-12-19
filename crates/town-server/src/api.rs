@@ -304,6 +304,10 @@ fn island_json(
     shop: Option<Value>,
 ) -> Value {
     let terrain: Vec<String> = state.terrain.to_text().lines().map(str::to_owned).collect();
+    let mut prices = json!({ "restockUnit": town_core::RESTOCK_UNIT_COST });
+    for kind in Kind::ALL {
+        prices[commands::kind_str(kind)] = json!(kind.cost());
+    }
     json!({
         "id": island.id,
         "owner": { "id": island.owner_id, "nickname": owner },
@@ -312,7 +316,7 @@ fn island_json(
         "terrain": terrain,
         "buildings": state.buildings,
         "shop": shop,
-        "prices": { "home": Kind::Home.cost(), "tree": Kind::Tree.cost(), "shop": Kind::Shop.cost(), "restockUnit": town_core::RESTOCK_UNIT_COST },
+        "prices": prices,
     })
 }
 

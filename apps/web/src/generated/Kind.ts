@@ -3,4 +3,4 @@
 /**
  * 可建造的物件。
  */
-export type Kind = "home" | "tree" | "shop";
+export type Kind = "home" | "tree" | "shop" | "windmill" | "barn" | "greenhouse" | "clocktower" | "well" | "gazebo" | "bench" | "lamp" | "planter";

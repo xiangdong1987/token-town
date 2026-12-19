@@ -1,3 +1,4 @@
+import { SPRITE_KINDS } from './sprites'
 import { describe, expect, it } from 'vitest'
 import { hasFlower, hasTuft, isBeach } from './terrainArt'
 import { paintBuilding, type Painter } from './buildingArt'
@@ -11,7 +12,7 @@ describe('isBeach', () => {
 })
 
 describe('paintBuilding', () => {
-  const kinds = ['home', 'tree', 'shop'] as const
+  const kinds = SPRITE_KINDS
 
   it('只用矩形，且都落在地块附近', () => {
     const cx = 200

@@ -426,11 +426,20 @@ fn parse_kind(kind: &str) -> ApiResult<Kind> {
     })
 }
 
-fn kind_str(kind: Kind) -> &'static str {
+pub(crate) fn kind_str(kind: Kind) -> &'static str {
     match kind {
         Kind::Home => "home",
         Kind::Tree => "tree",
         Kind::Shop => "shop",
+        Kind::Windmill => "windmill",
+        Kind::Barn => "barn",
+        Kind::Greenhouse => "greenhouse",
+        Kind::Clocktower => "clocktower",
+        Kind::Well => "well",
+        Kind::Gazebo => "gazebo",
+        Kind::Bench => "bench",
+        Kind::Lamp => "lamp",
+        Kind::Planter => "planter",
     }
 }
 

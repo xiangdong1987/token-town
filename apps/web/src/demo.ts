@@ -1,0 +1,67 @@
+import Phaser from 'phaser'
+import { IslandScene } from './IslandScene'
+import type { Building, Kind } from './api'
+import { tileToScreen } from './iso'
+
+const at = (kind: Kind, x: number, y: number): Building => ({ kind, x, y, name: null })
+const buildings = [
+  at('shop', 14, 17), at('bench', 17, 17), at('planter', 18, 14),
+  at('home', 12, 14), at('windmill', 15, 11), at('clocktower', 14, 13),
+  at('greenhouse', 20, 17), at('lamp', 16, 19), at('tree', 12, 17),
+  at('gazebo', 16, 21), at('well', 18, 19), at('barn', 20, 14),
+  at('tree', 11, 15), at('tree', 18, 12), at('tree', 21, 16), at('tree', 19, 20),
+  at('lamp', 15, 15), at('lamp', 19, 16), at('planter', 13, 19),
+]
+const terrain = Array.from({ length: 32 }, (_, y) => Array.from({ length: 32 }, (_, x) => {
+  const u = x - y, v = x + y - 32
+  if (u * u / 144 + v * v / 115 > 1 + Math.cos(x * 2 + y) * 0.09) return '~'
+  return v >= 6 && u < 2 && !buildings.some(b => b.x === x && b.y === y) ? '=' : '.'
+}).join(''))
+
+let focus = 'all'
+let islandId = 0
+class DemoScene extends IslandScene {
+  create() {
+    super.create()
+    center()
+    this.scale.on('resize', center)
+  }
+}
+const scene = new DemoScene(() => {})
+const pause = document.querySelector<HTMLButtonElement>('#pause')!
+function center() {
+  const b = buildings.find(b => b.kind === focus)
+  const { sx, sy } = b ? tileToScreen(b.x, b.y) : tileToScreen(16, 16)
+  const zoom = Math.min(innerWidth / 368, innerHeight / 255)
+  scene.cameras.main.setZoom(b ? Math.max(4, Math.min(7, Math.floor(innerWidth / 135))) : Math.max(1.5, Math.round(zoom)))
+    .centerOn(sx, sy - 8)
+}
+function play() {
+  scene.setView({ terrain, buildings, draft: [], islandId: ++islandId, tool: null, errorTile: null,
+    replaying: false, inStock: true })
+}
+play()
+new Phaser.Game({
+  parent: 'town', type: Phaser.AUTO, pixelArt: true, roundPixels: true, banner: false,
+  scale: { mode: Phaser.Scale.RESIZE, width: '100%', height: '100%' }, scene,
+})
+function restart() {
+  scene.scene.resume()
+  pause.textContent = '暂停'
+  play()
+  center()
+}
+document.querySelectorAll<HTMLButtonElement>('[data-focus]').forEach(button => {
+  button.onclick = () => {
+    focus = button.dataset.focus!
+    document.querySelectorAll('[data-focus]').forEach(b => b.setAttribute('aria-pressed', String(b === button)))
+    restart()
+  }
+})
+pause.onclick = () => {
+  const paused = scene.scene.isPaused()
+  if (paused) scene.scene.resume()
+  else scene.scene.pause()
+  pause.textContent = paused ? '暂停' : '继续'
+}
+document.querySelector<HTMLButtonElement>('#reset')!.onclick = restart

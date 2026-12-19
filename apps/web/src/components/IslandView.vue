@@ -67,6 +67,22 @@ const ICONS: { value: Icon; label: string }[] = [
   { value: 'bread', label: '面包' },
   { value: 'flower', label: '花' },
   { value: 'gift', label: '礼物' },
+  { value: 'apple', label: '苹果' },
+  { value: 'pumpkin', label: '南瓜' },
+  { value: 'cherries', label: '樱桃' },
+  { value: 'mushroom', label: '蘑菇' },
+  { value: 'croissant', label: '牛角包' },
+  { value: 'donut', label: '甜甜圈' },
+  { value: 'cookie', label: '曲奇' },
+  { value: 'pancakes', label: '松饼' },
+  { value: 'honey', label: '蜂蜜' },
+  { value: 'jam', label: '果酱' },
+  { value: 'milk', label: '牛奶' },
+  { value: 'juice', label: '橙汁' },
+  { value: 'lantern', label: '提灯' },
+  { value: 'letter', label: '书信' },
+  { value: 'book', label: '书本' },
+  { value: 'sprout', label: '盆栽' },
 ]
 const product = ref({ name: '', description: '', icon: 'coffee' as Icon, price: 5, stock: 5 })
 
@@ -238,6 +254,8 @@ const errorTile = computed(() => {
 })
 
 const sceneView = computed(() => ({
+  replaying: replaying.value,
+  inStock: (view.value?.shop?.listing?.stock ?? 0) > 0,
   terrain: view.value?.terrain ?? [],
   buildings: view.value?.buildings ?? [],
   draft: replaying.value ? [] : [...draftBuildings.value, ...proposalPreview.value],
@@ -737,9 +755,10 @@ async function copyLink() {
             :key="k"
             class="item"
             :class="{ sel: tool === k }"
+            :aria-pressed="tool === k"
             @click="tool = tool === k ? null : k"
           >
-            <img v-if="!failedKinds.has(k)" class="pix" :src="spriteUrl(k)" width="64" height="96" alt="" @error="failedKinds.add(k)" />
+            <img v-if="!failedKinds.has(k)" class="pix" :src="spriteUrl(k)" width="32" height="48" alt="" @error="failedKinds.add(k)" />
             <canvas v-else :ref="(el) => paintIcon(el, k)" width="32" height="48" />
             {{ kindName(k) }} · {{ price(k) }}
           </button>
@@ -956,19 +975,22 @@ async function copyLink() {
 .shop-name { margin: 0 40px 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--btn); }
 .shop p { margin: 4px 0; }
 
-.items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+.items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
 .item {
   white-space: nowrap; font-size: 12px; text-align: center; padding: 8px 4px 6px; color: var(--ink);
   background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
 }
 .item.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
-.item canvas { width: 64px; height: 96px; display: block; margin: 0 auto 4px; image-rendering: pixelated; }
-.item img { width: 64px; height: 96px; display: block; margin: 0 auto 4px; }
+.item canvas { image-rendering: pixelated; }
+.item img, .item canvas { width: 32px; height: 48px; display: block; margin: 0 auto 4px; }
 .pix { image-rendering: pixelated; }
 .listing { display: flex; gap: 8px; align-items: center; }
 .listing p { margin: 0; }
 .field { display: block; margin: 8px 0; }
-.icons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 4px; }
+.icons {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 6px;
+  margin-top: 4px; max-height: 200px; overflow-y: auto;
+}
 .icon-btn {
   font-size: 12px; text-align: center; padding: 4px 2px; color: var(--ink);
   background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
