@@ -2,7 +2,7 @@
 # 对外 HTTPS 二选一：宿主机已有 nginx 时用 deploy/nginx/ 的模板反代；
 # 否则在 .env 里设 COMPOSE_PROFILES=caddy，启用下面自带的 Caddy（自动证书）。
 # 数据库不在这个栈里：PostgreSQL 是单独的栈 deploy/postgres（token-town-postgres），
-# 两者通过它创建的共享 docker 网络连接（默认 town-net）。先起数据库栈，详见 docs/deploy.md。
+# 两者通过事先建好的共享 docker 网络连接（默认 town-net）。先起数据库栈，详见 docs/deploy.md。
 # 密钥放在同目录的 .env（不提交，模板见 env.example）。
 name: token-town
 
@@ -51,7 +51,7 @@ services:
     # caddy 只在 default 网络，碰不到数据库。
 
 networks:
-  # 数据库栈创建的网络，本栈只加入不管理。
+  # 与数据库栈共享的网络，事先用 docker network create 建好，本栈只加入不管理。
   db:
     external: true
     name: ${TOWN_DB_NETWORK:-town-net}

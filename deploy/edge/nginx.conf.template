@@ -1,0 +1,29 @@
+# 由 nginx 镜像启动时用 envsubst 展开 ${TOWN_UPSTREAM}。
+server {
+    listen 80;
+
+    # Docker 内置 DNS；每 5 秒重新解析，服务重建后虚拟 IP 变了也能跟上。
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    set $upstream http://${TOWN_UPSTREAM};
+
+    client_max_body_size 2m;
+
+    location = /edge-health {
+        access_log off;
+        return 200 "ok\n";
+    }
+
+    location / {
+        proxy_pass $upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Connection "";
+        # 宿主机 nginx 已设置 X-Forwarded-*，原样透传。
+        # SSE 长连接：不缓冲，超时长于服务端 25 秒的心跳。
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        proxy_connect_timeout 2s;
+        proxy_next_upstream error timeout;
+        proxy_next_upstream_tries 3;
+    }
+}

@@ -18,9 +18,11 @@ COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY .cargo ./.cargo
 COPY crates ./crates
 # 迁移文件在编译时由 sqlx::migrate!() 嵌入二进制。
+# BUILD_SHA 写进二进制，健康检查返回它（发布流程据此确认新版本已上线）。
+ARG BUILD_SHA=dev
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p town-server \
+    TOWN_BUILD_SHA="$BUILD_SHA" cargo build --release --locked -p town-server \
     && cp target/release/town-server /usr/local/bin/town-server
 
 # ---- 运行 ----

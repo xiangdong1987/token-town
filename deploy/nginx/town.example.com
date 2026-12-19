@@ -4,6 +4,9 @@
 #   sudo nginx -t && sudo systemctl reload nginx
 # 再签证书（会自动补 443 server 块和 HTTP→HTTPS 跳转）：
 #   sudo certbot --nginx -d town.example.com --redirect
+
+# 反代到 127.0.0.1:8092：命令行服务栈的 town-server，或 Swarm 部署时的入口容器 token-town-edge。
+# 端口改过的话这里两处 proxy_pass 跟着改。
 server {
     listen 80;
     listen [::]:80;

@@ -1,0 +1,64 @@
+# Token Town 服务的 Portainer Swarm stack：用 GitHub Actions 推到 GHCR 的镜像，滚动更新不停服。
+#
+# Portainer → Stacks → Add stack（Swarm）→ Repository，Compose path 填 deploy/swarm/stack.yml，
+# 栈名填 token-town；环境变量填在 stack 的 Environment variables 里，见 docs/deploy.md。
+#
+# 更新时先起新容器，健康检查通过后才停旧容器（order: start-first）；
+# 新容器在 monitor 时间内不健康或退出，自动回滚到旧版本（failure_action: rollback）。
+#
+# 本服务不发布任何端口（Swarm 发布的端口会无视 127.0.0.1 暴露到公网）。
+# 宿主机 nginx 经入口容器 token-town-edge（deploy/edge）访问，它通过 overlay 网络
+# town-swarm 上的别名 town-server 连到本服务。数据库 town-db 也在这个网络上。
+version: "3.8"
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  server:
+    image: ghcr.io/xiangdong1987/token-town:${TOWN_IMAGE_TAG:-latest}
+    logging: *logging
+    # tini 作为 1 号进程，把 SIGTERM 转给 town-server，让它处理完进行中的请求再退出
+    init: true
+    stop_grace_period: 15s
+    environment:
+      # 例：postgres://town:<密码>@town-db:5432/town
+      TOWN_DATABASE_URL: ${TOWN_DATABASE_URL:?在 stack 的 Environment variables 里设置 TOWN_DATABASE_URL}
+      TOWN_ADDR: 0.0.0.0:8080
+      TOWN_WEB_DIR: /app/web
+      TOWN_PUBLIC_URL: ${TOWN_PUBLIC_URL:?在 stack 的 Environment variables 里设置 TOWN_PUBLIC_URL，如 https://town.xfuteam.com}
+      TOWN_MAP_SEED: ${TOWN_MAP_SEED:-20261218}
+      # 两个都非空才启用 GitHub 登录
+      TOWN_GITHUB_CLIENT_ID: ${TOWN_GITHUB_CLIENT_ID:-}
+      TOWN_GITHUB_CLIENT_SECRET: ${TOWN_GITHUB_CLIENT_SECRET:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    networks:
+      town-swarm:
+        aliases: [town-server]
+    deploy:
+      # 实时推送是进程内广播：平时只跑一个副本，只在更新的几秒内新旧并存。
+      replicas: 1
+      update_config:
+        parallelism: 1
+        order: start-first
+        failure_action: rollback
+        monitor: 30s
+      rollback_config:
+        parallelism: 1
+        order: start-first
+      restart_policy:
+        condition: any
+        delay: 5s
+
+networks:
+  # 事先用 `docker network create -d overlay --attachable town-swarm` 建好
+  town-swarm:
+    external: true

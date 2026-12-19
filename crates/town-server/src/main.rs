@@ -84,6 +84,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("town-server listening on http://{addr}");
-    axum::serve(listener, town_server::app(state, web_dir)).await?;
+    axum::serve(listener, town_server::app(state, web_dir))
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
+}
+
+/// 收到 Ctrl-C 或 SIGTERM（docker stop）时停止接受新连接，等进行中的请求处理完再退出。
+/// 升级时反向代理借此把新请求转给另一个实例，不会中断正在处理的请求。
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+    eprintln!("收到停止信号，处理完进行中的请求后退出");
 }
