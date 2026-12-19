@@ -144,13 +144,38 @@ pub fn app_with_admin(
     match web_dir {
         Some(dir) => {
             let index = dir.join("index.html");
-            router.fallback_service(
-                tower_http::services::ServeDir::new(dir)
-                    .fallback(tower_http::services::ServeFile::new(index)),
-            )
+            router
+                .fallback_service(
+                    tower_http::services::ServeDir::new(dir)
+                        .fallback(tower_http::services::ServeFile::new(index)),
+                )
+                .layer(axum::middleware::from_fn(consent_page_headers))
         }
         None => router,
     }
+}
+
+/// 授权同意页（SPA 的 `/oauth/authorize`）禁止被嵌进别的页面，也不外泄来源地址。
+async fn consent_page_headers(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let is_consent = req.uri().path() == "/oauth/authorize";
+    let mut res = next.run(req).await;
+    if is_consent {
+        use axum::http::{HeaderValue, header};
+        let h = res.headers_mut();
+        h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'none'"),
+        );
+        h.insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        );
+    }
+    res
 }
 
 async fn admin_not_deployed() -> axum::http::StatusCode {
