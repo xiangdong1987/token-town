@@ -12,19 +12,18 @@ workspace = true
 
 [dependencies]
 keyring = "4.2.0"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "query"] }
-rmcp = { version = "3.16.0", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
+rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-io"] }
 rpassword = "7.5.5"
-rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+town-tools = { path = "../town-tools" }
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "io-std"] }
 
 [dev-dependencies]
 axum = "0.8.9"
 getrandom = "0.4.4"
 hex = "0.4.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "query"] }
 rmcp = { version = "3.16.0", default-features = false, features = ["client", "server", "macros", "schemars", "transport-io"] }
+serde_json = "1.0.157"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
 town-core = { path = "../town-core" }
 town-server = { path = "../town-server" }

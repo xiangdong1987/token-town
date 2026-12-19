@@ -2719,13 +2719,12 @@ dependencies = [
  "reqwest",
  "rmcp",
  "rpassword",
- "rustls",
- "serde",
  "serde_json",
  "sqlx",
  "tokio",
  "town-core",
  "town-server",
+ "town-tools",
 ]
 
 [[package]]
@@ -2751,6 +2750,19 @@ dependencies = [
  "tokio",
  "tower",
  "tower-http 0.7.1",
+ "town-core",
+]
+
+[[package]]
+name = "town-tools"
+version = "0.0.1"
+dependencies = [
+ "http",
+ "reqwest",
+ "rmcp",
+ "rustls",
+ "serde",
+ "serde_json",
  "town-core",
 ]
 

@@ -4,9 +4,9 @@
 //! - 令牌只存在系统钥匙串里，不进 AI 客户端配置、不进提示词、不打印。
 //! - 游戏服务端从不调用模型；模型由玩家自己的客户端运行。
 
-pub mod client;
 pub mod token;
-pub mod tools;
+
+pub use town_tools::{client, tools};
 
 /// 默认服务器地址（本地 `just dev`）。
 pub const DEFAULT_SERVER: &str = "http://127.0.0.1:8080";

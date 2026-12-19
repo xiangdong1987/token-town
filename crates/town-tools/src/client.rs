@@ -59,6 +59,7 @@ impl std::error::Error for ClientError {}
 pub type ClientResult<T> = Result<T, ClientError>;
 
 /// 一个游戏服务器的客户端。
+#[derive(Clone)]
 pub struct TownClient {
     http: reqwest::Client,
     base: String,
@@ -78,6 +79,15 @@ impl TownClient {
             .build()
             .map_err(|e| ClientError::Config(format!("HTTP 客户端初始化失败：{e}")))?;
         Ok(TownClient { http, base, token })
+    }
+
+    /// 换一个令牌来源，共用同一个 `reqwest::Client` 与服务器地址（远程 MCP 按请求取令牌用）。
+    pub fn with_token(&self, token: Arc<dyn TokenSource>) -> TownClient {
+        TownClient {
+            http: self.http.clone(),
+            base: self.base.clone(),
+            token,
+        }
     }
 
     pub fn server(&self) -> &str {
