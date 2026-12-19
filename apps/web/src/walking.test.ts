@@ -103,3 +103,29 @@ it('不使用草稿或被水隔开的长椅', () => {
   town.update(3000)
   expect(town.people[0].visit).toBeNull()
 })
+
+it('程序员优先在电脑桌旁出现并工作，其他居民不占用工位', () => {
+  const town = new Walks(Array(9).fill('.........'),
+    [at('studio', 0, 0), at('desk', 6, 6), at('tree', 5, 6)], [])
+  const programmers = town.people.filter(w => w.role === 'programmer')
+  expect(programmers).toHaveLength(1)
+  const [dev] = programmers
+  expect(position(dev)).toEqual({ x: 7, y: 6 })
+  for (let i = 0; i < 13; i++) town.update(16)
+  expect(dev.visit?.target.kind).toBe('desk')
+  expect(dev.visit?.elapsed).toBe(0)
+  town.update(6900)
+  expect(dev.visit).toBeNull()
+  for (let i = 0; i < 100; i++) {
+    town.update(100, () => 0.5)
+    expect(town.people.find(w => w.role === 'traveler')?.visit).toBeNull()
+  }
+})
+
+it('键盘一侧被堵住时不会从桌背坐下', () => {
+  const town = new Walks(['..~', '...'], [at('desk', 1, 0)], [])
+  for (let i = 0; i < 120; i++) {
+    town.update(100, () => 0.5)
+    expect(town.people[0].visit).toBeNull()
+  }
+})

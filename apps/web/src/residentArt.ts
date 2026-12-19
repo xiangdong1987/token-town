@@ -6,7 +6,7 @@ export function walkTexture(textures: Phaser.Textures.TextureManager, role: Resi
   const key = 'walk-' + role
   if (textures.exists(key)) return key
   const source = textures.get('person-' + role).getSourceImage() as HTMLImageElement
-  const sheet = textures.createCanvas(key, 32 * 10, 32)
+  const sheet = textures.createCanvas(key, 32 * (role === 'programmer' ? 12 : 10), 32)
   if (!sheet) return 'person-' + role
   const ctx = sheet.context
   ctx.imageSmoothingEnabled = false
@@ -43,6 +43,54 @@ export function walkTexture(textures: Phaser.Textures.TextureManager, role: Resi
     ctx.fillRect(x + 3, 28, 4, 1)
   }
   sheet.add(9, 0, seat, 0, 32, 32)
+  if (role === 'programmer') {
+    for (const frame of [10, 11]) {
+      drawTyping(ctx, frame * 32, frame === 10)
+      sheet.add(frame, 0, frame * 32, 0, 32, 32)
+    }
+  }
   sheet.refresh()
   return key
+}
+
+// 按地图上的 20×20 显示尺寸绘制侧坐姿，保留耳机、眼镜和连帽衫。
+function drawTyping(ctx: CanvasRenderingContext2D, offset: number, down: boolean) {
+  const palette: Record<string, string> = {
+    '#': '#261918', h: '#392627', H: '#60403a', s: '#ffcb91', b: '#e18a58',
+    t: '#124248', T: '#246363', a: '#58a69c', w: '#a2552b', W: '#e59b52', p: '#493435',
+  }
+  const pixels = [
+    '         ##',
+    '      ###hh####',
+    '     #HHhhhtTth#',
+    '    #hhhhhaTthhh#',
+    '   #hhhHhhTthhhH#',
+    '    #hsshhTthhhh#',
+    '   #####h#aaa#hh#',
+    '   #s#s###Ttt#h#',
+    '    #sssb#Ttt#h#',
+    '     #bbbh#tt##',
+    '      ###tTTTT#',
+    '       #tTaTTtt###',
+    '     ##tTTTttt#WW#',
+    '    #pp#tttttt#ww#',
+    '    #p##tttt#WWw#',
+    '   #ww#####WWww##',
+    '   ####  #ww###w#',
+    '         #w#  #w#',
+    '         #w#  ###',
+    '         ###',
+  ]
+  function row(y: number, line: string) {
+    for (let x = 0; x < line.length; x++) {
+      if (line[x] === ' ') continue
+      ctx.fillStyle = palette[line[x]]
+      ctx.fillRect(offset + Math.round(x * 1.6), Math.round(y * 1.6), 2, 2)
+    }
+  }
+  pixels.forEach((line, y) => row(y, line))
+  row(down ? 7 : 8, '    ssT')
+  row(down ? 8 : 7, '   ssb')
+  row(9, '    aTT')
+  row(10, '    #tTT')
 }

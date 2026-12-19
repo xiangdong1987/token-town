@@ -74,3 +74,19 @@ OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为 32×32 透明 PNG�
 | postman.png | 邮差 |
 | gardener.png | 园丁 |
 | traveler.png | 旅人 |
+
+## 程序员与街景
+
+OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为透明 PNG。路径相对于 `apps/web/public/assets/`。许可与署名按生成时适用的 OpenAI 条款处理。
+
+| 文件 | 内容 | 尺寸 |
+|---|---|---|
+| people/programmer.png | 程序员 | 32×32 |
+| sprites/desk.png | 电脑桌 | 32×48 |
+| sprites/studio.png | 工作室 | 32×48 |
+| sprites/fountain.png | 喷泉 | 32×48 |
+| sprites/fruitstall.png | 水果摊 | 32×48 |
+| sprites/mailbox.png | 邮筒 | 32×48 |
+| sprites/maple.png | 红枫 | 32×48 |
+| sprites/signpost.png | 路牌 | 32×48 |
+| sprites/mushrooms.png | 蘑菇丛 | 32×48 |
