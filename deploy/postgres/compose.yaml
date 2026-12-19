@@ -20,15 +20,19 @@ services:
       timeout: 5s
       retries: 10
     networks:
-      - town-net
-    # 不映射宿主端口：只有加入 town-net 的容器能连。
+      - db
+    # 不映射宿主端口：只有加入同一网络的容器能连。
     # 需要在宿主机上用图形工具连库时，临时取消下面两行的注释（只监听本机）：
     # ports:
     #   - "127.0.0.1:55432:5432"
 
 networks:
-  # 固定名字的共享网络，服务栈以 external 方式加入。
-  town-net:
+  # 与服务共享的网络，事先建好（见 docs/deploy.md）：
+  #   Swarm（Portainer 部署服务）：docker network create -d overlay --attachable town-swarm
+  #   普通 Docker（命令行服务栈）：docker network create town-net
+  # 名字由 .env 的 TOWN_DB_NETWORK 指定，默认 town-net。
+  db:
+    external: true
     name: ${TOWN_DB_NETWORK:-town-net}
 
 volumes:

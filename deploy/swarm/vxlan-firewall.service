@@ -1,0 +1,21 @@
+# Swarm 的 overlay 网络用 UDP 4789（VXLAN），Docker 让它监听所有网卡，不能只绑本机。
+# 单机 Swarm 不需要外部节点，所以开机时在公网网卡上丢弃这个端口的入站包，
+# 同时兜底拦掉 2377 / 7946（swarm init 时已经只监听 127.0.0.1）。
+#
+# 安装（把 ens3 换成你的公网网卡，`ip -o -4 addr show scope global` 可查）：
+#   sudo cp deploy/swarm/vxlan-firewall.service /etc/systemd/system/token-town-swarm-firewall.service
+#   sudo sed -i 's/@IFACE@/ens3/' /etc/systemd/system/token-town-swarm-firewall.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now token-town-swarm-firewall
+[Unit]
+Description=Drop external Docker Swarm traffic (VXLAN 4789, 7946, 2377) on @IFACE@
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for r in "udp 4789" "udp 7946" "tcp 7946" "tcp 2377"; do set -- $r; iptables -C INPUT -i @IFACE@ -p $1 --dport $2 -j DROP 2>/dev/null || iptables -I INPUT -i @IFACE@ -p $1 --dport $2 -j DROP; done'
+ExecStop=/bin/sh -c 'for r in "udp 4789" "udp 7946" "tcp 7946" "tcp 2377"; do set -- $r; iptables -D INPUT -i @IFACE@ -p $1 --dport $2 -j DROP 2>/dev/null || true; done'
+
+[Install]
+WantedBy=multi-user.target

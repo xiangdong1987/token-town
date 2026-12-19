@@ -2,11 +2,10 @@ name: image
 
 # 镜像构建与触发式发布。
 # - main 有新提交：构建并推送 ghcr.io/<仓库>:sha-<提交> 与 :main。不动 :latest，线上不变。
-# - 手动运行（Actions → image → Run workflow）：构建所选提交，把 :latest 指向它，然后无损升级：
-#   先触发 blue 重新部署，等线上健康检查返回的 version 变成这个提交，再触发 green。
-#   blue 没有按时上线就失败退出，不动 green，线上继续由旧版本的 green 服务。
-#   回滚：手动运行时填旧的提交号。
-# 需要：secret PORTAINER_WEBHOOK_BLUE、PORTAINER_WEBHOOK_GREEN，变量 SITE_URL（如 https://town.xfuteam.com）。
+# - 手动运行（Actions → image → Run workflow）：构建所选提交，把 :latest 指向它，调 Portainer 的 webhook。
+#   Swarm 滚动更新：先起新容器，健康后才停旧容器；新容器不健康就自动回滚，线上一直有旧版本服务。
+#   之后轮询线上健康检查，等 version 变成这个提交。回滚：手动运行时填旧的提交号。
+# 需要：secret PORTAINER_WEBHOOK_URL，变量 SITE_URL（如 https://town.xfuteam.com）。没配时只推镜像。
 on:
   push:
     branches: [main]
@@ -83,23 +82,22 @@ jobs:
       - name: Check configuration
         id: cfg
         env:
-          BLUE: ${{ secrets.PORTAINER_WEBHOOK_BLUE }}
-          GREEN: ${{ secrets.PORTAINER_WEBHOOK_GREEN }}
+          WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
         run: |
-          if [ -n "$BLUE" ] && [ -n "$GREEN" ] && [ -n "$SITE_URL" ]; then
+          if [ -n "$WEBHOOK_URL" ] && [ -n "$SITE_URL" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::没有配置 secret PORTAINER_WEBHOOK_BLUE / PORTAINER_WEBHOOK_GREEN 或变量 SITE_URL：已推送 :latest，跳过部署"
+            echo "::warning::没有配置 secret PORTAINER_WEBHOOK_URL 或变量 SITE_URL：已推送 :latest，跳过部署"
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Redeploy blue
+      - name: Trigger Portainer redeploy
         if: steps.cfg.outputs.ready == 'true'
         env:
-          WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_BLUE }}
+          WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
         run: curl -fsS -X POST --max-time 300 -o /dev/null -w "Portainer 返回 HTTP %{http_code}\n" "$WEBHOOK_URL"
 
-      - name: Wait until blue serves the new version
+      - name: Wait until the new version is live
         if: steps.cfg.outputs.ready == 'true'
         run: |
           for i in $(seq 1 60); do
@@ -108,18 +106,5 @@ jobs:
             echo "第 $i 次检查：线上版本 ${live:-无响应}，等待中…"
             sleep 5
           done
-          echo "::error::5 分钟内 blue 没有上线 $SHA。green 未改动，线上仍由旧版本服务。请到 Portainer 查看 token-town-blue 的日志"
+          echo "::error::5 分钟内线上没有变成 $SHA。新容器不健康时 Swarm 会自动回滚，线上仍是旧版本；请到 Portainer 查看 token-town_server 的任务和日志"
           exit 1
-
-      - name: Redeploy green
-        if: steps.cfg.outputs.ready == 'true'
-        env:
-          WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_GREEN }}
-        run: curl -fsS -X POST --max-time 300 -o /dev/null -w "Portainer 返回 HTTP %{http_code}\n" "$WEBHOOK_URL"
-
-      - name: Final health check
-        if: steps.cfg.outputs.ready == 'true'
-        run: |
-          sleep 30
-          curl -fsS --max-time 10 "${SITE_URL%/}/api/v1/health"; echo
-          echo "green 是否健康请在 Portainer 确认（token-town-green 显示 healthy）"

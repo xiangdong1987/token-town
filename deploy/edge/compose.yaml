@@ -1,0 +1,33 @@
+# Token Town 入口容器：宿主机 nginx → 127.0.0.1:${TOWN_HOST_PORT} → Swarm 服务 town-server:8080。
+# Swarm 服务发布的端口会暴露到公网，所以服务本身不发布端口，由这个普通容器只在本机监听后转发。
+# 服务滚动更新时它不用重启；它每 5 秒重新解析 town-server，转到 Swarm 的虚拟 IP。
+# 用法：docker compose -f deploy/edge/compose.yaml up -d（见 docs/deploy.md）
+name: token-town-edge
+
+services:
+  edge:
+    image: nginx:1.29-alpine
+    container_name: token-town-edge
+    restart: unless-stopped
+    environment:
+      TOWN_UPSTREAM: ${TOWN_UPSTREAM:-town-server:8080}
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "127.0.0.1:${TOWN_HOST_PORT:-8092}:80"
+    networks:
+      - town-swarm
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/edge-health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  town-swarm:
+    external: true
