@@ -91,32 +91,77 @@ curl -fsS https://<你的域名>/api/v1/health
 
 下文的命令都假设在仓库根目录执行。嫌 `-f deploy/compose.yaml` 太长，可以先 `cd deploy`，之后直接写 `docker compose ...`。
 
-## 二（另一种）、用 Portainer 部署服务
+## 二（另一种）、用 Portainer 部署服务：主备、触发式无损升级
 
-town.xfuteam.com 用的是这种方式：镜像由 GitHub Actions 构建，Portainer 拉镜像部署，服务器上不编译。数据库仍是上面的命令行栈。两种方式二选一，不要同时起，否则容器名和 8092 端口会冲突。
+town.xfuteam.com 用的是这种方式。镜像由 GitHub Actions 构建，Portainer 拉镜像部署，服务器上不编译。数据库仍是上面的命令行栈。和命令行服务栈二选一，不要同时起。
 
-1. **镜像**：`main` 有新提交时，`.github/workflows/docker.yml` 构建并推送 `ghcr.io/xiangdong1987/token-town`（标签 `latest` 和 `sha-<提交>`）。第一次推送后，到 GitHub 的 Packages → token-town → Package settings 把可见性改成 Public（仓库本身公开）；或者在 Portainer → Registries 里配好 GHCR 账号。
-2. **建栈**：Portainer → Stacks → Add stack，名字 `token-town`，选 Repository：
+### 结构
+
+同一个 `deploy/portainer-stack.yml` 在 Portainer 里建两个栈：
+
+| 栈 | 容器 | 端口 | 角色 |
+|---|---|---|---|
+| `token-town-blue` | `token-town-blue` | `127.0.0.1:8092` | 主，平时所有请求都到这里 |
+| `token-town-green` | `token-town-green` | `127.0.0.1:8093` | 热备，nginx 里标为 `backup` |
+
+nginx 只在 blue 连不上时把请求转给 green（模板见 `deploy/nginx/`）。实时推送在进程内广播，所以同一时间只能有一个实例接流量，不能改成两个都接。
+
+### 镜像标签
+
+| 时机 | 推送的标签 | 线上 |
+|---|---|---|
+| 合并到 `main` | `sha-<提交前 7 位>`、`main` | 不变 |
+| 手动「发布」 | `sha-<提交前 7 位>`、`latest` | 按下文无损升级 |
+
+两个栈都用 `latest`，所以只有手动发布才会改变线上版本；平时重启容器也不会换版本。
+
+### 发布（触发式）
+
+GitHub → Actions → image → Run workflow，`ref` 填 `main`（或某个提交号）。流程：
+
+1. 构建所选提交，推送并把 `latest` 指向它。
+2. 调 blue 的 webhook：Portainer 拉新镜像、重建 blue。这期间 nginx 把请求转给 green（旧版本），玩家无感知。
+3. 轮询 `<SITE_URL>/api/v1/health`，等返回的 `version` 变成这次的提交号（最多 5 分钟）。超时就失败退出，**不动 green**，线上继续由旧版本服务，到 Portainer 看 blue 的日志。
+4. 调 green 的 webhook，green 也换成新版本。
+
+**回滚**：同样 Run workflow，`ref` 填之前的提交号。
+
+不经过 GitHub 时也可以在 Portainer 里手动做：先对 `token-town-blue` 点 Pull and redeploy，等 `curl https://<域名>/api/v1/health` 返回新的 `version`，再对 `token-town-green` 做一次。
+
+**数据库迁移**：新版本的 blue 启动时执行迁移，而旧版本的 green 还在服务，所以迁移必须兼容旧代码（只加表、加可空列、加索引；删列或改名分两次发布）。做不到兼容的迁移会有短暂错误，发布前在 PR 里说明。
+
+### 健康检查
+
+- 镜像和栈文件都带健康检查（`/api/v1/health`），Portainer 里显示 healthy / unhealthy，起不来的容器会被自动重启。
+- `/api/v1/health` 返回 `{"status":"ok","rulesVersion":1,"version":"<提交号>"}`，发布流程据 `version` 判断新版本是否上线。
+- 服务端收到停止信号后不再接受新连接，处理完进行中的请求再退出（最多 15 秒），nginx 把新请求转给另一个实例。
+
+### 一次性配置
+
+1. **镜像包可见性**：第一次推送镜像后，到 GitHub 的 Packages → token-town → Package settings 把可见性改成 Public（仓库本身公开）；或者在 Portainer → Registries 里配好 GHCR 账号。
+2. **建两个栈**：Portainer → Stacks → Add stack，选 Repository，两个栈除名字和下表三个变量外完全相同：
    - Repository URL：`https://github.com/xiangdong1987/token-town`
    - Repository reference：`refs/heads/main`
    - Compose path：`deploy/portainer-stack.yml`
+   - GitOps updates：打开 **Webhook**，打开 **Re-pull image**（不要开定时轮询，否则就不是触发式了）
    - Environment variables：
 
-     | 变量 | 值 |
-     |---|---|
-     | `TOWN_DATABASE_URL` | `postgres://town:<密码>@town-db:5432/town`，密码见数据库栈的 `deploy/postgres/.env` |
-     | `TOWN_PUBLIC_URL` | `https://town.xfuteam.com` |
-     | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选，启用 GitHub 登录时填 |
+     | 变量 | blue | green |
+     |---|---|---|
+     | `TOWN_INSTANCE` | `blue` | `green` |
+     | `TOWN_HOST_PORT` | `8092` | `8093` |
+     | `TOWN_DATABASE_URL` | `postgres://town:<密码>@town-db:5432/town` | 同左 |
+     | `TOWN_PUBLIC_URL` | `https://town.xfuteam.com` | 同左 |
+     | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选 | 同左 |
 
-   - GitOps updates 打开 Webhook，并勾选重新拉取镜像（Re-pull image）。
-3. **自动部署**：把 Portainer 给的 webhook 地址存到 GitHub 仓库 Settings → Secrets and variables → Actions 的 secret `PORTAINER_WEBHOOK_URL`；再加仓库变量 `SITE_URL=https://town.xfuteam.com`，部署后会检查健康。没配 secret 时只推镜像不部署，可以在 Portainer 里手动点 Pull and redeploy。
-4. **对外 HTTPS** 同下文的宿主机 nginx。
+3. **GitHub 仓库**：Settings → Secrets and variables → Actions，加 secret `PORTAINER_WEBHOOK_BLUE`、`PORTAINER_WEBHOOK_GREEN`（两个栈各自的 webhook 地址），加变量 `SITE_URL=https://town.xfuteam.com`。
+4. **nginx** 用 `deploy/nginx/` 里带 `upstream` 的模板（见下文「对外 HTTPS」）。
 
-Portainer 建的栈可以在网页里改环境变量、重新部署；容器名固定为 `token-town`，运营命令用：
+运营命令在 blue 里执行：
 
 ```bash
-sudo docker exec token-town town-server invite 3
-sudo docker exec token-town town-server login-link 12
+sudo docker exec token-town-blue town-server invite 3
+sudo docker exec token-town-blue town-server login-link 12
 ```
 
 ## 三、对外 HTTPS
@@ -133,7 +178,7 @@ sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d $D --redirect
 ```
 
-certbot 会给站点补上 443 和 HTTP→HTTPS 跳转，并由 `certbot.timer` 自动续期。改了 `TOWN_HOST_PORT` 的话，模板里的 `8092` 也要跟着改。
+certbot 会给站点补上 443 和 HTTP→HTTPS 跳转，并由 `certbot.timer` 自动续期。模板里的 `upstream` 以 8092 为主、8093 为备，对应 Portainer 的 blue / green；只跑命令行服务栈时备用那行连不上也没关系。改了端口的话模板要跟着改。
 
 ### 用自带的 Caddy（宿主机 80/443 空闲时）
 

@@ -23,6 +23,12 @@ pub use content::moderate;
 
 /// 本地开发默认数据库（compose.yaml 中的 PostgreSQL）。
 pub const DEFAULT_DATABASE_URL: &str = "postgres://town:town@127.0.0.1:55432/town";
+/// 构建版本：镜像构建时由 `TOWN_BUILD_SHA` 写入提交号，本地构建为 `dev`。
+/// 健康检查返回它，发布流程据此确认新版本已经上线。
+pub const BUILD_VERSION: &str = match option_env!("TOWN_BUILD_SHA") {
+    Some(sha) => sha,
+    None => "dev",
+};
 /// 首版只有一个世界。
 const WORLD_NAME: &str = "default";
 
@@ -136,7 +142,11 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({ "status": "ok", "rulesVersion": town_core::RULES_VERSION })
+            serde_json::json!({
+                "status": "ok",
+                "rulesVersion": town_core::RULES_VERSION,
+                "version": BUILD_VERSION,
+            })
         );
     }
 }

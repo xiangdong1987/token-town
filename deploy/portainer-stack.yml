@@ -1,7 +1,14 @@
-# Token Town 服务的 Portainer stack：直接用 GitHub Actions 推到 GHCR 的镜像，不在服务器上构建。
-# Portainer → Stacks → Add stack → Repository，Compose path 填 deploy/portainer-stack.yml。
-# 环境变量填在 stack 的 Environment variables 里（TOWN_DATABASE_URL 等，见 docs/deploy.md「用 Portainer 部署服务」）。
-# 数据库是单独的命令行栈 token-town-postgres（deploy/postgres/compose.yaml），本栈通过外部网络 town-net 连它。
+# Token Town 服务的 Portainer stack，用 GitHub Actions 推到 GHCR 的镜像，不在服务器上构建。
+#
+# 同一个文件在 Portainer 里建两个 stack，做主备与无损升级：
+#   token-town-blue   TOWN_INSTANCE=blue   TOWN_HOST_PORT=8092   主，平时所有流量都到这里
+#   token-town-green  TOWN_INSTANCE=green  TOWN_HOST_PORT=8093   热备，nginx 里标为 backup
+# 升级时先重新部署 blue；它重启期间 nginx 自动把请求转给 green，blue 健康后再部署 green。
+# 实时推送在进程内广播，所以同一时间只能有一个实例接流量，不能改成两个都接。
+#
+# Portainer → Stacks → Add stack → Repository，Compose path 填 deploy/portainer-stack.yml，
+# 环境变量填在 stack 的 Environment variables 里，见 docs/deploy.md「用 Portainer 部署服务」。
+# 数据库是单独的命令行栈 token-town-postgres，本栈通过外部网络 town-net 连它。
 x-logging: &logging
   driver: json-file
   options:
@@ -11,11 +18,12 @@ x-logging: &logging
 services:
   server:
     image: ghcr.io/xiangdong1987/token-town:${TOWN_IMAGE_TAG:-latest}
-    container_name: token-town
+    container_name: token-town-${TOWN_INSTANCE:?在 stack 的 Environment variables 里设置 TOWN_INSTANCE（blue 或 green）}
     logging: *logging
     restart: unless-stopped
-    # tini 作为 1 号进程，停止容器时能正常结束 town-server
+    # tini 作为 1 号进程，把 SIGTERM 转给 town-server，让它处理完进行中的请求再退出
     init: true
+    stop_grace_period: 15s
     environment:
       # 例：postgres://town:<密码>@town-db:5432/town
       TOWN_DATABASE_URL: ${TOWN_DATABASE_URL:?在 stack 的 Environment variables 里设置 TOWN_DATABASE_URL}
@@ -26,9 +34,16 @@ services:
       # 两个都非空才启用 GitHub 登录
       TOWN_GITHUB_CLIENT_ID: ${TOWN_GITHUB_CLIENT_ID:-}
       TOWN_GITHUB_CLIENT_SECRET: ${TOWN_GITHUB_CLIENT_SECRET:-}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
     ports:
       # 只让本机访问，由宿主机 nginx 反向代理对外
-      - "127.0.0.1:${TOWN_HOST_PORT:-8092}:8080"
+      - "127.0.0.1:${TOWN_HOST_PORT:?在 stack 的 Environment variables 里设置 TOWN_HOST_PORT（blue 8092，green 8093）}:8080"
     networks:
       - town-net
 

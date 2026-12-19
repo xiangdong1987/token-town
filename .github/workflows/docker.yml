@@ -1,17 +1,27 @@
 name: image
 
-# main 有新提交时：构建 town-server 镜像（含网页）→ 推到 GHCR → 触发 Portainer 重新部署 → 检查线上健康。
-# PR 和其他分支不触发；也可以在 Actions 页面手动运行。测试由 ci.yml 负责。
+# 镜像构建与触发式发布。
+# - main 有新提交：构建并推送 ghcr.io/<仓库>:sha-<提交> 与 :main。不动 :latest，线上不变。
+# - 手动运行（Actions → image → Run workflow）：构建所选提交，把 :latest 指向它，然后无损升级：
+#   先触发 blue 重新部署，等线上健康检查返回的 version 变成这个提交，再触发 green。
+#   blue 没有按时上线就失败退出，不动 green，线上继续由旧版本的 green 服务。
+#   回滚：手动运行时填旧的提交号。
+# 需要：secret PORTAINER_WEBHOOK_BLUE、PORTAINER_WEBHOOK_GREEN，变量 SITE_URL（如 https://town.xfuteam.com）。
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 要发布的分支、标签或提交号（回滚时填旧提交号）
+        required: true
+        default: main
 
 env:
   REGISTRY: ghcr.io
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: image
   cancel-in-progress: false
 
 jobs:
@@ -20,12 +30,27 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      sha: ${{ steps.rev.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
-      - name: Image name
-        id: image
-        run: echo "name=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - name: Image name and tags
+        id: rev
+        run: |
+          sha=$(git rev-parse HEAD)
+          image="${REGISTRY}/${GITHUB_REPOSITORY,,}"
+          tags="${image}:sha-${sha::7}"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            tags="${tags},${image}:latest"
+          else
+            tags="${tags},${image}:main"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "镜像标签：$tags"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -35,55 +60,66 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Image tags
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ steps.image.outputs.name }}
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix=sha-
-
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ steps.rev.outputs.tags }}
+          build-args: |
+            BUILD_SHA=${{ steps.rev.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  deploy:
+  release:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      SITE_URL: ${{ vars.SITE_URL }}
+      SHA: ${{ needs.build.outputs.sha }}
     steps:
-      # 仓库 Settings → Secrets and variables → Actions 里配 PORTAINER_WEBHOOK_URL 后才会自动部署
-      - name: Trigger Portainer webhook
-        id: hook
+      # 首次搭建时还没有 webhook：只推送 :latest，跳过部署。
+      - name: Check configuration
+        id: cfg
         env:
-          WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
+          BLUE: ${{ secrets.PORTAINER_WEBHOOK_BLUE }}
+          GREEN: ${{ secrets.PORTAINER_WEBHOOK_GREEN }}
         run: |
-          if [ -z "$WEBHOOK_URL" ]; then
-            echo "::warning::没有配置 secret PORTAINER_WEBHOOK_URL，镜像已推送，但不会自动部署"
-            echo "triggered=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [ -n "$BLUE" ] && [ -n "$GREEN" ] && [ -n "$SITE_URL" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::没有配置 secret PORTAINER_WEBHOOK_BLUE / PORTAINER_WEBHOOK_GREEN 或变量 SITE_URL：已推送 :latest，跳过部署"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
-          curl -fsS -X POST --retry 3 --retry-all-errors --max-time 30 -o /dev/null -w "Portainer 返回 HTTP %{http_code}\n" "$WEBHOOK_URL"
-          echo "triggered=true" >> "$GITHUB_OUTPUT"
 
-      # 配了仓库变量 SITE_URL（如 https://town.xfuteam.com）才检查
-      - name: Check the site is healthy
-        if: steps.hook.outputs.triggered == 'true' && vars.SITE_URL != ''
+      - name: Redeploy blue
+        if: steps.cfg.outputs.ready == 'true'
         env:
-          SITE_URL: ${{ vars.SITE_URL }}
+          WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_BLUE }}
+        run: curl -fsS -X POST --max-time 300 -o /dev/null -w "Portainer 返回 HTTP %{http_code}\n" "$WEBHOOK_URL"
+
+      - name: Wait until blue serves the new version
+        if: steps.cfg.outputs.ready == 'true'
         run: |
-          sleep 20
-          for i in $(seq 1 18); do
-            if curl -fsS --max-time 10 "${SITE_URL%/}/api/v1/health"; then echo; exit 0; fi
-            echo "第 $i 次检查未通过，等待中…"
-            sleep 10
+          for i in $(seq 1 60); do
+            live=$(curl -fsS --max-time 10 "${SITE_URL%/}/api/v1/health" 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p' || true)
+            if [ "$live" = "$SHA" ]; then echo "线上已是 $SHA"; exit 0; fi
+            echo "第 $i 次检查：线上版本 ${live:-无响应}，等待中…"
+            sleep 5
           done
-          echo "::error::3 分钟内健康检查没有通过，请到 Portainer 查看容器状态和日志"
+          echo "::error::5 分钟内 blue 没有上线 $SHA。green 未改动，线上仍由旧版本服务。请到 Portainer 查看 token-town-blue 的日志"
           exit 1
+
+      - name: Redeploy green
+        if: steps.cfg.outputs.ready == 'true'
+        env:
+          WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_GREEN }}
+        run: curl -fsS -X POST --max-time 300 -o /dev/null -w "Portainer 返回 HTTP %{http_code}\n" "$WEBHOOK_URL"
+
+      - name: Final health check
+        if: steps.cfg.outputs.ready == 'true'
+        run: |
+          sleep 30
+          curl -fsS --max-time 10 "${SITE_URL%/}/api/v1/health"; echo
+          echo "green 是否健康请在 Portainer 确认（token-town-green 显示 healthy）"

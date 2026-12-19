@@ -80,7 +80,11 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn health() -> Json<Value> {
-    Json(json!({ "status": "ok", "rulesVersion": RULES_VERSION }))
+    Json(json!({
+        "status": "ok",
+        "rulesVersion": RULES_VERSION,
+        "version": crate::BUILD_VERSION,
+    }))
 }
 
 #[derive(Deserialize)]
