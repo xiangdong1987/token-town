@@ -31,7 +31,7 @@ pub struct Finding {
 }
 
 impl Finding {
-    fn pass(rule: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn pass(rule: &'static str, message: impl Into<String>) -> Self {
         Finding {
             rule,
             ok: true,
@@ -41,7 +41,7 @@ impl Finding {
         }
     }
 
-    fn fail(rule: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn fail(rule: &'static str, message: impl Into<String>) -> Self {
         Finding {
             rule,
             ok: false,
@@ -52,7 +52,11 @@ impl Finding {
     }
 
     /// 带明细的失败：`all` 是全部违规描述，只保留前 10 条。
-    fn fail_with(rule: &'static str, message: impl Into<String>, all: Vec<String>) -> Self {
+    pub(crate) fn fail_with(
+        rule: &'static str,
+        message: impl Into<String>,
+        all: Vec<String>,
+    ) -> Self {
         let total = all.len();
         let details = all.into_iter().take(MAX_DETAILS).collect();
         Finding {

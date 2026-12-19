@@ -1,17 +1,25 @@
 //! Token Town 玩家贡献素材的校验规则。
 //!
-//! 纯函数、不读文件、不联网：输入 PNG 字节，输出逐条规则的检查结果。
+//! 图片规则（`validate`）是纯函数：输入 PNG 字节，输出逐条规则的检查结果。
+//! 说明文件与 `contrib/` 目录检查（`load`、`check_all`）会读文件、调用 `git`，但不联网。
 
+mod catalog;
+mod git;
+mod meta;
 mod palette;
 mod rules;
 
+pub use catalog::{
+    CheckOptions, CheckResult, Entry, check_all, check_asset, load, results_to_json,
+};
+pub use meta::{License, Meta, parse_meta};
 pub use palette::PALETTE;
 pub use rules::{Finding, Image, Report, decode, validate};
 
 use std::str::FromStr;
 
 /// 素材种类，决定画布尺寸与适用规则。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AssetKind {
     Icon,
     Decor,
