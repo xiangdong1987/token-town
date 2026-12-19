@@ -1,6 +1,6 @@
 // 贡献素材目录由 pretest 以 crates/town-core/tests/fixtures/contrib 生成。
 import { afterEach, describe, expect, it } from 'vitest'
-import { CONTRIB_DECOR, CONTRIB_ICONS, bylineOf, contribOf, isContrib } from './contrib'
+import { CONTRIB_DECOR, CONTRIB_ICONS, bylineOf, decorOf, iconOf, isContrib } from './contrib'
 import { errorMessage } from './errors'
 import { setLocale } from './i18n'
 import { bylineText, fullLabel, iconLabel, infoSignFor, kindLabel } from './labels'
@@ -16,30 +16,32 @@ describe('目录', () => {
     expect(CONTRIB_DECOR.find((a) => a.id === 'test-old')?.retired).toBe(true)
     expect(CONTRIB_DECOR.find((a) => a.id === 'test-crate')?.retired).toBe(false)
   })
-  it('isContrib 看 c- 前缀；contribOf 只认目录里有的', () => {
+  it('isContrib 看 c- 前缀；decorOf / iconOf 只认各自目录里有的', () => {
     expect(isContrib('c-test-crate')).toBe(true)
     expect(isContrib('bench')).toBe(false)
-    expect(contribOf('c-test-crate')?.titleEn).toBe('Test Crate')
-    expect(contribOf('c-test-star')?.id).toBe('test-star')
-    expect(contribOf('c-from-future')).toBeUndefined()
-    expect(contribOf('bench')).toBeUndefined()
+    expect(decorOf('c-test-crate')?.titleEn).toBe('Test Crate')
+    expect(iconOf('c-test-star')?.id).toBe('test-star')
+    expect(iconOf('c-test-crate')).toBeUndefined()
+    expect(decorOf('c-test-star')).toBeUndefined()
+    expect(decorOf('c-from-future')).toBeUndefined()
+    expect(decorOf('bench')).toBeUndefined()
   })
 })
 
 describe('bylineOf', () => {
   it('内置返回 null，贡献素材返回 @作者', () => {
-    expect(bylineOf('bench')).toBeNull()
-    expect(bylineOf('coffee')).toBeNull()
-    expect(bylineOf('c-test-crate')).toBe('@fixture-bot')
-    expect(bylineOf('c-test-star')).toBe('@fixture-bot')
+    expect(bylineOf('bench', 'decor')).toBeNull()
+    expect(bylineOf('coffee', 'icon')).toBeNull()
+    expect(bylineOf('c-test-crate', 'decor')).toBe('@fixture-bot')
+    expect(bylineOf('c-test-star', 'icon')).toBe('@fixture-bot')
   })
   it('已下架的照样有署名', () => {
-    expect(bylineOf('c-test-old')).toBe('@fixture-bot')
-    expect(bylineOf('c-test-faded')).toBe('@fixture-bot')
+    expect(bylineOf('c-test-old', 'decor')).toBe('@fixture-bot')
+    expect(bylineOf('c-test-faded', 'icon')).toBe('@fixture-bot')
   })
   it('c-unknown 与目录里没有的返回 null', () => {
-    expect(bylineOf('c-unknown')).toBeNull()
-    expect(bylineOf('c-from-future')).toBeNull()
+    expect(bylineOf('c-unknown', 'decor')).toBeNull()
+    expect(bylineOf('c-from-future', 'decor')).toBeNull()
   })
 })
 

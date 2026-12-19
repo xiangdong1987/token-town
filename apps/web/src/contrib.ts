@@ -30,16 +30,11 @@ function find(list: ContribAsset[], name: string): ContribAsset | undefined {
 export const decorOf = (name: string): ContribAsset | undefined => find(CONTRIB_DECOR, name)
 export const iconOf = (name: string): ContribAsset | undefined => find(CONTRIB_ICONS, name)
 
-/** 目录里的贡献素材。装饰与图标共用 c-<id> 写法；不知道是哪一类时装饰优先，调用方知道时请用 decorOf / iconOf。 */
-export function contribOf(name: string): ContribAsset | undefined {
-  return decorOf(name) ?? iconOf(name)
-}
-
 /**
  * 署名文字 `@作者`；内置素材、c-unknown 与目录里没有的返回 null。
- * 只当文本显示，不当 HTML、不做链接。`scope` 指明名字是装饰还是图标（省略则两类都找）。
+ * 只当文本显示，不当 HTML、不做链接。装饰与图标共用 c-<id> 写法，`scope` 指明查哪一类。
  */
-export function bylineOf(name: string, scope?: 'decor' | 'icon'): string | null {
-  const asset = scope === 'decor' ? decorOf(name) : scope === 'icon' ? iconOf(name) : contribOf(name)
+export function bylineOf(name: string, scope: 'decor' | 'icon'): string | null {
+  const asset = scope === 'decor' ? decorOf(name) : iconOf(name)
   return asset ? `@${asset.author}` : null
 }

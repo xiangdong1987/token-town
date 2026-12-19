@@ -164,7 +164,9 @@ async fn admin_command(
 /// 给合并 PR 的作者发奖，结束进程：成功退出码 0，参数错误 2，其他失败 1。
 /// 只向 GitHub 读取公开的 PR 信息，不需要配置 GitHub 登录；`TOWN_GITHUB_TOKEN` 只放进请求头，从不打印。
 async fn award_command(state: &town_server::AppState, args: &[String]) -> ! {
-    use town_server::award::{self, DEFAULT_CONTRIB_REPO, fetch_pr, normalize_repo, parse_args};
+    use town_server::award::{
+        self, DEFAULT_CONTRIB_REPO, fetch_pr, normalize_repo, normalize_token, parse_args,
+    };
     let args = match parse_args(args) {
         Ok(a) => a,
         Err(usage) => {
@@ -177,7 +179,7 @@ async fn award_command(state: &town_server::AppState, args: &[String]) -> ! {
         eprintln!("TOWN_CONTRIB_REPO 须写成 owner/name，只含字母、数字和 . _ -");
         std::process::exit(1);
     };
-    let token = std::env::var("TOWN_GITHUB_TOKEN").ok();
+    let token = normalize_token(std::env::var("TOWN_GITHUB_TOKEN").ok());
     let api_base = std::env::var("TOWN_GITHUB_API_BASE")
         .ok()
         .filter(|v| !v.trim().is_empty())

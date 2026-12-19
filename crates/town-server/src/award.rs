@@ -106,6 +106,11 @@ impl From<sqlx::Error> for AwardError {
     }
 }
 
+/// `TOWN_GITHUB_TOKEN` 的值去掉首尾空白（复制粘贴常带换行）；空白或未设置都当作没有令牌。
+pub fn normalize_token(raw: Option<String>) -> Option<String> {
+    raw.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
+}
+
 /// 校验并规范化 `owner/name`：GitHub 合法字符，返回小写。不合法返回 None。
 pub fn normalize_repo(raw: &str) -> Option<String> {
     let (owner, name) = raw.split_once('/')?;
@@ -194,7 +199,7 @@ pub async fn fetch_pr(
         }
         _ => {
             return Err(AwardError::Github(format!(
-                "HTTP {status}，意外的回复（仓库改名或迁移时会重定向，请改 TOWN_CONTRIB_REPO）"
+                "HTTP {status}，意外的回复（仓库改名或迁移时会重定向；改 TOWN_CONTRIB_REPO 前先看运营手册「仓库改名」，否则同一 PR 可能重复发奖）"
             )));
         }
     }
@@ -447,6 +452,17 @@ mod tests {
             assert_eq!(normalize_repo(bad), None, "{bad}");
         }
         assert_eq!(normalize_repo(&format!("{}/x", "a".repeat(40))), None);
+    }
+
+    #[test]
+    fn github_token_is_trimmed_and_blank_means_unset() {
+        assert_eq!(normalize_token(None), None);
+        assert_eq!(normalize_token(Some(String::new())), None);
+        assert_eq!(normalize_token(Some("  \n".into())), None);
+        assert_eq!(
+            normalize_token(Some(" ghp_abc\n".into())).as_deref(),
+            Some("ghp_abc")
+        );
     }
 
     #[test]
