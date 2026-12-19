@@ -71,11 +71,21 @@ impl TownClient {
     pub fn new(server: &str, token: Arc<dyn TokenSource>) -> ClientResult<Self> {
         let base = check_server(server).map_err(ClientError::Config)?;
         install_tls_provider();
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .timeout(TIMEOUT)
             // 不跟随重定向：Bearer 令牌只发给配置的服务器。
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("town-mcp/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("town-mcp/", env!("CARGO_PKG_VERSION")));
+        // 本机回环地址不走系统代理（HTTP_PROXY / ALL_PROXY）：http 明文令牌只能留在本机。
+        // 远程 MCP 回调 127.0.0.1 时尤其要紧（T10）。
+        let host = reqwest::Url::parse(&base)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        if is_loopback(&host) {
+            builder = builder.no_proxy();
+        }
+        let http = builder
             .build()
             .map_err(|e| ClientError::Config(format!("HTTP 客户端初始化失败：{e}")))?;
         Ok(TownClient { http, base, token })

@@ -209,7 +209,6 @@ async fn mcp_accepts_public_host() {
         ],
     )
     .await;
-    assert!(status != 403 && status != 421, "{status}: {body}");
     assert_eq!(status, 200, "{body}");
     // 401 里的资源元数据地址由对外地址推出。
     let (status, headers, _) = post(&served.base, &[("Host", "town.example.com")]).await;
@@ -348,6 +347,19 @@ async fn mcp_read_token_cannot_propose() {
     .await;
     assert!(is_error, "{text}");
     // 范围检查只在 REST 里做一处：服务器的错误码原样返回（与本地 town-mcp 相同）。
+    assert_eq!(body["error"]["code"], "AGENT_SCOPE", "{text}");
+    let (is_error, body, text) = call_tool(
+        &mcp,
+        "propose_actions",
+        json!({
+            "islandId": 1,
+            "expectedVersion": 1,
+            "maxSpend": 100,
+            "actions": [{"type": "build", "kind": "home", "x": 6, "y": 9}],
+        }),
+    )
+    .await;
+    assert!(is_error, "{text}");
     assert_eq!(body["error"]["code"], "AGENT_SCOPE", "{text}");
     mcp.cancel().await.unwrap();
     cleanup_served(served).await;
