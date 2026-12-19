@@ -17,6 +17,7 @@ use futures_util::stream::{self, Stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
+use town_core::contrib::DecorRef;
 use town_core::island::{Action, EventPayload, IslandState};
 use town_core::{Kind, RULES_VERSION};
 
@@ -297,7 +298,13 @@ async fn get_island(
         .fetch_one(&mut *conn)
         .await?;
     let Some(n) = q.at_seq else {
-        let shop = shop_json(&island.state, island.listing_row);
+        let mut shop = shop_json(&island.state, island.listing_row);
+        // 商品图标按库里原文给出：本版不认识的贡献图标也原样显示，不露出内存里的替身。
+        if let (Some(shop), Some(icon)) = (shop.as_mut(), &island.listing_icon)
+            && shop["listing"].is_object()
+        {
+            shop["listing"]["icon"] = json!(icon);
+        }
         return Ok(Json(island_json(
             &island,
             &owner,
@@ -374,8 +381,9 @@ fn island_json(
 ) -> Value {
     let terrain: Vec<String> = state.terrain.to_text().lines().map(str::to_owned).collect();
     let mut prices = json!({ "restockUnit": town_core::RESTOCK_UNIT_COST });
-    for kind in Kind::ALL {
-        prices[commands::kind_str(kind)] = json!(kind.cost());
+    let contrib = DecorRef::all().map(Kind::Contrib);
+    for kind in Kind::ALL.into_iter().chain(contrib) {
+        prices[kind.as_str()] = json!(kind.cost());
     }
     json!({
         "id": island.id,
