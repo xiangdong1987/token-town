@@ -60,6 +60,10 @@ web-dev:
 invite n="2":
     cargo run -p town-server -- invite {{n}}
 
+# 为玩家生成一次性登录链接（15 分钟内有效）：just login-link 3
+login-link id:
+    cargo run -p town-server -- login-link {{id}}
+
 # 运营屏蔽或恢复一条留言 / 手记：just moderate hide 12
 moderate action id:
     cargo run -p town-server -- moderate {{action}} {{id}}

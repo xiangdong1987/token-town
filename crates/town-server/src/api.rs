@@ -20,6 +20,7 @@ use tokio::sync::broadcast::error::RecvError;
 use town_core::island::{Action, EventPayload, IslandState};
 use town_core::{Kind, RULES_VERSION};
 
+use crate::accounts;
 use crate::agent::{self, NoAgent, Reader, Session};
 use crate::auth::{self, Player};
 use crate::commands::{self, load_island};
@@ -42,6 +43,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/invites/redeem", post(redeem))
+        .route("/api/v1/auth/providers", get(providers))
+        .route("/api/v1/login-links/redeem", post(redeem_login_link))
         .route("/api/v1/logout", post(logout))
         .route("/api/v1/me", get(me))
         .route("/api/v1/me/summary", get(summary))
@@ -93,6 +96,28 @@ async fn redeem(
     Ok((jar.add(cookie), Json(me)))
 }
 
+/// 本服启用的登录方式；未登录也可查询，网页据此决定是否显示 GitHub 入口。
+async fn providers(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({ "github": state.github.is_some() }))
+}
+
+#[derive(Deserialize)]
+struct LoginLinkBody {
+    token: String,
+}
+
+/// 兑换运营发的一次性登录链接，成功则签发会话。
+async fn redeem_login_link(
+    State(state): State<AppState>,
+    _: NoAgent,
+    jar: CookieJar,
+    Json(body): Json<LoginLinkBody>,
+) -> ApiResult<(CookieJar, Json<Value>)> {
+    let (player, cookie) = accounts::redeem_login_link(&state.pool, &body.token).await?;
+    let me = me_json(&state, &player).await?;
+    Ok((jar.add(cookie), Json(me)))
+}
+
 async fn logout(
     State(state): State<AppState>,
     _: NoAgent,
@@ -122,8 +147,10 @@ async fn me_json(state: &AppState, player: &Player) -> ApiResult<Value> {
     .fetch_one(&state.pool)
     .await?;
     let today = town_core::world_day(epoch, now);
+    let github = accounts::github_login(&state.pool, player.id).await?;
     Ok(json!({
         "player": { "id": player.id, "nickname": player.nickname },
+        "github": github.map(|login| json!({ "login": login })),
         "worldDay": today,
         "member": member.map(|(balance, island_id, last_claim)| json!({
             "balance": balance,

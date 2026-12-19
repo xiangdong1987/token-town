@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::AppState;
 use crate::error::{ApiError, ApiResult};
@@ -94,6 +94,22 @@ pub async fn redeem(
         .bind(invite_id)
         .execute(&mut *tx)
         .await?;
+    let cookie = issue_session(&mut tx, player_id).await?;
+    tx.commit().await?;
+    Ok((
+        Player {
+            id: player_id,
+            nickname,
+        },
+        cookie,
+    ))
+}
+
+/// 为玩家新建一个 30 天的会话，返回会话 cookie。可在调用方的事务里执行，随事务一起提交或回滚。
+pub async fn issue_session(
+    conn: &mut PgConnection,
+    player_id: i64,
+) -> Result<Cookie<'static>, sqlx::Error> {
     let token = random_token();
     sqlx::query(
         "INSERT INTO sessions (player_id, token_hash, expires_at)
@@ -102,16 +118,9 @@ pub async fn redeem(
     .bind(player_id)
     .bind(digest(&token))
     .bind(SESSION_DAYS)
-    .execute(&mut *tx)
+    .execute(conn)
     .await?;
-    tx.commit().await?;
-    Ok((
-        Player {
-            id: player_id,
-            nickname,
-        },
-        session_cookie(token),
-    ))
+    Ok(session_cookie(token))
 }
 
 fn session_cookie(token: String) -> Cookie<'static> {

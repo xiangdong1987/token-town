@@ -1,5 +1,6 @@
 //! Token Town 权威服务端：身份、授权、HTTP 接口、数据库事务。规则全部来自 town-core。
 
+pub mod accounts;
 mod agent;
 mod api;
 mod auth;
@@ -15,6 +16,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::broadcast;
 
+pub use accounts::GithubConfig;
 pub use auth::create_invites;
 pub use content::moderate;
 
@@ -57,6 +59,8 @@ pub struct AppState {
     pub map_seed: i64,
     /// 岛版本与提案状态变化通知；只在事务提交成功后发送。
     pub events: broadcast::Sender<Notice>,
+    /// GitHub 登录配置；None 表示未启用，所有 GitHub 入口隐藏。由 main 从环境变量设置。
+    pub github: Option<GithubConfig>,
 }
 
 pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
@@ -83,6 +87,7 @@ pub async fn prepare(pool: PgPool, map_seed: i64) -> Result<AppState, sqlx::Erro
         world_id,
         map_seed,
         events: broadcast::channel(EVENTS_CAPACITY).0,
+        github: None,
     })
 }
 
@@ -119,6 +124,7 @@ mod tests {
             world_id: 1,
             map_seed: 1,
             events: broadcast::channel(1).0,
+            github: None,
         };
         let response = app(state, None)
             .oneshot(Request::get("/api/v1/health").body(Body::empty()).unwrap())
