@@ -16,7 +16,7 @@ const buildings = [
   at('greenhouse', 20, 17), at('lamp', 16, 19), at('tree', 11, 18),
   at('gazebo', 16, 21), at('well', 18, 19), at('barn', 20, 14),
   at('tree', 11, 15), at('tree', 19, 12), at('tree', 21, 16), at('tree', 22, 14),
-  at('lamp', 19, 16), at('planter', 13, 19),
+  at('lamp', 19, 16), at('planter', 13, 19), at('launchpad', 18, 16),
 ]
 const terrain = Array.from({ length: 32 }, (_, y) => Array.from({ length: 32 }, (_, x) => {
   const u = x - y, v = x + y - 32

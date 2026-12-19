@@ -61,10 +61,11 @@ pub enum Kind {
     Fishstall,
     Fishcrate,
     Lifebuoy,
+    Launchpad,
 }
 
 impl Kind {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Home,
         Self::Tree,
         Self::Shop,
@@ -90,6 +91,7 @@ impl Kind {
         Self::Fishstall,
         Self::Fishcrate,
         Self::Lifebuoy,
+        Self::Launchpad,
     ];
 
     /// 建造价格（游戏设计 §4）。
@@ -109,7 +111,7 @@ impl Kind {
             | Kind::Mushrooms
             | Kind::Fishcrate
             | Kind::Lifebuoy => 5,
-            Kind::Shop => 30,
+            Kind::Shop | Kind::Launchpad => 30,
             Kind::Windmill
             | Kind::Barn
             | Kind::Greenhouse
@@ -137,7 +139,8 @@ impl Kind {
             | Kind::Fruitstall
             | Kind::Lighthouse
             | Kind::Boathouse
-            | Kind::Fishstall => 1,
+            | Kind::Fishstall
+            | Kind::Launchpad => 1,
             Kind::Tree
             | Kind::Well
             | Kind::Gazebo

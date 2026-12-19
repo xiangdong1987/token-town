@@ -527,6 +527,7 @@ pub(crate) fn kind_str(kind: Kind) -> &'static str {
         Kind::Fishstall => "fishstall",
         Kind::Fishcrate => "fishcrate",
         Kind::Lifebuoy => "lifebuoy",
+        Kind::Launchpad => "launchpad",
     }
 }
 

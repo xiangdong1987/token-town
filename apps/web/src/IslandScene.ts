@@ -10,6 +10,7 @@ import { HARBOR_ART, moorings } from './harbor'
 import { ResidentLayer } from './ResidentLayer'
 import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
+import { rocketOffset, rocketPose } from './rocket'
 import { SPRITE_ANCHOR, SPRITE_KINDS, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
 
@@ -43,6 +44,8 @@ export class IslandScene extends Phaser.Scene {
   private boats: { image: Phaser.GameObjects.Image; y: number }[] = []
   private accents: { kind: Kind; g: Phaser.GameObjects.Graphics }[] = []
   private sprites: Phaser.GameObjects.Image[] = []
+  /** 发射台上的火箭：image 是箭体，g 画尾焰与烟；(x, y) 是箭体立在台上时的位置 */
+  private rockets: { image: Phaser.GameObjects.Image; g: Phaser.GameObjects.Graphics; x: number; y: number; depth: number; offset: number }[] = []
   /** 成功加载的建筑贴图键；加载失败的种类回退到代码绘制 */
   private loadedSprites = new Set<string>()
   private hover: { x: number; y: number } | null = null
@@ -59,6 +62,7 @@ export class IslandScene extends Phaser.Scene {
 
   preload() {
     for (const art of HARBOR_ART) this.load.image(art, `/assets/sprites/${art}.png`)
+    this.load.image('rocket', '/assets/sprites/rocket.png')
     for (const role of RESIDENTS) this.load.image(`person-${role}`, `/assets/people/${role}.png`)
     for (const k of SPRITE_KINDS) this.load.image(`sprite-${k}`, spriteUrl(k))
     // 失败的文件不会进入纹理表，下面 create 里据此得到已加载集合
@@ -157,6 +161,34 @@ export class IslandScene extends Phaser.Scene {
       for (const { image, y } of this.boats) {
         image.y = y + Math.round(1.3 * Math.sin(time / 650 + image.x / 40))
       }
+      for (const r of this.rockets) {
+        const pose = rocketPose(time, r.offset)
+        const x = r.x + pose.shake
+        const y = r.y - pose.lift
+        r.image.setPosition(x, y).setAlpha(pose.alpha).setDepth(pose.lift ? 4000 : r.depth)
+        r.g.clear().setDepth(pose.lift ? 4000.1 : r.depth + 0.1)
+        if (pose.flame > 0 && pose.alpha > 0) {
+          // 尾焰：外橙内黄，长度随强度并逐帧闪动
+          const len = Math.round(pose.flame * (5 + (Math.floor(time / 70) % 3)))
+          r.g.fillStyle(0xff8a2a, pose.alpha).fillRect(x - 2, y - 1, 4, len)
+          r.g.fillStyle(0xffe27a, pose.alpha).fillRect(x - 1, y - 1, 2, Math.max(1, len - 2))
+        }
+        if (pose.smoke > 0) {
+          // 发射台上的烟：向两侧铺开、慢慢变淡
+          const spread = pose.phase === 'landed' || pose.phase === 'ascent' ? 1 - pose.smoke : pose.smoke
+          const w = Math.round(3 + spread * 7)
+          const puff = Math.floor(time / 140) % 2
+          r.g.fillStyle(0xf3efe6, 0.85 * pose.smoke)
+            .fillRect(r.x - w - 2, r.y - 3 - puff, 4, 3)
+            .fillRect(r.x + w - 2, r.y - 3 + puff - 1, 4, 3)
+          r.g.fillStyle(0xcfc9be, 0.7 * pose.smoke)
+            .fillRect(r.x - w + 1, r.y - 1, 3, 2)
+            .fillRect(r.x + w - 4, r.y - 1, 3, 2)
+        } else if (pose.phase === 'idle' && Math.floor((time + r.offset) / 400) % 9 === 0) {
+          // 待命：底部偶尔冒一点白汽
+          r.g.fillStyle(0xf3efe6, 0.7).fillRect(r.x + 3, r.y - 4, 2, 2)
+        }
+      }
       for (const { kind, g } of this.accents) {
         g.clear()
         if (kind === 'lighthouse') {
@@ -222,6 +254,8 @@ export class IslandScene extends Phaser.Scene {
     })
     this.accents.forEach(a => a.g.destroy())
     this.accents = []
+    this.rockets.forEach(r => r.g.destroy())
+    this.rockets = []
     const all = [
       ...this.view.buildings.map((b) => ({ b, alpha: 1 })),
       ...this.view.draft.map((b) => ({ b, alpha: 0.5 })),
@@ -241,6 +275,16 @@ export class IslandScene extends Phaser.Scene {
         if (tone) img.setTint(tint[tone])
         img.setDepth(10 + b.x + b.y)
         this.sprites.push(img)
+        if (b.kind === 'launchpad' && this.textures.exists('rocket')) {
+          // 箭体是单独一张图，立在发射台中心；回放或草稿时静止不动
+          const rocket = this.add.image(px + 1, py + 1, 'rocket').setOrigin(0.5, 1).setAlpha(alpha).setDepth(img.depth + 0.05)
+          if (tone) rocket.setTint(tint[tone])
+          this.sprites.push(rocket)
+          if (alpha === 1) {
+            const g = this.add.graphics().setDepth(rocket.depth + 0.1)
+            this.rockets.push({ image: rocket, g, x: px + 1, y: py + 1, depth: rocket.depth, offset: rocketOffset(b.x, b.y) })
+          }
+        }
         if (alpha === 1 && (b.kind === 'maple' || b.kind === 'fountain' || b.kind === 'lighthouse')) {
           const g = this.add.graphics().setPosition(px, py).setDepth(img.depth + 0.1)
           this.accents.push({ kind: b.kind, g })

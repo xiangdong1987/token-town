@@ -18,6 +18,13 @@ export function paintBuilding(p: Painter, kind: Kind, cx: number, top: number): 
     f(0xcb864a); p.rect(cx - 6, top, 12, 2)
     f(0x243137); p.rect(cx - 4, top - 6, 8, 6)
     f(0x74e9aa); p.rect(cx - 3, top - 5, 5, 1); p.rect(cx - 3, top - 3, 3, 1)
+  } else if (kind === 'launchpad') {
+    f(0x807a74); p.rect(cx - 7, top + 3, 14, 2)
+    f(0xbebab0); p.rect(cx - 7, top + 1, 14, 2)
+    f(0xc43e30); p.rect(cx - 6, top - 12, 2, 13); p.rect(cx - 4, top - 8, 2, 1)
+    f(0xf4f0e6); p.rect(cx - 1, top - 10, 3, 11)
+    f(0xd64234); p.rect(cx - 1, top - 13, 3, 3); p.rect(cx - 2, top - 2, 1, 3); p.rect(cx + 2, top - 2, 1, 3)
+    f(0x54aade); p.rect(cx, top - 8, 1, 2)
   } else if (kind === 'lamp' || kind === 'mailbox' || kind === 'signpost') {
     f(0x482d25); p.rect(cx - 1, top - 7, 2, 12); p.rect(cx - 3, top + 4, 6, 2)
     p.rect(cx - 3, top - 8, 6, 6)

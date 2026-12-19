@@ -12,7 +12,7 @@
 ## 不做
 
 - 不做点击发射、不做发射记录进岛史、不做发射相关的经济（收益、花费）。
-- 不用任何真实公司的名字、标志或涂装。火箭是通用的白色像素火箭。
+- 不用任何真实公司的名字或标志。火箭是黑色箭体（黑色隔热瓦配一道不锈钢高光、前后襟翼），不带任何文字和标志。
 - 服务器不参与动画：发射纯粹是网页上的表现。
 
 ## 做坏了的样子
@@ -57,8 +57,8 @@
 ## 素材
 
 - `apps/web/public/assets/sprites/launchpad.png`，32×48，发射台加塔架，锚点与同类建筑一致。
-- `apps/web/public/assets/sprites/rocket.png`，火箭本体，透明底。
-- 用 PixelLab 生成，风格对齐现有贴图；在 `assets/ASSETS.md` 登记来源。
+- `apps/web/public/assets/sprites/rocket.png`，16×29，火箭本体，透明底。
+- 用脚本逐像素手绘（`assets/launchpad-sprites.py`）。试过 PixelLab，32×48 下细节糊成一团，而且发射台和火箭要分成两张且像素对齐，手绘更可控；在 `assets/ASSETS.md` 登记来源。
 - 贴图加载失败时走 `buildingArt` 的代码绘制（画一个简化的发射台和火箭，不动）。
 
 ## 需要改的地方
