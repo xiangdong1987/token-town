@@ -44,7 +44,22 @@ export function drawVisit(w: Walker, g: Graphics) {
     const t = Math.min(1, elapsed / approachMs, remaining / approachMs)
     const leaving = remaining < approachMs
     depth = 10 + target.x + target.y + 0.9
-    if (target.kind === 'desk') {
+    if (target.kind === 'fishstall') {
+      const dir = flip ? -1 : 1
+      sx += dir * 4 * t
+      sy -= 2 * t
+      if (t === 1) {
+        const fx = sx + dir * 6
+        const fy = sy - 9 - Math.round(2 * Math.sin(elapsed / 340))
+        g.fillStyle(0x244764).fillRect(fx - 4, fy - 2, 8, 4).fillRect(fx - 6, fy - 2, 2, 4)
+        g.fillStyle(0x80cbea).fillRect(fx - 3, fy - 1, 6, 2)
+        g.fillStyle(0xfff0cc).fillRect(fx - 2, fy + 1, 5, 1)
+        g.fillStyle(0x292137).fillRect(fx + 2, fy - 1, 1, 1)
+        if (elapsed % 900 < 400) {
+          g.fillStyle(0xfff4b0).fillRect(fx + 3, fy - 5, 3, 1).fillRect(fx + 4, fy - 6, 1, 3)
+        }
+      }
+    } else if (target.kind === 'desk') {
       // 固定在显示器右下方，双手与键盘对齐，离座时原路退回。
       sx += (center.sx + 8 - sx) * t
       sy += (center.sy + 7 - sy) * t

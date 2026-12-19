@@ -54,10 +54,15 @@ pub enum Kind {
     Maple,
     Signpost,
     Mushrooms,
+    Lighthouse,
+    Boathouse,
+    Fishstall,
+    Fishcrate,
+    Lifebuoy,
 }
 
 impl Kind {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 25] = [
         Self::Home,
         Self::Tree,
         Self::Shop,
@@ -78,6 +83,11 @@ impl Kind {
         Self::Maple,
         Self::Signpost,
         Self::Mushrooms,
+        Self::Lighthouse,
+        Self::Boathouse,
+        Self::Fishstall,
+        Self::Fishcrate,
+        Self::Lifebuoy,
     ];
 
     /// 建造价格（游戏设计 §4）。
@@ -94,7 +104,9 @@ impl Kind {
             | Kind::Mailbox
             | Kind::Maple
             | Kind::Signpost
-            | Kind::Mushrooms => 5,
+            | Kind::Mushrooms
+            | Kind::Fishcrate
+            | Kind::Lifebuoy => 5,
             Kind::Shop => 30,
             Kind::Windmill
             | Kind::Barn
@@ -102,7 +114,10 @@ impl Kind {
             | Kind::Clocktower
             | Kind::Studio
             | Kind::Fountain
-            | Kind::Fruitstall => 10,
+            | Kind::Fruitstall
+            | Kind::Lighthouse
+            | Kind::Boathouse
+            | Kind::Fishstall => 10,
         }
     }
 
@@ -117,7 +132,10 @@ impl Kind {
             | Kind::Clocktower
             | Kind::Studio
             | Kind::Fountain
-            | Kind::Fruitstall => 1,
+            | Kind::Fruitstall
+            | Kind::Lighthouse
+            | Kind::Boathouse
+            | Kind::Fishstall => 1,
             Kind::Tree
             | Kind::Well
             | Kind::Gazebo
@@ -128,7 +146,9 @@ impl Kind {
             | Kind::Mailbox
             | Kind::Maple
             | Kind::Signpost
-            | Kind::Mushrooms => 5,
+            | Kind::Mushrooms
+            | Kind::Fishcrate
+            | Kind::Lifebuoy => 5,
         }
     }
 }
