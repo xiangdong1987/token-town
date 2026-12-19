@@ -433,6 +433,7 @@ async fn authorize_accepts_other_loopback_port() {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers["cache-control"], "no-store");
     assert_eq!(r.body["clientName"], "测试客户端");
     assert_eq!(r.body["redirectHost"], "localhost");
     assert_eq!(r.body["nickname"], "阿木");
@@ -563,6 +564,7 @@ async fn consent_allow_issues_code_and_deny_returns_access_denied() {
     let p = params(&client, "http://localhost:5678/callback", Some("a b&c=d"));
     let r = consent(&env, &cookie, p.clone(), "read", "deny").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers["cache-control"], "no-store");
     let to = r.body["redirect"].as_str().unwrap();
     assert!(to.starts_with("http://localhost:5678/callback?"), "{to}");
     assert_eq!(url_param(to, "error").unwrap(), "access_denied");
@@ -572,6 +574,7 @@ async fn consent_allow_issues_code_and_deny_returns_access_denied() {
 
     let r = consent(&env, &cookie, p, "propose", "allow").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers["cache-control"], "no-store");
     let to = r.body["redirect"].as_str().unwrap();
     assert!(to.starts_with("http://localhost:5678/callback?"), "{to}");
     let code = url_param(to, "code").unwrap();
@@ -613,6 +616,19 @@ async fn consent_allow_issues_code_and_deny_returns_access_denied() {
     )
     .await;
     assert!(url_param(r.body["redirect"].as_str().unwrap(), "state").is_none());
+    // 带了空的 state 也原样带回。
+    let r = consent(
+        &env,
+        &cookie,
+        params(&client, REDIRECT, Some("")),
+        "read",
+        "deny",
+    )
+    .await;
+    assert_eq!(
+        url_param(r.body["redirect"].as_str().unwrap(), "state").as_deref(),
+        Some("")
+    );
     // 非法 scope / decision。
     let r = consent(
         &env,
@@ -760,9 +776,721 @@ async fn authorize_page_forbids_framing() {
     assert_eq!(h["x-frame-options"], "DENY");
     assert_eq!(h["content-security-policy"], "frame-ancestors 'none'");
     assert_eq!(h["referrer-policy"], "no-referrer");
+    let res = get("/oauth/authorize/").await.unwrap();
+    assert_eq!(res.headers()["x-frame-options"], "DENY");
     // 其他页面不加。
     let res = get("/island/1").await.unwrap();
     assert!(res.headers().get("x-frame-options").is_none());
     std::fs::remove_dir_all(dir).unwrap();
+    cleanup(env).await;
+}
+
+// ---------- 令牌端点、刷新轮换、撤销 ----------
+
+/// 一对 verifier 与它的 S256 challenge（`BASE64URL-无填充(SHA256(verifier))`）。
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r-wW1gFWFbEjXk";
+const VERIFIER_CHALLENGE: &str = "QPAXzUvXt1M6PoSPvd3zVqWIFgAkexF2Go_rBSZvfmg";
+
+/// 走授权确认接口拿一个授权码，返回（授权码, verifier）。`extra` 合并进请求参数。
+async fn authorize_with(
+    env: &Env,
+    cookie: &str,
+    client: &str,
+    scope: &str,
+    extra: serde_json::Value,
+) -> (String, String) {
+    let mut p = params(client, REDIRECT, None);
+    p["code_challenge"] = json!(VERIFIER_CHALLENGE);
+    for (k, v) in extra.as_object().unwrap() {
+        p[k] = v.clone();
+    }
+    let r = consent(env, cookie, p, scope, "allow").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let to = r.body["redirect"].as_str().unwrap();
+    (url_param(to, "code").unwrap(), VERIFIER.to_owned())
+}
+
+async fn authorize_code(env: &Env, cookie: &str, client: &str, scope: &str) -> (String, String) {
+    authorize_with(env, cookie, client, scope, json!({})).await
+}
+
+async fn exchange_with(env: &Env, pairs: &[(&str, &str)]) -> Reply {
+    let mut all = vec![("grant_type", "authorization_code")];
+    all.extend_from_slice(pairs);
+    form(env, "/oauth/token", &all).await
+}
+
+async fn exchange(env: &Env, code: &str, client: &str, verifier: &str) -> Reply {
+    exchange_with(
+        env,
+        &[
+            ("code", code),
+            ("redirect_uri", REDIRECT),
+            ("client_id", client),
+            ("code_verifier", verifier),
+        ],
+    )
+    .await
+}
+
+async fn refresh(env: &Env, token: &str, client: &str) -> Reply {
+    form(
+        env,
+        "/oauth/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", token),
+            ("client_id", client),
+        ],
+    )
+    .await
+}
+
+/// 授权并换到令牌，返回令牌响应体。
+async fn connect(env: &Env, cookie: &str, client: &str, scope: &str) -> serde_json::Value {
+    let (code, verifier) = authorize_code(env, cookie, client, scope).await;
+    let r = exchange(env, &code, client, &verifier).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body
+}
+
+fn tok(body: &serde_json::Value, key: &str) -> String {
+    body[key]
+        .as_str()
+        .unwrap_or_else(|| panic!("{key}: {body}"))
+        .to_owned()
+}
+
+/// 用访问令牌调 GET /api/v1/me，返回状态码。
+async fn me_status(env: &Env, access: &str) -> StatusCode {
+    call_auth(
+        &env.app,
+        Method::GET,
+        "/api/v1/me",
+        &format!("Bearer {access}"),
+        None,
+        None,
+    )
+    .await
+    .status
+}
+
+fn assert_grant_error(r: &Reply, error: &str) {
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.body["error"], error, "{}", r.body);
+    assert!(r.body["error_description"].is_string(), "{}", r.body);
+    assert_eq!(r.headers["cache-control"], "no-store");
+}
+
+async fn grant_items(env: &Env, cookie: &str) -> Vec<serde_json::Value> {
+    let r = call(
+        &env.app,
+        Method::GET,
+        "/api/v1/agent-grants",
+        Some(cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body["items"].as_array().unwrap().clone()
+}
+
+async fn grant_id_of(env: &Env, access: &str) -> i64 {
+    sqlx::query_scalar("SELECT id FROM agent_grants WHERE token_hash = $1")
+        .bind(Sha256::digest(access.as_bytes()).to_vec())
+        .fetch_one(&env.pool)
+        .await
+        .unwrap()
+}
+
+async fn oauth_grant_count(env: &Env) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM agent_grants WHERE kind = 'oauth'")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn code_exchange_yields_working_token() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let (code, verifier) = authorize_code(&env, &cookie, &client, "propose").await;
+    let r = exchange(&env, &code, &client, &verifier).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers["cache-control"], "no-store");
+    let access = tok(&r.body, "access_token");
+    let refresh_token = tok(&r.body, "refresh_token");
+    assert!(access.starts_with("tt_") && access.len() == 67, "{access}");
+    assert!(
+        refresh_token.starts_with("ttr_") && refresh_token.len() == 68,
+        "{refresh_token}"
+    );
+    assert_eq!(r.body["token_type"], "Bearer");
+    assert_eq!(r.body["expires_in"], 86400);
+    assert_eq!(r.body["scope"], "propose offline_access");
+    assert_eq!(me_status(&env, &access).await, StatusCode::OK);
+    // 刷新令牌放进 Authorization 头不被接受。
+    assert_eq!(
+        me_status(&env, &refresh_token).await,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // 库里：oauth 行、30 天连接、只存摘要。
+    let (kind, label, scope, conn_days, refresh_ok): (String, String, String, f64, bool) =
+        sqlx::query_as(
+            "SELECT kind, label, scope,
+                    extract(epoch FROM connection_expires_at - created_at)::float8 / 86400,
+                    refresh_token_hash = $2
+             FROM agent_grants WHERE token_hash = $1",
+        )
+        .bind(Sha256::digest(access.as_bytes()).to_vec())
+        .bind(Sha256::digest(refresh_token.as_bytes()).to_vec())
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(kind, "oauth");
+    assert_eq!(label, "测试客户端");
+    assert_eq!(scope, "propose");
+    assert!((conn_days - 30.0).abs() < 1e-6, "{conn_days}");
+    assert!(refresh_ok);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn code_exchange_rejects_bad_inputs() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let other = register_client(&env, REDIRECT).await;
+
+    // 错的 verifier。
+    let (code, _) = authorize_code(&env, &cookie, &client, "read").await;
+    let r = exchange(&env, &code, &client, &"x".repeat(43)).await;
+    assert_grant_error(&r, "invalid_grant");
+    // 回调地址与授权时不同（回环换端口也不行：换码时逐字比较）。
+    let (code, verifier) = authorize_code(&env, &cookie, &client, "read").await;
+    let r = exchange_with(
+        &env,
+        &[
+            ("code", &code),
+            ("redirect_uri", "http://localhost:5678/callback"),
+            ("client_id", &client),
+            ("code_verifier", &verifier),
+        ],
+    )
+    .await;
+    assert_grant_error(&r, "invalid_grant");
+    // 换了 client_id。
+    let (code, verifier) = authorize_code(&env, &cookie, &client, "read").await;
+    let r = exchange(&env, &code, &other, &verifier).await;
+    assert_grant_error(&r, "invalid_grant");
+    // resource 与授权时不同。
+    let (code, verifier) = authorize_with(
+        &env,
+        &cookie,
+        &client,
+        "read",
+        json!({"resource": "http://127.0.0.1:8080/mcp"}),
+    )
+    .await;
+    let r = exchange_with(
+        &env,
+        &[
+            ("code", &code),
+            ("redirect_uri", REDIRECT),
+            ("client_id", &client),
+            ("code_verifier", &verifier),
+            ("resource", "http://127.0.0.1:8080"),
+        ],
+    )
+    .await;
+    assert_grant_error(&r, "invalid_grant");
+    // 过期的码。
+    let (code, verifier) = authorize_code(&env, &cookie, &client, "read").await;
+    sqlx::query("UPDATE oauth_codes SET expires_at = now() - interval '1 second'")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let r = exchange(&env, &code, &client, &verifier).await;
+    assert_grant_error(&r, "invalid_grant");
+    // 乱写的码。
+    let r = exchange(&env, &format!("ttc_{}", "0".repeat(64)), &client, VERIFIER).await;
+    assert_grant_error(&r, "invalid_grant");
+    assert_eq!(oauth_grant_count(&env).await, 0);
+
+    // 参数层面的错误。
+    let r = exchange(&env, "ttc_x", "nope", VERIFIER).await;
+    assert_grant_error(&r, "invalid_client");
+    let r = exchange_with(&env, &[("client_id", &client)]).await;
+    assert_grant_error(&r, "invalid_request");
+    let r = form(&env, "/oauth/token", &[("grant_type", "password")]).await;
+    assert_grant_error(&r, "unsupported_grant_type");
+    let r = form(&env, "/oauth/token", &[("client_id", &client)]).await;
+    assert_grant_error(&r, "invalid_request");
+
+    // resource 相同则可以换。
+    let (code, verifier) = authorize_with(
+        &env,
+        &cookie,
+        &client,
+        "read",
+        json!({"resource": "http://127.0.0.1:8080/mcp"}),
+    )
+    .await;
+    let r = exchange_with(
+        &env,
+        &[
+            ("code", &code),
+            ("redirect_uri", REDIRECT),
+            ("client_id", &client),
+            ("code_verifier", &verifier),
+            ("resource", "http://127.0.0.1:8080/mcp"),
+        ],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["scope"], "read offline_access");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn reused_code_revokes_connection() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let (code, verifier) = authorize_code(&env, &cookie, &client, "propose").await;
+    let first = exchange(&env, &code, &client, &verifier).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let access = tok(&first.body, "access_token");
+    assert_eq!(me_status(&env, &access).await, StatusCode::OK);
+    let again = exchange(&env, &code, &client, &verifier).await;
+    assert_grant_error(&again, "invalid_grant");
+    assert_eq!(me_status(&env, &access).await, StatusCode::UNAUTHORIZED);
+    let r = refresh(&env, &tok(&first.body, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn refresh_rotates_tokens() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t1 = connect(&env, &cookie, &client, "propose").await;
+    let old_access = tok(&t1, "access_token");
+    let id = grant_id_of(&env, &old_access).await;
+    let r = refresh(&env, &tok(&t1, "refresh_token"), &client).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers["cache-control"], "no-store");
+    assert_eq!(r.body["token_type"], "Bearer");
+    assert_eq!(r.body["expires_in"], 86400);
+    assert_eq!(r.body["scope"], "propose offline_access");
+    let new_access = tok(&r.body, "access_token");
+    let new_refresh = tok(&r.body, "refresh_token");
+    assert!(new_refresh.starts_with("ttr_"));
+    assert_ne!(new_refresh, tok(&t1, "refresh_token"));
+    assert_eq!(me_status(&env, &old_access).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(me_status(&env, &new_access).await, StatusCode::OK);
+    assert_eq!(grant_id_of(&env, &new_access).await, id);
+    let items = grant_items(&env, &cookie).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["id"], id);
+    // 新的刷新令牌继续可用。
+    let r = refresh(&env, &new_refresh, &client).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn refresh_within_grace_rotates_again() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t1 = connect(&env, &cookie, &client, "propose").await;
+    let r1 = refresh(&env, &tok(&t1, "refresh_token"), &client).await;
+    assert_eq!(r1.status, StatusCode::OK, "{}", r1.body);
+    // 客户端没收到 r1，立刻用旧刷新令牌重试。
+    let r2 = refresh(&env, &tok(&t1, "refresh_token"), &client).await;
+    assert_eq!(r2.status, StatusCode::OK, "{}", r2.body);
+    assert_eq!(
+        me_status(&env, &tok(&r1.body, "access_token")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        me_status(&env, &tok(&r2.body, "access_token")).await,
+        StatusCode::OK
+    );
+    // r1 的刷新令牌随之作废；r2 的可用。
+    let r = refresh(&env, &tok(&r1.body, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    let r = refresh(&env, &tok(&r2.body, "refresh_token"), &client).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn refresh_replay_after_grace_revokes() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    assert_eq!(settle(&env, &cookie, "settle").await.status, StatusCode::OK);
+    let island = me(&env, &cookie).await["member"]["islandId"].clone();
+    let client = register_client(&env, REDIRECT).await;
+    let t1 = connect(&env, &cookie, &client, "propose").await;
+    let r1 = refresh(&env, &tok(&t1, "refresh_token"), &client).await;
+    assert_eq!(r1.status, StatusCode::OK, "{}", r1.body);
+    let access = tok(&r1.body, "access_token");
+    let id = grant_id_of(&env, &access).await;
+    let p = call_auth(
+        &env.app,
+        Method::POST,
+        "/api/v1/proposals",
+        &format!("Bearer {access}"),
+        None,
+        Some(
+            json!({"kind": "apply", "islandId": island, "expectedVersion": 1,
+                    "maxSpend": 100, "actions": sample_actions()}),
+        ),
+    )
+    .await;
+    assert_eq!(p.status, StatusCode::OK, "{}", p.body);
+    assert_eq!(p.body["status"], "pending");
+
+    sqlx::query(
+        "UPDATE agent_grants SET refresh_rotated_at = now() - interval '61 seconds' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let r = refresh(&env, &tok(&t1, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    let revoked: bool =
+        sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM agent_grants WHERE id = $1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert!(revoked, "重放应撤销整条连接");
+    let status: String = sqlx::query_scalar("SELECT status FROM proposals WHERE id = $1")
+        .bind(p.body["id"].as_i64().unwrap())
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "revoked");
+    assert_eq!(me_status(&env, &access).await, StatusCode::UNAUTHORIZED);
+    let r = refresh(&env, &tok(&r1.body, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn refresh_rejected_after_connection_expiry() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t1 = connect(&env, &cookie, &client, "read").await;
+    sqlx::query(
+        "UPDATE agent_grants SET expires_at = now() - interval '2 seconds',
+                                 connection_expires_at = now() - interval '1 second'",
+    )
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let r = refresh(&env, &tok(&t1, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn refresh_rejected_after_player_revokes() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t1 = connect(&env, &cookie, &client, "read").await;
+    let id = grant_id_of(&env, &tok(&t1, "access_token")).await;
+    let r = call(
+        &env.app,
+        Method::POST,
+        &format!("/api/v1/agent-grants/{id}/revoke"),
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body["revokedAt"].is_string());
+    assert_eq!(r.body["kind"], "oauth");
+    let r = refresh(&env, &tok(&t1, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn refresh_rejected_for_other_client() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let other = register_client(&env, REDIRECT).await;
+    let t1 = connect(&env, &cookie, &client, "read").await;
+    let r = refresh(&env, &tok(&t1, "refresh_token"), &other).await;
+    assert_grant_error(&r, "invalid_grant");
+    let r = refresh(&env, &tok(&t1, "refresh_token"), "nope").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // 不影响本来的客户端。
+    let r = refresh(&env, &tok(&t1, "refresh_token"), &client).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // 缺参数 / 乱写的刷新令牌。
+    let r = form(
+        &env,
+        "/oauth/token",
+        &[("grant_type", "refresh_token"), ("client_id", &client)],
+    )
+    .await;
+    assert_grant_error(&r, "invalid_request");
+    let r = refresh(&env, "ttr_nope", &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn access_token_never_outlives_connection() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t1 = connect(&env, &cookie, &client, "read").await;
+    sqlx::query(
+        "UPDATE agent_grants SET expires_at = now() + interval '30 minutes',
+                                 connection_expires_at = now() + interval '1 hour'",
+    )
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let r = refresh(&env, &tok(&t1, "refresh_token"), &client).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let secs = r.body["expires_in"].as_i64().unwrap();
+    assert!((3500..=3600).contains(&secs), "{secs}");
+    let same: bool =
+        sqlx::query_scalar("SELECT expires_at = connection_expires_at FROM agent_grants")
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert!(same);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn reauthorize_same_client_replaces_old() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let first = connect(&env, &cookie, &client, "read").await;
+    let first_id = grant_id_of(&env, &tok(&first, "access_token")).await;
+    let second = connect(&env, &cookie, &client, "propose").await;
+    assert_eq!(
+        me_status(&env, &tok(&first, "access_token")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        me_status(&env, &tok(&second, "access_token")).await,
+        StatusCode::OK
+    );
+    let r = refresh(&env, &tok(&first, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+    let items = grant_items(&env, &cookie).await;
+    let live: Vec<_> = items
+        .iter()
+        .filter(|g| g["kind"] == "oauth" && g["revokedAt"].is_null())
+        .collect();
+    assert_eq!(live.len(), 1, "{items:?}");
+    assert_eq!(live[0]["scope"], "propose");
+    let old = items.iter().find(|g| g["id"] == first_id).unwrap();
+    assert!(old["revokedAt"].is_string(), "{old}");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn code_exchange_rechecks_connection_cap() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let player = me(&env, &cookie).await["player"]["id"].as_i64().unwrap();
+    let client = register_client(&env, REDIRECT).await;
+    // 先拿到授权码，之后别的客户端占满 10 条。
+    let (code, verifier) = authorize_code(&env, &cookie, &client, "read").await;
+    let world: i64 = sqlx::query_scalar("SELECT id FROM worlds LIMIT 1")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    for i in 0..10u8 {
+        let other = register_client(&env, &format!("https://c{i}.example/cb")).await;
+        sqlx::query(
+            "INSERT INTO agent_grants (world_id, player_id, scope, label, token_hash, expires_at,
+                                       kind, oauth_client_id, refresh_token_hash, connection_expires_at)
+             VALUES ($1, $2, 'read', 'o', $3, now() + interval '1 day', 'oauth',
+                     (SELECT id FROM oauth_clients WHERE client_id = $4), $5, now() + interval '30 days')",
+        )
+        .bind(world)
+        .bind(player)
+        .bind(vec![i; 32])
+        .bind(&other)
+        .bind(vec![i + 100; 32])
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    }
+    let r = exchange(&env, &code, &client, &verifier).await;
+    assert_grant_error(&r, "invalid_grant");
+    assert!(
+        r.body["error_description"]
+            .as_str()
+            .unwrap()
+            .contains("撤销"),
+        "{}",
+        r.body
+    );
+    assert_eq!(oauth_grant_count(&env).await, 10);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn revoke_endpoint_kills_connection() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+
+    // 用刷新令牌撤销。
+    let t = connect(&env, &cookie, &client, "read").await;
+    let r = form(
+        &env,
+        "/oauth/revoke",
+        &[
+            ("token", &tok(&t, "refresh_token")),
+            ("token_type_hint", "refresh_token"),
+        ],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.headers["cache-control"], "no-store");
+    assert_eq!(
+        me_status(&env, &tok(&t, "access_token")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let r = refresh(&env, &tok(&t, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+
+    // 用访问令牌撤销（提示写错也照样认）。
+    let t = connect(&env, &cookie, &client, "read").await;
+    let r = form(
+        &env,
+        "/oauth/revoke",
+        &[
+            ("token", &tok(&t, "access_token")),
+            ("token_type_hint", "refresh_token"),
+        ],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        me_status(&env, &tok(&t, "access_token")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let r = refresh(&env, &tok(&t, "refresh_token"), &client).await;
+    assert_grant_error(&r, "invalid_grant");
+
+    // 未知令牌也 200；缺 token 参数 400。
+    for junk in ["garbage", "ttr_00", &format!("tt_{}", "a".repeat(64))] {
+        let r = form(&env, "/oauth/revoke", &[("token", junk)]).await;
+        assert_eq!(r.status, StatusCode::OK, "{junk}: {}", r.body);
+    }
+    let r = form(&env, "/oauth/revoke", &[]).await;
+    assert_grant_error(&r, "invalid_request");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn grants_list_shows_oauth_connection() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let long_name = "很长的客户端名字".repeat(6);
+    let reg = register(
+        &env,
+        json!({"redirect_uris": [REDIRECT], "client_name": long_name}),
+    )
+    .await;
+    let client = reg.body["client_id"].as_str().unwrap().to_owned();
+    connect(&env, &cookie, &client, "propose").await;
+    let r = call(
+        &env.app,
+        Method::POST,
+        "/api/v1/agent-grants",
+        Some(&cookie),
+        None,
+        Some(json!({"scope": "read", "label": "手动"})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["kind"], "manual");
+    assert!(r.body["connectionExpiresAt"].is_null());
+
+    // 访问令牌过期但连接仍有效：仍算有效连接。
+    sqlx::query(
+        "UPDATE agent_grants SET expires_at = now() - interval '1 second' WHERE kind = 'oauth'",
+    )
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let items = grant_items(&env, &cookie).await;
+    assert_eq!(items.len(), 2, "{items:?}");
+    let manual = items.iter().find(|g| g["kind"] == "manual").unwrap();
+    assert!(manual["connectionExpiresAt"].is_null());
+    let oauth = items.iter().find(|g| g["kind"] == "oauth").unwrap();
+    assert_eq!(oauth["scope"], "propose");
+    assert_eq!(
+        oauth["label"],
+        long_name.chars().take(32).collect::<String>()
+    );
+    let exp = oauth["connectionExpiresAt"].as_str().unwrap();
+    assert!(exp.ends_with('Z') && exp.len() == 20, "{exp}");
+    assert!(oauth["revokedAt"].is_null());
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn read_scope_token_cannot_propose() {
+    let env = setup().await;
+    let cookie = join(&env, "阿木").await;
+    let client = register_client(&env, REDIRECT).await;
+    let t = connect(&env, &cookie, &client, "read").await;
+    assert_eq!(t["scope"], "read offline_access");
+    let access = tok(&t, "access_token");
+    assert_eq!(me_status(&env, &access).await, StatusCode::OK);
+    let r = call_auth(
+        &env.app,
+        Method::POST,
+        "/api/v1/proposals",
+        &format!("Bearer {access}"),
+        None,
+        Some(json!({"kind": "note", "islandId": 1, "aboutSeq": 1, "text": "x"})),
+    )
+    .await;
+    // 与现有 read 凭据相同（tests/m4.rs t06_proposals）：403 AGENT_SCOPE。
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert_eq!(r.body["code"], "AGENT_SCOPE");
     cleanup(env).await;
 }

@@ -160,7 +160,7 @@ async fn consent_page_headers(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let is_consent = req.uri().path() == "/oauth/authorize";
+    let is_consent = req.uri().path().starts_with("/oauth/authorize");
     let mut res = next.run(req).await;
     if is_consent {
         use axum::http::{HeaderValue, header};

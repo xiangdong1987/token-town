@@ -97,6 +97,7 @@ pub struct Reply {
     pub status: StatusCode,
     pub body: Value,
     pub cookie: Option<String>,
+    pub headers: axum::http::HeaderMap,
 }
 
 pub async fn call(
@@ -159,6 +160,7 @@ async fn send(
     .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
+    let headers = res.headers().clone();
     let cookie = res
         .headers()
         .get(header::SET_COOKIE)
@@ -173,6 +175,7 @@ async fn send(
         status,
         body,
         cookie,
+        headers,
     }
 }
 
@@ -210,6 +213,7 @@ pub async fn form(env: &Env, uri: &str, pairs: &[(&str, &str)]) -> Reply {
         .unwrap();
     let res = env.app.clone().oneshot(req).await.unwrap();
     let status = res.status();
+    let headers = res.headers().clone();
     let cookie = res
         .headers()
         .get(header::SET_COOKIE)
@@ -224,6 +228,7 @@ pub async fn form(env: &Env, uri: &str, pairs: &[(&str, &str)]) -> Reply {
         status,
         body,
         cookie,
+        headers,
     }
 }
 

@@ -1,11 +1,13 @@
-//! 远程 MCP 的 OAuth：授权服务器元数据（RFC 8414 / RFC 9728）与动态客户端注册（RFC 7591）。
+//! 远程 MCP 的 OAuth：授权服务器元数据（RFC 8414 / RFC 9728）、动态客户端注册（RFC 7591）、
+//! 授权确认、令牌端点（授权码换令牌、刷新轮换）与撤销（RFC 7009）。
 //!
 //! 这里的错误按 RFC 6749/7591 返回 `{error, error_description}`，不用游戏的 `{code, message}`。
 
+use axum::Form;
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::rejection::QueryRejection;
+use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -15,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
-use crate::agent::{Caller, current_caller};
+use crate::agent::{Caller, LABEL_MAX_CHARS, TOKEN_PREFIX, current_caller, revoke_connection};
 use crate::auth::{Player, digest, random_token};
 use crate::error::{ApiError, ApiResult};
 
@@ -30,9 +32,24 @@ const REDIRECT_URI_MAX_CHARS: usize = 2048;
 const CODE_TTL_MINUTES: i32 = 10;
 /// 每位玩家同时有效的 oauth 连接上限。
 const MAX_OAUTH_CONNECTIONS: i64 = 10;
+/// 访问令牌有效期（且不晚于连接到期）。
+const ACCESS_TTL_HOURS: i32 = 24;
+/// 连接有效期：从授权码换令牌时算起，不滑动。
+const CONNECTION_DAYS: i32 = 30;
+/// 刷新宽限：上一个刷新令牌在轮换后这么多秒内仍可再用一次（客户端没收到响应时重试）。
+const REFRESH_GRACE_SECS: f64 = 60.0;
+const REFRESH_PREFIX: &str = "ttr_";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/v1/oauth/authorize",
+            get(authorize_get).post(authorize_post),
+        )
+        .route("/oauth/token", post(token))
+        .route("/oauth/revoke", post(revoke))
+        // 以上响应都含授权码、令牌或玩家信息：一律不缓存（只作用于上面这些路由）。
+        .route_layer(axum::middleware::map_response(no_store))
         .route(
             "/.well-known/oauth-protected-resource",
             get(protected_resource),
@@ -46,10 +63,12 @@ pub(crate) fn routes() -> Router<AppState> {
             get(authorization_server),
         )
         .route("/oauth/register", post(register))
-        .route(
-            "/api/v1/oauth/authorize",
-            get(authorize_get).post(authorize_post),
-        )
+}
+
+async fn no_store(mut res: Response) -> Response {
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
 }
 
 /// OAuth 端点的错误响应：`{error, error_description}`，不缓存。
@@ -317,7 +336,7 @@ fn issuer(s: &AppState) -> &str {
     s.public_url.trim_end_matches('/')
 }
 
-/// 回调地址加上查询参数。`state` 为空时不带。
+/// 回调地址加上查询参数。请求里带了 `state`（哪怕是空串）就原样带回。
 fn redirect_with(
     base: &reqwest::Url,
     pairs: &[(&str, &str)],
@@ -330,7 +349,7 @@ fn redirect_with(
         for (k, v) in pairs {
             q.append_pair(k, v);
         }
-        if let Some(st) = state.filter(|st| !st.is_empty()) {
+        if let Some(st) = state {
             q.append_pair("state", st);
         }
         q.append_pair("iss", iss);
@@ -518,6 +537,393 @@ async fn authorize_post(
     Ok(Json(json!({ "redirect": redirect })))
 }
 
+// ---------- 令牌端点与撤销 ----------
+
+/// `POST /oauth/token` 的表单参数；多余参数忽略。
+#[derive(Deserialize)]
+struct TokenParams {
+    grant_type: Option<String>,
+    code: Option<String>,
+    redirect_uri: Option<String>,
+    client_id: Option<String>,
+    code_verifier: Option<String>,
+    resource: Option<String>,
+    refresh_token: Option<String>,
+}
+
+/// `POST /oauth/revoke` 的表单参数。`token_type_hint` 只是提示，两类令牌都会去找。
+#[derive(Deserialize)]
+struct RevokeParams {
+    token: Option<String>,
+}
+
+fn invalid_grant(description: &str) -> Response {
+    bad_request("invalid_grant", description)
+}
+
+fn server_error() -> Response {
+    oauth_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "server_error",
+        "服务暂时不可用，请稍后再试",
+    )
+}
+
+fn form_rejected() -> Response {
+    bad_request(
+        "invalid_request",
+        "请求体必须是 application/x-www-form-urlencoded 表单，且参数不能重复",
+    )
+}
+
+/// 新的访问令牌与刷新令牌（明文）。
+fn new_tokens() -> (String, String) {
+    (
+        format!("{TOKEN_PREFIX}{}", random_token()),
+        format!("{REFRESH_PREFIX}{}", random_token()),
+    )
+}
+
+fn token_response(access: &str, refresh: &str, expires_in: i64, scope: &str) -> Response {
+    Json(json!({
+        "access_token": access,
+        "token_type": "Bearer",
+        "expires_in": expires_in,
+        "refresh_token": refresh,
+        "scope": format!("{scope} offline_access"),
+    }))
+    .into_response()
+}
+
+/// PKCE S256：`BASE64URL-无填充(SHA256(verifier))`。
+fn s256(verifier: &str) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let hash = digest(verifier);
+    let mut out = String::with_capacity(43);
+    for chunk in hash.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..=chunk.len() {
+            out.push(char::from(ALPHABET[(n >> (18 - 6 * i)) as usize & 63]));
+        }
+    }
+    out
+}
+
+async fn find_client(s: &AppState, client_id: &str) -> sqlx::Result<Option<(i64, String)>> {
+    sqlx::query_as("SELECT id, client_name FROM oauth_clients WHERE client_id = $1")
+        .bind(client_id)
+        .fetch_optional(&s.pool)
+        .await
+}
+
+fn notify_all(s: &AppState, player_id: i64, revoked: Vec<i64>) {
+    for proposal_id in revoked {
+        crate::proposals::notify(s, player_id, proposal_id, "revoked");
+    }
+}
+
+/// `POST /oauth/token`（表单）：授权码换令牌，或用刷新令牌轮换。
+async fn token(
+    State(s): State<AppState>,
+    form: Result<Form<TokenParams>, FormRejection>,
+) -> Response {
+    let Ok(Form(p)) = form else {
+        return form_rejected();
+    };
+    let result = match p.grant_type.as_deref() {
+        Some("authorization_code") => exchange_code(&s, &p).await,
+        Some("refresh_token") => refresh_grant(&s, &p).await,
+        Some(_) => {
+            return bad_request(
+                "unsupported_grant_type",
+                "只支持 authorization_code 与 refresh_token",
+            );
+        }
+        None => return bad_request("invalid_request", "缺少 grant_type"),
+    };
+    result.unwrap_or_else(|_| server_error())
+}
+
+/// 授权码记录（换码时原子标记为已用后取回）。
+#[derive(sqlx::FromRow)]
+struct CodeRow {
+    client_id: i64,
+    player_id: i64,
+    world_id: i64,
+    scope: String,
+    redirect_uri: String,
+    code_challenge: String,
+    resource: Option<String>,
+}
+
+/// 授权码换令牌。授权码一经出示即作废（无论成败）；已用过的码再次出现时撤销由它发出的连接。
+async fn exchange_code(s: &AppState, p: &TokenParams) -> sqlx::Result<Response> {
+    let (Some(code), Some(redirect_uri), Some(client_id), Some(verifier)) = (
+        p.code.as_deref(),
+        p.redirect_uri.as_deref(),
+        p.client_id.as_deref(),
+        p.code_verifier.as_deref(),
+    ) else {
+        return Ok(bad_request(
+            "invalid_request",
+            "缺少 code、redirect_uri、client_id 或 code_verifier",
+        ));
+    };
+    let Some((client_pk, client_name)) = find_client(s, client_id).await? else {
+        return Ok(bad_request("invalid_client", "未知的 client_id"));
+    };
+    let code_hash = digest(code);
+    let mut tx = s.pool.begin().await?;
+    let row: Option<CodeRow> = sqlx::query_as(
+        "UPDATE oauth_codes SET used_at = now()
+         WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()
+         RETURNING client_id, player_id, world_id, scope, redirect_uri, code_challenge, resource",
+    )
+    .bind(&code_hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(c) = row else {
+        // 重复使用：撤销由这个码发出的连接（RFC 6749 §4.1.2）。先按主键确认码确实用过，
+        // 乱写的码不去扫 agent_grants。
+        let used: Option<bool> =
+            sqlx::query_scalar("SELECT used_at IS NOT NULL FROM oauth_codes WHERE code_hash = $1")
+                .bind(&code_hash)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let issued: Vec<(i64, i64)> = if used == Some(true) {
+            sqlx::query_as(
+                "SELECT id, player_id FROM agent_grants
+                 WHERE oauth_code_hash = $1 AND revoked_at IS NULL FOR UPDATE",
+            )
+            .bind(&code_hash)
+            .fetch_all(&mut *tx)
+            .await?
+        } else {
+            Vec::new()
+        };
+        let mut revoked = Vec::new();
+        for (id, player_id) in issued {
+            revoked.push((player_id, revoke_connection(&mut tx, id).await?));
+        }
+        tx.commit().await?;
+        for (player_id, ids) in revoked {
+            notify_all(s, player_id, ids);
+        }
+        return Ok(invalid_grant("授权码无效、已过期或已使用"));
+    };
+
+    let iss = issuer(s);
+    let resource_ok = match (c.resource.as_deref(), p.resource.as_deref()) {
+        (Some(granted), requested) => requested == Some(granted),
+        (None, Some(r)) => r == format!("{iss}/mcp") || r == iss,
+        (None, None) => true,
+    };
+    let mismatch = if c.client_id != client_pk || c.world_id != s.world_id {
+        Some("client_id 与授权时不同")
+    } else if c.redirect_uri != redirect_uri {
+        Some("redirect_uri 与授权时不同")
+    } else if !(valid_challenge(verifier) && s256(verifier) == c.code_challenge) {
+        Some("code_verifier 不匹配")
+    } else if !resource_ok {
+        Some("resource 与授权时不同")
+    } else {
+        None
+    };
+    if let Some(why) = mismatch {
+        tx.commit().await?;
+        return Ok(invalid_grant(why));
+    }
+
+    // 同一玩家的换码串行，保证连接上限不被并发突破。咨询锁不涉及任何行，不影响锁顺序。
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('oauth_connections:' || $1::text, 0))",
+    )
+    .bind(c.player_id)
+    .execute(&mut *tx)
+    .await?;
+    let active: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM agent_grants
+         WHERE world_id = $1 AND player_id = $2 AND kind = 'oauth'
+           AND revoked_at IS NULL AND connection_expires_at > now()
+           AND oauth_client_id <> $3",
+    )
+    .bind(s.world_id)
+    .bind(c.player_id)
+    .bind(client_pk)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active >= MAX_OAUTH_CONNECTIONS {
+        tx.commit().await?;
+        return Ok(invalid_grant(
+            "已经连接了 10 个 AI 应用，请先到「连接 AI」里撤销一些连接再重新授权",
+        ));
+    }
+
+    // 每位玩家每个客户端只保留一条连接：撤销旧的。
+    let previous: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM agent_grants
+         WHERE world_id = $1 AND player_id = $2 AND kind = 'oauth'
+           AND oauth_client_id = $3 AND revoked_at IS NULL
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(s.world_id)
+    .bind(c.player_id)
+    .bind(client_pk)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut revoked = Vec::new();
+    for id in previous {
+        revoked.extend(revoke_connection(&mut tx, id).await?);
+    }
+
+    let label: String = client_name.chars().take(LABEL_MAX_CHARS).collect();
+    let label = match label.trim() {
+        "" => DEFAULT_CLIENT_NAME,
+        l => l,
+    };
+    let (access, refresh) = new_tokens();
+    let expires_in: i64 = sqlx::query_scalar(
+        "INSERT INTO agent_grants (world_id, player_id, scope, label, token_hash, expires_at,
+                                   kind, oauth_client_id, refresh_token_hash,
+                                   connection_expires_at, oauth_code_hash)
+         VALUES ($1, $2, $3, $4, $5, now() + make_interval(hours => $6),
+                 'oauth', $7, $8, now() + make_interval(days => $9), $10)
+         RETURNING floor(extract(epoch FROM expires_at - now()))::bigint",
+    )
+    .bind(s.world_id)
+    .bind(c.player_id)
+    .bind(&c.scope)
+    .bind(label)
+    .bind(digest(&access))
+    .bind(ACCESS_TTL_HOURS)
+    .bind(client_pk)
+    .bind(digest(&refresh))
+    .bind(CONNECTION_DAYS)
+    .bind(&code_hash)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE oauth_clients SET last_authorized_at = now() WHERE id = $1")
+        .bind(client_pk)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    notify_all(s, c.player_id, revoked);
+    Ok(token_response(&access, &refresh, expires_in, &c.scope))
+}
+
+/// 刷新：原地轮换同一行。出示的是上一个刷新令牌时，60 秒宽限内再轮换一次，超过则视为重放、撤销整条连接。
+async fn refresh_grant(s: &AppState, p: &TokenParams) -> sqlx::Result<Response> {
+    let (Some(presented), Some(client_id)) = (p.refresh_token.as_deref(), p.client_id.as_deref())
+    else {
+        return Ok(bad_request(
+            "invalid_request",
+            "缺少 refresh_token 或 client_id",
+        ));
+    };
+    let Some((client_pk, _)) = find_client(s, client_id).await? else {
+        return Ok(bad_request("invalid_client", "未知的 client_id"));
+    };
+    let hash = digest(presented);
+    let mut tx = s.pool.begin().await?;
+    // (id, 玩家, 范围, 是当前刷新令牌, 在宽限内, 连接有效, 客户端)
+    let row: Option<(i64, i64, String, bool, bool, bool, i64)> = sqlx::query_as(
+        "SELECT id, player_id, scope, refresh_token_hash = $1,
+                COALESCE(refresh_rotated_at > now() - make_interval(secs => $3), false),
+                revoked_at IS NULL AND connection_expires_at > now(),
+                oauth_client_id
+         FROM agent_grants
+         WHERE world_id = $2 AND kind = 'oauth'
+           AND (refresh_token_hash = $1 OR prev_refresh_token_hash = $1)
+         FOR UPDATE",
+    )
+    .bind(&hash)
+    .bind(s.world_id)
+    .bind(REFRESH_GRACE_SECS)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, player_id, scope, current, in_grace, live, grant_client)) = row else {
+        return Ok(invalid_grant("刷新令牌无效"));
+    };
+    if !live {
+        return Ok(invalid_grant("连接已撤销或已过期，请重新授权"));
+    }
+    if grant_client != client_pk {
+        return Ok(invalid_grant("刷新令牌不属于这个 client_id"));
+    }
+    if !current && !in_grace {
+        let revoked = revoke_connection(&mut tx, id).await?;
+        tx.commit().await?;
+        notify_all(s, player_id, revoked);
+        return Ok(invalid_grant(
+            "刷新令牌已被使用过，为安全起见已断开这条连接，请重新授权",
+        ));
+    }
+    // 出示的令牌成为 prev，新令牌成为当前；上一轮发出的访问令牌和刷新令牌随之失效。
+    let (access, refresh) = new_tokens();
+    let expires_in: i64 = sqlx::query_scalar(
+        "UPDATE agent_grants
+         SET token_hash = $2, refresh_token_hash = $3, prev_refresh_token_hash = $4,
+             refresh_rotated_at = now(),
+             expires_at = LEAST(now() + make_interval(hours => $5), connection_expires_at)
+         WHERE id = $1
+         RETURNING floor(extract(epoch FROM expires_at - now()))::bigint",
+    )
+    .bind(id)
+    .bind(digest(&access))
+    .bind(digest(&refresh))
+    .bind(&hash)
+    .bind(ACCESS_TTL_HOURS)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(token_response(&access, &refresh, expires_in, &scope))
+}
+
+/// `POST /oauth/revoke`（表单 `token`、`token_type_hint?`）：刷新令牌或访问令牌都撤销整条连接。
+/// 未知令牌也返回 200（RFC 7009 §2.2）。
+async fn revoke(
+    State(s): State<AppState>,
+    form: Result<Form<RevokeParams>, FormRejection>,
+) -> Response {
+    let Ok(Form(p)) = form else {
+        return form_rejected();
+    };
+    let Some(token) = p.token.as_deref() else {
+        return bad_request("invalid_request", "缺少 token");
+    };
+    let result: sqlx::Result<()> = async {
+        let hash = digest(token);
+        let mut tx = s.pool.begin().await?;
+        let found: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT id, player_id FROM agent_grants
+             WHERE world_id = $2 AND kind = 'oauth' AND revoked_at IS NULL
+               AND (token_hash = $1 OR refresh_token_hash = $1 OR prev_refresh_token_hash = $1)
+             ORDER BY id FOR UPDATE",
+        )
+        .bind(&hash)
+        .bind(s.world_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut revoked = Vec::new();
+        for (id, player_id) in found {
+            revoked.push((player_id, revoke_connection(&mut tx, id).await?));
+        }
+        tx.commit().await?;
+        for (player_id, ids) in revoked {
+            notify_all(&s, player_id, ids);
+        }
+        Ok(())
+    }
+    .await;
+    match result {
+        Ok(()) => StatusCode::OK.into_response(),
+        Err(_) => server_error(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,6 +962,14 @@ mod tests {
         assert!(!is_loopback_redirect("https://localhost/cb"));
         assert!(!is_loopback_redirect("http://localhost"));
         assert!(!is_loopback_redirect("http://example.com/cb"));
+    }
+
+    #[test]
+    fn pkce_s256_known_value() {
+        assert_eq!(
+            s256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r-wW1gFWFbEjXk"),
+            "QPAXzUvXt1M6PoSPvd3zVqWIFgAkexF2Go_rBSZvfmg"
+        );
     }
 
     #[test]
