@@ -157,7 +157,7 @@ fn session_cookie(token: String) -> Cookie<'static> {
         .build()
 }
 
-/// 从会话 cookie 解析当前玩家。只供 `agent::current_caller` 调用；处理函数用 `agent` 里的提取器。
+/// 从会话 cookie 解析当前玩家。由 `agent::current_caller` 与 `auth_github`（浏览器跳转，不涉及 agent 令牌）调用；普通处理函数用 `agent` 里的提取器。
 pub(crate) async fn current(state: &AppState, jar: &CookieJar) -> ApiResult<Player> {
     let token = jar.get(SESSION_COOKIE).ok_or_else(ApiError::unauthorized)?;
     let row: Option<(i64, String)> = sqlx::query_as(

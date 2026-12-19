@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { ApiError, type Me, api } from '../api'
 import { authMessage, redeemFromAddress } from '../auth'
 
@@ -9,6 +9,13 @@ const error = ref('')
 
 // 令牌在组件建立时就从地址栏抹掉（早于任何请求）
 const pending = redeemFromAddress(api.redeemLoginLink)
+
+// 只在登录链接页生效：离开本页的请求不带 Referer（令牌虽已抹掉，仍保险起见）
+const meta = document.createElement('meta')
+meta.name = 'referrer'
+meta.content = 'no-referrer'
+document.head.appendChild(meta)
+onUnmounted(() => meta.remove())
 
 onMounted(async () => {
   if (!pending) {

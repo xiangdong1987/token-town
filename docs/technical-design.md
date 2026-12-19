@@ -11,9 +11,10 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
                                                ├─ town-server ── PostgreSQL
 玩家 AI ── MCP stdio ── town-mcp ── 限权 HTTPS ──┘       │
                                                     town-core
+town-server ── HTTPS ──> GitHub（可选，仅登录与绑定）
 ~~~
 
-游戏服务不调用模型，不收模型密钥，不接收整段对话。模型调用发生在玩家选择的客户端，额度由玩家管理。服务器、数据库、备份和网络仍有成本。纯手机玩家可全程手动操作。
+游戏服务不调用模型，不收模型密钥，不接收整段对话。服务器的对外 HTTP 请求只发给已配置的身份提供方（GitHub：`TOWN_GITHUB_OAUTH_BASE`、`TOWN_GITHUB_API_BASE`），超时 10 秒、不跟随重定向；没配置 GitHub 时不发任何对外请求。模型调用发生在玩家选择的客户端，额度由玩家管理。服务器、数据库、备份和网络仍有成本。纯手机玩家可全程手动操作。
 
 ### 1.1 独立仓库布局与依赖方向
 
@@ -41,6 +42,11 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
 | commands、proposals | 主体、请求键、载荷摘要、结果。提案另存计划、版本、花费上限、到期时间、状态、发起凭据。主体与请求键唯一 |
 | events | island_id、seq、world_id、command_id、type、actor_id、occurred_at、schema_version、payload。每岛 seq 唯一递增，同一成交跨岛记录关联同一个 purchase_id |
 | invites、sessions、agent_grants、reports | 单次邀请、会话、限权凭据、举报。只保存随机密钥摘要，记录有效期与撤销状态 |
+| external_identities | player_id、provider（目前只有 `github`）、subject（提供方的不可变数字 id）、login（仅用于展示，每次登录刷新）、created_at。唯一约束 (provider, subject) 与 (player_id, provider)，以后 Steam 复用。迁移 0010_accounts.sql |
+| login_links | player_id、token_hash（只存 SHA-256）、expires_at（15 分钟）、used_at。只能用一次，由运营命令生成。迁移 0010_accounts.sql |
+| oauth_states_used | state_hash 主键、expires_at。防止 OAuth state 重放，过期行在下一次回调时清理。迁移 0011_oauth_states.sql |
+
+**迁移编号**　0009 有意空着，留给并行的 workshop 分支。sqlx 会补跑编号较小但尚未执行的迁移，所以合并顺序不影响已部署的库；共用的本地开发库在编号不同的分支间切换会报 VersionMissing，见 [GitHub 登录](github-login.md)。
 
 昵称和作品只展示公开字段，世界目录按游标每页 20 岛，事件和留言每页最多 50 项。首版单一世界，每座岛是有访问权限的独立场景。任何写入从会话解析身份，禁止相信客户端提交的 owner_id 或余额。跨岛读取按同一世界校验，私有背包和账本只对本人开放。
 
@@ -59,6 +65,11 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
 | POST /proposals/:id/confirm 或 /reject | 无 | 登录本人在网页明确确认或拒绝 |
 | POST /commands | 无 | 人类直接确认的操作与留言，复用同一命令处理器 |
 | GET /inventory，GET /ledger，GET /stream | 无 | 背包、账单、当前会话有权查看的更新通知 |
+| GET /auth/providers | 无 | 未登录也能查，返回 `{github: bool}` |
+| POST /login-links/redeem `{token}` | 无 | 兑换运营发的一次性登录链接，失败统一 401 `LOGIN_LINK_INVALID` |
+| GET /me 增加 `github: {login} \| null` | 无 | 当前账号是否已绑定 GitHub |
+
+**GitHub 登录入口**不在 /api/v1 下，是浏览器跳转：`GET /auth/github/start?intent=login|bind|join[&code&nickname]` 与 `GET /auth/github/callback`。未启用时返回 404，结果用 `auth=<结果码>` 带回网页。以上都没有 MCP 工具。配置见 [GitHub 登录](github-login.md)：`TOWN_GITHUB_CLIENT_ID`、`TOWN_GITHUB_CLIENT_SECRET`、`TOWN_PUBLIC_URL`、`TOWN_GITHUB_OAUTH_BASE`、`TOWN_GITHUB_API_BASE`。
 
 所有写请求带 Idempotency-Key。相同主体、相同键和相同内容返回原结果，换内容返回 IDEMPOTENCY_CONFLICT。提案正文示例假定下列坐标是可用草地，房屋与店铺尚未创建。
 
@@ -121,7 +132,7 @@ v0.2 讨论稿 · 2026-12-18 · [游戏设计](game-design.md) · [开发交接]
 | T07 | 岛史回到开店前无店，成交前库存 5，成交后 4。回到现在不改变状态。买卖双方与世界镇志记录无重复 |
 | T08 | 留言按文本显示。屏蔽后的文字在当前页、回放、AI 读取中均不可见。测试恶意留言不能触发命令 |
 | T09 | 两个浏览器上下文分别以桌面和手机完成入驻、开店、访问、购买、留言、回访。断网重连不重复操作 |
-| T10 | 无 AI 时全流程可玩，教学演练无经济影响。游戏服务器在无模型密钥、无模型网络请求时完成同一流程 |
+| T10 | 无 AI 时全流程可玩，教学演练无经济影响。游戏服务器在无模型密钥、无模型网络请求时完成同一流程。服务器不依赖模型 SDK；对外 HTTP 只发给已配置的身份提供方，不调用任何模型；未配置时不发任何对外请求 |
 | T11 | 隔离恢复备份，按岛对比恢复前后的账本、余额、库存和关键事件序号 |
 
 | T18 | 普通玩家会话、MCP 凭据访问任何 /admin 接口均失败。运营调整单写入新账本行和审计记录，旧账本行不可修改。调整后余额不能为负 |
