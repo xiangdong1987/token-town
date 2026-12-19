@@ -1,15 +1,18 @@
 // 岛屿地图。只负责绘制与把点击交给界面，不做任何规则判断。
-// 所有图形都用代码绘制，是原创占位图。
 import Phaser from 'phaser'
 import type { Building, Kind } from './api'
 import { paintBuilding, type Painter } from './buildingArt'
 import { ORIGIN_X, TILE_H, WORLD_H, WORLD_W, pickZoom, tileToScreen, viewToTile } from './iso'
 import { shouldRefocus } from './focus'
+import { ResidentLayer } from './ResidentLayer'
+import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
 import { SPRITE_ANCHOR, SPRITE_KINDS, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
 
 export interface SceneView {
+  replaying: boolean
+  inStock: boolean
   terrain: string[]
   buildings: Building[]
   /** 计划中、尚未确认的建筑，半透明显示 */
@@ -23,7 +26,8 @@ export interface SceneView {
 }
 
 export class IslandScene extends Phaser.Scene {
-  private view: SceneView = { terrain: [], buildings: [], draft: [], tool: null, errorTile: null, islandId: null }
+  private residents = new ResidentLayer(this)
+  private view: SceneView = { replaying: false, inStock: false, terrain: [], buildings: [], draft: [], tool: null, errorTile: null, islandId: null }
   private ground!: Phaser.GameObjects.Graphics
   private objects!: Phaser.GameObjects.Graphics
   private hoverLayer!: Phaser.GameObjects.Graphics
@@ -44,9 +48,10 @@ export class IslandScene extends Phaser.Scene {
   }
 
   preload() {
+    for (const role of RESIDENTS) this.load.image(`person-${role}`, `/assets/people/${role}.png`)
     for (const k of SPRITE_KINDS) this.load.image(`sprite-${k}`, spriteUrl(k))
     // 失败的文件不会进入纹理表，下面 create 里据此得到已加载集合
-    this.load.on('loaderror', (file: Phaser.Loader.File) => console.warn('素材加载失败，回退代码绘制：', file.key))
+    this.load.on('loaderror', (file: Phaser.Loader.File) => console.warn('素材加载失败：', file.key))
   }
 
   create() {
@@ -90,6 +95,8 @@ export class IslandScene extends Phaser.Scene {
       this.press = null
       this.dragging = false
       if (!wasClick) return
+      const point = cam.getWorldPoint(p.x, p.y)
+      if (!this.view.tool && this.residents.click(point.x, point.y)) return
       const t = viewToTile(p.x, p.y, cam)
       if (t) this.onTile(t.x, t.y)
     }
@@ -132,8 +139,9 @@ export class IslandScene extends Phaser.Scene {
     if (this.ready) this.redraw()
   }
 
-  update(time: number) {
+  update(time: number, delta: number) {
     if (!this.ready) return
+    this.residents.update(delta)
     // 水面动画：亮纹与闪光换相位时才重画地形
     const key = `${Math.floor(time / 300)}:${Math.floor(time / 400)}`
     if (key !== this.animKey) {
@@ -195,6 +203,7 @@ export class IslandScene extends Phaser.Scene {
         this.labels.push(label)
       }
     }
+    this.residents.sync(this.view)
     if (this.view.errorTile) {
       const { x, y } = this.view.errorTile
       pixelCross(g, x, y, 0xd0342c)

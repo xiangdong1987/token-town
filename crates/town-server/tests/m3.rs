@@ -676,3 +676,52 @@ async fn stream_notifies_after_commit() {
     drop(body);
     cleanup(env).await;
 }
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn scenery_persists_and_replays() {
+    let env = setup().await;
+    let owner = join(&env, "园丁").await;
+    let id = settle(&env, &owner, "settle").await.body["islandId"].clone();
+    let kinds = [
+        "windmill",
+        "barn",
+        "greenhouse",
+        "clocktower",
+        "well",
+        "gazebo",
+        "bench",
+        "lamp",
+        "planter",
+    ];
+    let mut view = island(&env, &owner, &id).await;
+    for (row, group) in kinds.chunks(5).enumerate() {
+        let actions: Vec<_> = group
+            .iter()
+            .enumerate()
+            .map(|(i, kind)| json!({"type":"build","kind":kind,"x":6+i,"y":9+row}))
+            .collect();
+        let reply = apply(
+            &env,
+            &owner,
+            &format!("garden-{row}"),
+            &id,
+            view["version"].as_i64().unwrap(),
+            json!(actions),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        view = island(&env, &owner, &id).await;
+    }
+    assert_eq!(view["buildings"].as_array().unwrap().len(), kinds.len());
+    for (i, kind) in kinds.iter().enumerate() {
+        assert_eq!(view["buildings"][i]["kind"], *kind);
+        assert_eq!(view["prices"][*kind], if i < 4 { 10 } else { 5 });
+    }
+    assert_eq!(me(&env, &owner).await["member"]["balance"], 35);
+    assert!(view["shop"].is_null());
+    let seq = seq_of(&env, &owner, &id, |p| p["kind"] == "planter").await;
+    let snapshot = at_seq(&env, &owner, &id, seq).await;
+    assert_eq!(snapshot.body["buildings"], view["buildings"]);
+    cleanup(env).await;
+}

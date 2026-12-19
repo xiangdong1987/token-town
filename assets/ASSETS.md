@@ -16,4 +16,61 @@
 | apps/web/public/assets/icons/flower.png（32×32） | PixelLab create_image_pixflux（AI 生成） | PixelLab；提示词：pixel art icon of a small bouquet of yellow and pink wildflowers tied with a ribbon, dark brown outline, simple chunky shading, game item icon；seed 1305；job id cc56c466-8950-4ffa-baf3-2a581e8b73c6；2026-12-18 | PixelLab 条款：生成物归用户所有，可商用，不得用于训练模型 | 无 |
 | apps/web/public/assets/icons/gift.png（32×32） | PixelLab create_image_pixflux（AI 生成） | PixelLab；提示词：pixel art icon of a small wrapped gift box, red box with a cream ribbon and bow, dark brown outline, simple chunky shading, game item icon；seed 1306；job id 9d8b6e06-950f-4e63-aeb5-cd651eb5e4c3；2026-12-18 | PixelLab 条款：生成物归用户所有，可商用，不得用于训练模型 | 无 |
 
+## 秋日小店商品图标
+
+以下图标由 OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放并处理为透明背景。每张为 32×32 RGBA PNG，位于 `apps/web/public/assets/icons/`。许可与署名按生成时适用的 OpenAI 条款处理。
+
+| 文件 | 商品 |
+|---|---|
+| apple.png | 苹果 |
+| pumpkin.png | 南瓜 |
+| cherries.png | 樱桃 |
+| mushroom.png | 蘑菇 |
+| croissant.png | 牛角包 |
+| donut.png | 甜甜圈 |
+| cookie.png | 曲奇 |
+| pancakes.png | 松饼 |
+| honey.png | 蜂蜜 |
+| jam.png | 果酱 |
+| milk.png | 牛奶 |
+| juice.png | 橙汁 |
+| lantern.png | 提灯 |
+| letter.png | 书信 |
+| book.png | 书本 |
+| sprout.png | 盆栽 |
+
+## PixelLab 生成记录
+
 说明：生成时试过 1 张等距草地格（create_isometric_tile，id 1aba5bd3-1840-488b-af87-9e90d446c55d），与代码绘制的沙滩/河/海混用不协调，未采用，地形保持代码绘制。共消耗 10 次生成（免费档）。
+
+## 秋日小岛建筑与装饰
+
+OpenAI ImageGen 生成的等距像素画，按物件裁切、最近邻缩放并对齐地块。透明 PNG，32×48，位于 `apps/web/public/assets/sprites/`。许可与署名按生成时适用的 OpenAI 条款处理。
+
+| 文件 | 物件 |
+|---|---|
+| windmill.png | 风车 |
+| barn.png | 谷仓 |
+| greenhouse.png | 温室 |
+| clocktower.png | 钟楼 |
+| well.png | 水井 |
+| gazebo.png | 凉亭 |
+| bench.png | 长椅 |
+| lamp.png | 路灯 |
+| planter.png | 花箱 |
+
+## 小镇居民
+
+OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为 32×32 透明 PNG，位于 `apps/web/public/assets/people/`。许可与署名按生成时适用的 OpenAI 条款处理。角色随已建物件出现，不占地、不计费。
+
+| 文件 | 角色 |
+|---|---|
+| resident.png | 居民 |
+| baker.png | 面包师 |
+| farmer.png | 农夫 |
+| florist.png | 花艺师 |
+| clockmaker.png | 钟表匠 |
+| reader.png | 读者 |
+| postman.png | 邮差 |
+| gardener.png | 园丁 |
+| traveler.png | 旅人 |

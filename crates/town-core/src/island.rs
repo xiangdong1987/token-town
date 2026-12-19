@@ -26,6 +26,22 @@ pub enum Icon {
     Bread,
     Flower,
     Gift,
+    Apple,
+    Pumpkin,
+    Cherries,
+    Mushroom,
+    Croissant,
+    Donut,
+    Cookie,
+    Pancakes,
+    Honey,
+    Jam,
+    Milk,
+    Juice,
+    Lantern,
+    Letter,
+    Book,
+    Sprout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

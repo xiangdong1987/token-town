@@ -37,23 +37,53 @@ pub enum Kind {
     Home,
     Tree,
     Shop,
+    Windmill,
+    Barn,
+    Greenhouse,
+    Clocktower,
+    Well,
+    Gazebo,
+    Bench,
+    Lamp,
+    Planter,
 }
 
 impl Kind {
+    pub const ALL: [Self; 12] = [
+        Self::Home,
+        Self::Tree,
+        Self::Shop,
+        Self::Windmill,
+        Self::Barn,
+        Self::Greenhouse,
+        Self::Clocktower,
+        Self::Well,
+        Self::Gazebo,
+        Self::Bench,
+        Self::Lamp,
+        Self::Planter,
+    ];
+
     /// 建造价格（游戏设计 §4）。
     pub const fn cost(self) -> u32 {
         match self {
             Kind::Home => 20,
-            Kind::Tree => 5,
+            Kind::Tree | Kind::Well | Kind::Gazebo | Kind::Bench | Kind::Lamp | Kind::Planter => 5,
             Kind::Shop => 30,
+            Kind::Windmill | Kind::Barn | Kind::Greenhouse | Kind::Clocktower => 10,
         }
     }
 
-    /// 每岛数量上限：住宅、店铺各一座，树最多五棵。
+    /// 每岛数量上限：每种建筑一座，每种装饰五件。
     pub const fn limit(self) -> usize {
         match self {
-            Kind::Home | Kind::Shop => 1,
-            Kind::Tree => 5,
+            Kind::Home
+            | Kind::Shop
+            | Kind::Windmill
+            | Kind::Barn
+            | Kind::Greenhouse
+            | Kind::Clocktower => 1,
+            Kind::Tree | Kind::Well | Kind::Gazebo | Kind::Bench | Kind::Lamp | Kind::Planter => 5,
         }
     }
 }

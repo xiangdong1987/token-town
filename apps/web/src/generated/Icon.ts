@@ -3,4 +3,4 @@
 /**
  * 商品预设图标。
  */
-export type Icon = "coffee" | "tea" | "cake" | "bread" | "flower" | "gift";
+export type Icon = "coffee" | "tea" | "cake" | "bread" | "flower" | "gift" | "apple" | "pumpkin" | "cherries" | "mushroom" | "croissant" | "donut" | "cookie" | "pancakes" | "honey" | "jam" | "milk" | "juice" | "lantern" | "letter" | "book" | "sprout";

@@ -2,11 +2,12 @@
 import type { Action } from './generated/Action'
 import type { Building } from './generated/Building'
 import type { EventPayload } from './generated/EventPayload'
+import type { Kind } from './generated/Kind'
 import type { Listing } from './generated/Listing'
 
 export type { Action, Building, EventPayload, Listing }
 export type { Icon } from './generated/Icon'
-export type { Kind } from './generated/Kind'
+export type { Kind }
 
 export interface Me {
   player: { id: number; nickname: string }
@@ -31,7 +32,7 @@ export interface Island {
     listingId: number | null
     listingVersion: number | null
   } | null
-  prices: { home: number; tree: number; shop: number; restockUnit: number }
+  prices: Record<Kind | 'restockUnit', number>
   /** 回放快照才有：第几条事件之后的状态。 */
   replayAtSeq?: number
   /** 回放快照才有，恒为 true：不能据此下任何命令。 */
