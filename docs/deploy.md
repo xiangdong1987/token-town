@@ -130,9 +130,11 @@ sudo systemctl daemon-reload && sudo systemctl enable --now token-town-swarm-fir
 | 时机 | 推送的标签 | 线上 |
 |---|---|---|
 | 合并到 `main` | `sha-<提交前 7 位>`、`main` | 不变 |
-| 手动 Run workflow | `sha-<提交前 7 位>`、`latest` | 触发滚动更新 |
+| 发布 GitHub Release（如 `v0.1.0`） | `v0.1.0`、`sha-<提交前 7 位>`、`latest` | 滚动更新到这个版本 |
+| 发布勾选了 pre-release 的 Release | `v0.1.0-rc.1`、`sha-<提交前 7 位>` | 不变 |
+| 手动 Run workflow（回滚） | `sha-<提交前 7 位>`、`latest` | 滚动更新到所填版本 |
 
-Swarm 栈用 `latest`，所以只有手动发布才会改变线上版本。第一次推送后，到 GitHub 的 Packages → token-town → Package settings 把可见性改成 Public（仓库本身公开）；或者在 Portainer → Registries 里配好 GHCR 账号。
+Swarm 栈用 `latest`，所以只有发 Release（或手动回滚）才会改变线上版本。第一次推送后，到 GitHub 的 Packages → token-town → Package settings 把可见性改成 Public（仓库本身公开）；或者在 Portainer → Registries 里配好 GHCR 账号。
 
 ### 3. Portainer 建栈
 
@@ -163,15 +165,19 @@ curl -fsS http://127.0.0.1:8092/api/v1/health
 
 GitHub 仓库 Settings → Secrets and variables → Actions：secret `PORTAINER_WEBHOOK_URL` 填 Portainer 栈的 webhook 地址，变量 `SITE_URL` 填 `https://<你的域名>`。
 
-### 发布与回滚
+### 发版与回滚
 
-GitHub → Actions → image → Run workflow，`ref` 填 `main` 或某个提交号：
+升级一律通过 GitHub Release：
 
-1. 构建所选提交，推送并把 `latest` 指向它。
-2. 调 Portainer webhook，Swarm 滚动更新。
-3. 轮询 `<SITE_URL>/api/v1/health`，等 `version` 变成这次的提交号（最多 5 分钟）。新容器不健康时 Swarm 自动回滚、线上仍是旧版本，这一步会失败并提示去 Portainer 看 `token-town_server` 的任务和日志。
+1. 确认要发布的内容已经合并到 `main`，CI 通过。
+2. GitHub → Releases → Draft a new release → Choose a tag 填新版本号（如 `v0.2.0`，基于 `main` 创建）→ 写更新说明 → Publish release。
+   也可以用命令行：`gh release create v0.2.0 --target main --generate-notes`。
+3. 工作流自动：构建这个版本，推送 `v0.2.0` 和 `latest`，调 Portainer webhook 让 Swarm 滚动更新，再轮询 `<SITE_URL>/api/v1/health`，等 `version` 变成这个版本的提交号（最多 5 分钟）。
+4. 新容器不健康时 Swarm 自动回滚，线上仍是旧版本，工作流会失败并提示去 Portainer 看 `token-town_server` 的任务和日志。
 
-**回滚**：Run workflow，`ref` 填之前的提交号。不经过 GitHub 时，在 Portainer 里对栈点 Pull and redeploy 也一样是滚动更新。
+版本号用 `v主.次.修订`：只修 bug 加修订号，加功能加次版本号。想先构建镜像、不上线，就勾选 pre-release（如 `v0.2.0-rc.1`）。
+
+**回滚**：Actions → image → Run workflow，`ref` 填之前的版本号（如 `v0.1.0`），同样是滚动更新。不经过 GitHub 时，也可以在 Portainer 里对栈点 Pull and redeploy（拉取当前的 `latest`）。
 
 **数据库迁移**：新容器启动时执行迁移，此时旧容器还在服务，所以迁移必须兼容旧代码（只加表、加可空列、加索引；删列或改名分两次发布）。做不到兼容的迁移会有短暂错误，发布前在 PR 里说明。
 
