@@ -3,6 +3,7 @@
 import { ref, watch } from 'vue'
 import { ApiError, type InventoryItem, api } from '../api'
 import { ICON_URL } from '../sprites'
+import { t } from '../i18n'
 
 /** refresh 变化时重新读取（例如刚买到东西）。 */
 const props = defineProps<{ refresh: number }>()
@@ -16,7 +17,7 @@ async function load() {
   try {
     items.value = (await api.inventory()).items
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '背包加载失败'
+    error.value = e instanceof ApiError ? e.message : t('panels.inventoryFailed')
   }
 }
 
@@ -29,17 +30,17 @@ function when(at: string): string {
 
 <template>
   <section data-testid="inventory">
-    <h3>背包</h3>
+    <h3>{{ t('panels.inventoryTitle') }}</h3>
     <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="items === null" class="muted">加载中…</p>
-    <p v-else-if="!items.length" class="muted">还没有纪念品。去世界地图逛逛别人的店吧。</p>
+    <p v-else-if="items === null" class="muted">{{ t('common.loading') }}</p>
+    <p v-else-if="!items.length" class="muted">{{ t('panels.inventoryEmpty') }}</p>
     <ul v-else class="list">
       <li v-for="it in items" :key="it.purchaseId">
-        <button class="souvenir" :title="`回访 ${it.sellerNickname} 的岛，查看这笔成交`" @click="emit('visit', it)">
+        <button class="souvenir" :title="t('panels.revisit', { name: it.sellerNickname })" @click="emit('visit', it)">
           <img class="pix" :src="ICON_URL(it.icon)" width="32" height="32" alt="" />
           <span class="text">
-            {{ it.productName }} · {{ it.price }} 币<br />
-            <span class="muted">「{{ it.shopName }}」· 店主 {{ it.sellerNickname }}</span><br />
+            {{ t('panels.itemPrice', { name: it.productName, price: it.price }) }}<br />
+            <span class="muted">{{ t('panels.shopOwner', { shop: it.shopName, owner: it.sellerNickname }) }}</span><br />
             <span class="muted">{{ when(it.boughtAt) }}</span>
           </span>
         </button>

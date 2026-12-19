@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { EventPayload, IslandEvent } from './api'
-import { describeEvent, findSoldSeq, historyRows, replayNodes, summaryLines } from './events'
+import { describeEvent, findSoldSeq, historyRows, kindName, replayNodes, summaryLines } from './events'
+import { setLocale } from './i18n'
 
 function ev(seq: number, payload: EventPayload, extra: Partial<IslandEvent> = {}): IslandEvent {
   return { seq, occurredAt: '2026-12-18T00:00:00Z', actor: 'a', payload, ...extra }
@@ -67,5 +68,19 @@ describe('summaryLines', () => {
 describe('describeEvent', () => {
   it('手记说明所写的是哪一条', () => {
     expect(describeEvent({ type: 'note_written', content_id: 1, about_seq: 7 })).toContain('第 7 条')
+  })
+})
+
+describe('英文', () => {
+  afterEach(() => setLocale('zh', false))
+
+  it('事件说明、回放节点、摘要与建筑名跟随语言切换', () => {
+    setLocale('en', false)
+    expect(kindName('fishstall')).toBe('Fish stall')
+    expect(describeEvent({ type: 'built', x: 3, y: 4, kind: 'home', name: null })).toBe('Built Home at (3, 4)')
+    expect(replayNodes(HISTORY)[4]).toEqual({ seq: 7, label: 'After sale #1 (小林)' })
+    expect(summaryLines({ sold: 3, bought: 1 })).toEqual(['Sold: 3', 'Other: 1'])
+    setLocale('zh', false)
+    expect(kindName('fishstall')).toBe('鱼摊')
   })
 })

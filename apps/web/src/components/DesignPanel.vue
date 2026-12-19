@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { api, ApiError, newKey, textLength, type Island } from '../api'
 import { describeEdit, surfaces, targets, tones } from '../design'
 import { kindName } from '../events'
+import { t } from '../i18n'
+import type { MessageKey } from '../locales'
 import type { Edit } from '../generated/Edit'
 import type { Target } from '../generated/Target'
 import type { Surface } from '../generated/Surface'
@@ -10,7 +12,10 @@ import type { Tone } from '../generated/Tone'
 
 const props = defineProps<{ island: Island; day: number }>()
 const emit = defineEmits<{ refresh: []; saved: [message: string]; back: [] }>()
-const modes = { move: '搬迁', paint: '换色', pave: '铺地', river: '河道', rename: '改名', remove: '拆除' } as const
+const modes = {
+  move: 'design.mode_move', paint: 'design.mode_paint', pave: 'design.mode_pave',
+  river: 'design.mode_river', rename: 'design.mode_rename', remove: 'design.mode_remove',
+} as const satisfies Record<string, MessageKey>
 const mode = ref<keyof typeof modes>('move')
 const target = ref<Target>('town')
 const surface = ref<Surface>('stone')
@@ -23,7 +28,7 @@ const error = ref('')
 const busy = ref(false)
 const selected = computed(() => props.island.buildings.find(b => b.x + ',' + b.y === source.value))
 const names = computed(() => ({
-  town: props.island.townName ?? props.island.owner.nickname + ' 的岛',
+  town: props.island.townName ?? t('design.islandOf', { name: props.island.owner.nickname }),
   shop: props.island.shop?.name,
   product: props.island.shop?.listing?.name,
 }))
@@ -55,7 +60,7 @@ watch([mode, target], reset)
 watch(() => props.island.terrain.join(''), () => {
   if (!busy.value && tiles.value.length) {
     reset()
-    error.value = '地形已更新，请重新选择'
+    error.value = t('design.terrainChanged')
   }
 })
 const fillCount = computed(() => tiles.value.filter(([x, y]) => props.island.terrain[y][x] === '=').length)
@@ -69,20 +74,20 @@ function tile(x: number, y: number) {
   if (busy.value || mode.value === 'rename') return
   error.value = ''
   if (mode.value === 'river') {
-    if (props.island.terrain[y]?.[x] === '~') { error.value = '外海不能改造'; return }
-    if (props.island.buildings.some(b => b.x === x && b.y === y)) { error.value = '请先移走建筑'; return }
-  } else if (props.island.terrain[y]?.[x] !== '.') { error.value = '请选择陆地'; return }
+    if (props.island.terrain[y]?.[x] === '~') { error.value = t('design.openSea'); return }
+    if (props.island.buildings.some(b => b.x === x && b.y === y)) { error.value = t('design.moveBuildingFirst'); return }
+  } else if (props.island.terrain[y]?.[x] !== '.') { error.value = t('design.pickLand'); return }
   if (mode.value === 'pave' || mode.value === 'river') {
     const index = tiles.value.findIndex(([u, v]) => x === u && y === v)
     if (index >= 0) tiles.value.splice(index, 1)
     else if (tiles.value.length < 64) tiles.value.push([x, y])
-    else error.value = '单次最多选择 64 格'
+    else error.value = t('design.maxTiles')
     return
   }
   const building = props.island.buildings.find(b => b.x === x && b.y === y)
   if (building) source.value = x + ',' + y
   else if (mode.value === 'move' && selected.value) to.value = [x, y]
-  else error.value = '请点建筑底座，或在列表里选择建筑'
+  else error.value = t('design.pickBuilding')
 }
 defineExpose({ tile, edit, source, mode })
 
@@ -99,7 +104,7 @@ async function save() {
     reset()
     emit('saved', describeEdit(change))
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '连接中断，请重试'
+    error.value = e instanceof ApiError ? e.message : t('design.connectionLost')
     if (e instanceof ApiError && ['STATE_CHANGED', 'RENAME_LIMIT'].includes(e.code)) emit('refresh')
   } finally { busy.value = false }
 }
@@ -107,54 +112,54 @@ async function save() {
 
 <template>
   <section class="design">
-    <h3>小镇改造</h3>
-    <button class="link" @click="emit('back')">← 返回建造</button>
+    <h3>{{ t('design.title') }}</h3>
+    <button class="link" @click="emit('back')">{{ t('design.back') }}</button>
     <fieldset :disabled="busy">
       <div class="choices">
-        <button v-for="(label, k) in modes" :key="k" class="btn ghost" :class="{ on: k === mode }" @click="mode = k">{{ label }}</button>
+        <button v-for="(label, k) in modes" :key="k" class="btn ghost" :class="{ on: k === mode }" @click="mode = k">{{ t(label) }}</button>
       </div>
       <template v-if="mode === 'rename'">
-        <p>三个名称每个世界日各可修改一次。玩家昵称不变。</p>
-        <label>改名对象
+        <p>{{ t('design.renameHint') }}</p>
+        <label>{{ t('design.renameTarget') }}
           <select v-model="target">
-            <option v-for="(label, k) in targets" :key="k" :value="k">{{ label }}{{ island.renamed?.[k] === day ? ' · 今日已改' : '' }}</option>
+            <option v-for="(label, k) in targets" :key="k" :value="k">{{ t(label) }}{{ island.renamed?.[k] === day ? t('design.renamedToday') : '' }}</option>
           </select>
         </label>
-        <p v-if="!names[target]">{{ target === 'shop' ? '开店后可以改店名' : '上架后可以改商品名' }}</p>
+        <p v-if="!names[target]">{{ t(target === 'shop' ? 'design.needShop' : 'design.needProduct') }}</p>
         <template v-else>
-          <p>当前名称 · {{ names[target] }}</p>
-          <p v-if="used">今日已修改，下个世界日可再改。</p>
-          <label v-else>新名称 · {{ textLength(name.trim()) }}/24<input v-model="name" placeholder="输入新名称" /></label>
+          <p>{{ t('design.currentName', { name: names[target] ?? '' }) }}</p>
+          <p v-if="used">{{ t('design.usedToday') }}</p>
+          <label v-else>{{ t('design.newName', { n: textLength(name.trim()) }) }}<input v-model="name" :placeholder="t('design.newNamePlaceholder')" /></label>
         </template>
       </template>
       <template v-else-if="mode === 'river'">
-        <p>点河水填成陆地，点空地挖出河道。再点一次取消。挖河会移除铺装，外海和建筑所在格不可修改。</p>
-        <p>挖河 {{ tiles.length - fillCount }} 格 · 填河 {{ fillCount }} 格 · 最多 64 格</p>
+        <p>{{ t('design.riverHint') }}</p>
+        <p>{{ t('design.riverCount', { dig: tiles.length - fillCount, fill: fillCount }) }}</p>
       </template>
       <template v-else-if="mode === 'pave'">
-        <p>点选陆地预览，重复点击取消。已选 {{ tiles.length }}/64 格。</p>
+        <p>{{ t('design.paveHint', { n: tiles.length }) }}</p>
         <div class="choices">
-          <button v-for="(label, k) in surfaces" :key="k" class="btn ghost" :class="{ on: k === surface }" @click="surface = k">{{ label }}</button>
+          <button v-for="(label, k) in surfaces" :key="k" class="btn ghost" :class="{ on: k === surface }" @click="surface = k">{{ t(label) }}</button>
         </div>
       </template>
       <template v-else>
-        <label>点建筑底座或从列表选择
+        <label>{{ t('design.pickBuildingLabel') }}
           <select v-model="source">
-            <option value="">选择建筑</option>
+            <option value="">{{ t('design.selectBuilding') }}</option>
             <option v-for="b in island.buildings" :key="b.x + ',' + b.y" :value="b.x + ',' + b.y">{{ kindName(b.kind) }} {{ b.name }} ({{ b.x }},{{ b.y }})</option>
           </select>
         </label>
-        <p v-if="mode === 'move'">选好建筑后，点空闲陆地预览新位置。</p>
+        <p v-if="mode === 'move'">{{ t('design.moveHint') }}</p>
         <div v-if="mode === 'paint'" class="choices">
-          <button v-for="(label, k) in tones" :key="k" class="btn ghost" :class="{ on: k === tone }" @click="tone = k">{{ label }}</button>
+          <button v-for="(label, k) in tones" :key="k" class="btn ghost" :class="{ on: k === tone }" @click="tone = k">{{ t(label) }}</button>
         </div>
-        <p v-if="mode === 'remove'" class="error">{{ selected?.kind === 'shop' ? '店铺只能搬迁或换色，以保留库存与交易记录。' : '拆除不退币，确认后无法撤销。' }}</p>
+        <p v-if="mode === 'remove'" class="error">{{ t(selected?.kind === 'shop' ? 'design.shopNoRemove' : 'design.removeWarn') }}</p>
       </template>
       <p v-if="edit" class="preview">{{ describeEdit(edit) }}</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div class="choices">
-        <button class="btn" :disabled="!edit" @click="save">{{ busy ? '保存中…' : '确认' + modes[mode] }}</button>
-        <button class="link" @click="reset">取消预览</button>
+        <button class="btn" :disabled="!edit" @click="save">{{ busy ? t('design.saving') : t('design.confirmMode', { mode: t(modes[mode]) }) }}</button>
+        <button class="link" @click="reset">{{ t('design.cancelPreview') }}</button>
       </div>
     </fieldset>
   </section>

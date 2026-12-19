@@ -2,6 +2,7 @@
 // 签名簿：本岛留言（新到旧，纯文本）。成员可留言、举报；岛主可隐藏。回放时只读。
 import { ref, watch } from 'vue'
 import { ApiError, type GuestbookItem, LIST_PAGE, api, newKey, textLength } from '../api'
+import { t } from '../i18n'
 
 const MAX = 120
 
@@ -35,7 +36,7 @@ async function load() {
     items.value = page
     more.value = page.length === LIST_PAGE
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '签名簿加载失败'
+    error.value = e instanceof ApiError ? e.message : t('guestbook.loadFailed')
   }
 }
 
@@ -47,7 +48,7 @@ async function loadMore() {
     items.value = [...list, ...page]
     more.value = page.length === LIST_PAGE
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '签名簿加载失败'
+    error.value = e instanceof ApiError ? e.message : t('guestbook.loadFailed')
   }
 }
 
@@ -76,14 +77,14 @@ async function send() {
   try {
     await api.leaveMessage(key.value, props.islandId, text.value)
     text.value = ''
-    emit('notice', '留言已写进签名簿')
+    emit('notice', t('guestbook.sent'))
     await load()
   } catch (e) {
     if (e instanceof ApiError) {
-      sendError.value = e.code === 'SHOP_NOT_FOUND' ? '这座岛还没开店，暂时不能留言' : e.message
+      sendError.value = e.code === 'SHOP_NOT_FOUND' ? t('guestbook.noShopSend') : e.message
       key.value = newKey()
     } else {
-      sendError.value = '网络中断，可再次点击留言（不会重复写入）'
+      sendError.value = t('guestbook.netSend')
     }
   } finally {
     sending.value = false
@@ -95,11 +96,11 @@ async function hide(it: GuestbookItem) {
   busyId.value = it.id
   try {
     await api.hideMessage(newKey(), it.id)
-    emit('notice', '已隐藏这条留言')
+    emit('notice', t('guestbook.hidden'))
     // 隐藏不改岛的版本，不会有实时通知，自己重读
     await load()
   } catch (e) {
-    emit('notice', e instanceof ApiError ? e.message : '网络中断，请稍后再试')
+    emit('notice', e instanceof ApiError ? e.message : t('common.networkLater'))
   } finally {
     busyId.value = null
   }
@@ -111,9 +112,9 @@ async function report(it: GuestbookItem) {
   try {
     await api.report(newKey(), it.id)
     reported.value = new Set(reported.value).add(it.id)
-    emit('notice', '已举报，运营会尽快查看')
+    emit('notice', t('guestbook.reportedNotice'))
   } catch (e) {
-    emit('notice', e instanceof ApiError ? e.message : '网络中断，请稍后再试')
+    emit('notice', e instanceof ApiError ? e.message : t('common.networkLater'))
   } finally {
     busyId.value = null
   }
@@ -126,37 +127,37 @@ function when(at: string): string {
 
 <template>
   <section data-testid="guestbook">
-    <h3>签名簿</h3>
-    <p v-if="readOnly" class="muted" data-testid="guestbook-replay-note">回放中：签名簿显示的是现在的留言</p>
-    <p v-if="!hasShop" class="muted">这座岛还没开店。开店后，访客可以在这里留言。</p>
+    <h3>{{ t('guestbook.title') }}</h3>
+    <p v-if="readOnly" class="muted" data-testid="guestbook-replay-note">{{ t('guestbook.replayNote') }}</p>
+    <p v-if="!hasShop" class="muted">{{ t('guestbook.noShop') }}</p>
 
     <form v-if="hasShop && !readOnly" class="compose" @submit.prevent="send">
       <label>
-        留一句话（1–{{ MAX }} 字）
-        <input v-model="text" :maxlength="MAX + 20" placeholder="例如 拿铁很好喝！" data-testid="message-input" />
+        {{ t('guestbook.prompt', { max: MAX }) }}
+        <input v-model="text" :maxlength="MAX + 20" :placeholder="t('guestbook.placeholder')" data-testid="message-input" />
       </label>
       <div class="row">
         <span class="muted" :class="{ over: textLength(text) > MAX }">{{ textLength(text) }} / {{ MAX }}</span>
-        <button class="btn" :disabled="sending || textLength(text) < 1 || textLength(text) > MAX" data-testid="send-message">留言</button>
+        <button class="btn" :disabled="sending || textLength(text) < 1 || textLength(text) > MAX" data-testid="send-message">{{ t('guestbook.send') }}</button>
       </div>
       <p v-if="sendError" class="error">{{ sendError }}</p>
     </form>
 
     <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="items === null" class="muted">加载中…</p>
-    <p v-else-if="!items.length && hasShop" class="muted">还没有留言。</p>
+    <p v-else-if="items === null" class="muted">{{ t('common.loading') }}</p>
+    <p v-else-if="!items.length && hasShop" class="muted">{{ t('guestbook.empty') }}</p>
     <ul v-if="items?.length" class="list">
       <li v-for="it in items" :key="it.id" :class="{ hidden: it.hidden }">
         <span class="muted">{{ it.author }} · {{ when(it.createdAt) }}</span><br />
         <span class="text">{{ it.text }}</span>
         <span v-if="!readOnly && !it.hidden" class="ops">
-          <button v-if="isOwner" class="link" :disabled="busyId === it.id" @click="hide(it)">隐藏</button>
-          <span v-if="reported.has(it.id)" class="muted">已举报</span>
-          <button v-else class="link" :disabled="busyId === it.id" @click="report(it)">举报</button>
+          <button v-if="isOwner" class="link" :disabled="busyId === it.id" @click="hide(it)">{{ t('guestbook.hide') }}</button>
+          <span v-if="reported.has(it.id)" class="muted">{{ t('guestbook.reported') }}</span>
+          <button v-else class="link" :disabled="busyId === it.id" @click="report(it)">{{ t('guestbook.report') }}</button>
         </span>
       </li>
     </ul>
-    <button v-if="more" class="btn ghost more" @click="loadMore">更早的留言</button>
+    <button v-if="more" class="btn ghost more" @click="loadMore">{{ t('guestbook.more') }}</button>
   </section>
 </template>
 

@@ -1,22 +1,27 @@
 import type { Island } from './api'
+import { t } from './i18n'
+import type { MessageKey } from './locales'
 import type { Edit } from './generated/Edit'
 import type { Target } from './generated/Target'
 import type { Tone } from './generated/Tone'
 import type { Surface } from './generated/Surface'
 
-export const targets: Record<Target, string> = { town: '小镇', shop: '店铺', product: '商品' }
-export const surfaces: Record<Surface, string> = { stone: '青石', brick: '红砖', wood: '木板', sand: '沙土', natural: '原貌' }
-export const tones: Record<Tone, string> = { original: '原色', rose: '蔷薇', mint: '薄荷', dusk: '暮紫' }
+/** 词条键：显示时用 t() 取，才能跟随语言切换。 */
+export const targets: Record<Target, MessageKey> = { town: 'design.target_town', shop: 'design.target_shop', product: 'design.target_product' }
+export const surfaces: Record<Surface, MessageKey> = {
+  stone: 'design.surface_stone', brick: 'design.surface_brick', wood: 'design.surface_wood', sand: 'design.surface_sand', natural: 'design.surface_natural',
+}
+export const tones: Record<Tone, MessageKey> = { original: 'design.tone_original', rose: 'design.tone_rose', mint: 'design.tone_mint', dusk: 'design.tone_dusk' }
 export const tint: Record<Tone, number> = { original: 0xffffff, rose: 0xffa4aa, mint: 0xa2ffe3, dusk: 0xc3b2ff }
 
 export function describeEdit(edit: Edit): string {
   switch (edit.type) {
-    case 'rename': return `${targets[edit.target]}改名为「${edit.name}」`
-    case 'river': return `调整河道 · ${edit.tiles.length} 格`
-    case 'pave': return `${edit.tiles.length} 格地面 · ${surfaces[edit.surface]}`
-    case 'move': return `搬迁建筑 (${edit.x},${edit.y}) → (${edit.to})`
-    case 'paint': return `建筑换色 (${edit.x},${edit.y}) · ${tones[edit.tone]}`
-    case 'remove': return `拆除建筑 (${edit.x},${edit.y})`
+    case 'rename': return t('design.editRename', { target: t(targets[edit.target]), name: edit.name })
+    case 'river': return t('design.editRiver', { n: edit.tiles.length })
+    case 'pave': return t('design.editPave', { n: edit.tiles.length, surface: t(surfaces[edit.surface]) })
+    case 'move': return t('design.editMove', { x: edit.x, y: edit.y, to: String(edit.to) })
+    case 'paint': return t('design.editPaint', { x: edit.x, y: edit.y, tone: t(tones[edit.tone]) })
+    case 'remove': return t('design.editRemove', { x: edit.x, y: edit.y })
   }
 }
 

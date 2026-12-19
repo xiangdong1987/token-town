@@ -4,6 +4,7 @@
 // 点「我已保存」或关闭本框（组件卸载）即丢弃。
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { type AgentGrant, ApiError, type GrantScope, type NewAgentGrant, api } from '../api'
+import { t } from '../i18n'
 import { LABEL_MAX, TTL_OPTIONS, formatTime, grantState, scopeName } from '../proposals'
 
 const emit = defineEmits<{ close: []; revoked: [] }>()
@@ -32,7 +33,7 @@ async function loadGrants() {
     grants.value = (await api.grants()).items
     now.value = Date.now()
   } catch (e) {
-    listError.value = e instanceof ApiError ? e.message : '凭据列表读取失败'
+    listError.value = e instanceof ApiError ? e.message : t('agent.listFailed')
   }
 }
 
@@ -47,7 +48,7 @@ async function create() {
     label.value = ''
     await loadGrants()
   } catch (e) {
-    createError.value = e instanceof ApiError ? e.message : '网络中断，凭据可能没有创建，请刷新列表看看'
+    createError.value = e instanceof ApiError ? e.message : t('agent.createNet')
     void loadGrants()
   } finally {
     creating.value = false
@@ -61,7 +62,7 @@ async function copyToken() {
     copied.value = true
   } catch {
     copied.value = false
-    createError.value = '复制失败，请手动选中凭据复制'
+    createError.value = t('agent.copyFailed')
   }
 }
 
@@ -79,7 +80,7 @@ async function revoke(id: number) {
     revoking.value = null
     emit('revoked')
   } catch (e) {
-    listError.value = e instanceof ApiError ? e.message : '网络中断，请刷新列表确认是否已撤销'
+    listError.value = e instanceof ApiError ? e.message : t('agent.revokeNet')
   } finally {
     revokeBusy.value = false
     await loadGrants()
@@ -107,53 +108,53 @@ onBeforeUnmount(forgetToken)
 <template>
   <div class="scrim" @click.self="onScrim">
     <div class="pixel-box dialog" role="dialog" aria-modal="true" aria-labelledby="agent-title" data-testid="agent-panel">
-      <button class="close" aria-label="关闭" @click="close">×</button>
-      <h3 id="agent-title">连接 AI</h3>
-      <p class="muted">把你自己的 AI 客户端（例如 Claude Code）接进来。AI 只能读取和提出方案，每个方案都要你在这里确认才会执行。</p>
+      <button class="close" :aria-label="t('agent.close')" @click="close">×</button>
+      <h3 id="agent-title">{{ t('agent.title') }}</h3>
+      <p class="muted">{{ t('agent.intro') }}</p>
 
       <section v-if="created" class="token-box" data-testid="new-token" aria-live="polite">
-        <h4>凭据已创建：{{ created.label }}</h4>
-        <p class="warn">这串凭据只显示这一次，关掉就看不到了。</p>
+        <h4>{{ t('agent.created', { label: created.label }) }}</h4>
+        <p class="warn">{{ t('agent.onceWarn') }}</p>
         <div class="token-row">
-          <input class="token" readonly :value="created.token" aria-label="新凭据" spellcheck="false" autocomplete="off" @focus="selectAll" />
-          <button class="btn" data-testid="copy-token" @click="copyToken">{{ copied ? '已复制' : '复制' }}</button>
+          <input class="token" readonly :value="created.token" :aria-label="t('agent.newToken')" spellcheck="false" autocomplete="off" @focus="selectAll" />
+          <button class="btn" data-testid="copy-token" @click="copyToken">{{ copied ? t('agent.copied') : t('agent.copy') }}</button>
         </div>
         <ol class="steps">
-          <li>构建本地程序：在仓库根目录运行 <code>just mcp-build</code></li>
-          <li>运行 <code>town-mcp login</code>，粘贴凭据后回车（存进系统钥匙串）</li>
-          <li>在 Claude Code 里添加：<code>claude mcp add town -- /绝对路径/town-mcp</code></li>
+          <li>{{ t('agent.step1') }} <code>just mcp-build</code></li>
+          <li>{{ t('agent.step2Pre') }} <code>town-mcp login</code>{{ t('agent.step2Post') }}</li>
+          <li>{{ t('agent.step3') }}<code>claude mcp add town -- {{ t('agent.step3Path') }}</code></li>
         </ol>
-        <p class="muted">详细说明见仓库 docs/connect-ai.md。凭据不要写进配置文件或发给别人；丢了就撤销后重建。</p>
-        <button class="btn ghost" @click="forgetToken">我已保存，隐藏凭据</button>
+        <p class="muted">{{ t('agent.docsNote') }}</p>
+        <button class="btn ghost" @click="forgetToken">{{ t('agent.saved') }}</button>
       </section>
 
       <form v-else class="create" @submit.prevent="create">
-        <h4>新建凭据</h4>
-        <div class="field" role="radiogroup" aria-label="范围">
-          <label class="radio"><input v-model="scope" type="radio" value="read" /> 只读：AI 只能查看</label>
-          <label class="radio"><input v-model="scope" type="radio" value="propose" /> 读取＋提案：AI 还能提交方案（仍要你确认）</label>
+        <h4>{{ t('agent.newGrant') }}</h4>
+        <div class="field" role="radiogroup" :aria-label="t('agent.scope')">
+          <label class="radio"><input v-model="scope" type="radio" value="read" /> {{ t('agent.scopeReadDesc') }}</label>
+          <label class="radio"><input v-model="scope" type="radio" value="propose" /> {{ t('agent.scopeProposeDesc') }}</label>
         </div>
         <label>
-          名称
-          <input v-model="label" :maxlength="LABEL_MAX + 8" placeholder="例如 Claude Code · 笔记本" data-testid="grant-label" />
+          {{ t('agent.name') }}
+          <input v-model="label" :maxlength="LABEL_MAX + 8" :placeholder="t('agent.namePlaceholder')" data-testid="grant-label" />
         </label>
         <label>
-          有效期
+          {{ t('agent.ttl') }}
           <select v-model.number="ttl">
             <option v-for="o in TTL_OPTIONS" :key="o.hours" :value="o.hours">{{ o.label }}</option>
           </select>
         </label>
-        <p v-if="labelLength() > LABEL_MAX" class="error">名称最多 {{ LABEL_MAX }} 个字</p>
+        <p v-if="labelLength() > LABEL_MAX" class="error">{{ t('agent.nameTooLong', { max: LABEL_MAX }) }}</p>
         <button class="btn" :disabled="creating || labelLength() < 1 || labelLength() > LABEL_MAX" data-testid="create-grant">
-          {{ creating ? '创建中…' : '创建凭据' }}
+          {{ creating ? t('agent.creating') : t('agent.create') }}
         </button>
       </form>
       <p v-if="createError" class="error">{{ createError }}</p>
 
       <section class="grants">
-        <h4>我的凭据</h4>
+        <h4>{{ t('agent.mine') }}</h4>
         <p v-if="listError" class="error">{{ listError }}</p>
-        <p v-if="!grants.length && !listError" class="muted">还没有凭据</p>
+        <p v-if="!grants.length && !listError" class="muted">{{ t('agent.none') }}</p>
         <ul class="list">
           <li v-for="g in grants" :key="g.id" :class="{ dead: grantState(g, now) !== 'active' }" data-testid="grant-row">
             <div class="head">
@@ -161,20 +162,20 @@ onBeforeUnmount(forgetToken)
               <span class="name" :title="g.label">{{ g.label }}</span>
             </div>
             <span class="muted">
-              <template v-if="grantState(g, now) === 'revoked'">已撤销 · {{ formatTime(g.revokedAt ?? '') }}</template>
-              <template v-else-if="grantState(g, now) === 'expired'">已过期 · {{ formatTime(g.expiresAt) }}</template>
-              <template v-else>到期 {{ formatTime(g.expiresAt) }}</template>
-              · {{ g.lastUsedAt ? `最近使用 ${formatTime(g.lastUsedAt)}` : '还没用过' }}
+              <template v-if="grantState(g, now) === 'revoked'">{{ t('agent.revokedAt', { time: formatTime(g.revokedAt ?? '') }) }}</template>
+              <template v-else-if="grantState(g, now) === 'expired'">{{ t('agent.expiredAt', { time: formatTime(g.expiresAt) }) }}</template>
+              <template v-else>{{ t('agent.expiresAt', { time: formatTime(g.expiresAt) }) }}</template>
+              · {{ g.lastUsedAt ? t('agent.lastUsed', { time: formatTime(g.lastUsedAt) }) : t('agent.neverUsed') }}
             </span>
             <div v-if="grantState(g, now) === 'active'" class="revoke">
               <template v-if="revoking === g.id">
-                <span>撤销后 AI 立即无法使用它，它提交的待确认方案也会作废。</span>
+                <span>{{ t('agent.revokeWarn') }}</span>
                 <div class="actions">
-                  <button class="btn" :disabled="revokeBusy" data-testid="revoke-confirm" @click="revoke(g.id)">确定撤销</button>
-                  <button class="btn ghost" @click="revoking = null">取消</button>
+                  <button class="btn" :disabled="revokeBusy" data-testid="revoke-confirm" @click="revoke(g.id)">{{ t('agent.revokeConfirm') }}</button>
+                  <button class="btn ghost" @click="revoking = null">{{ t('agent.cancel') }}</button>
                 </div>
               </template>
-              <button v-else class="link" data-testid="revoke" @click="revoking = g.id">撤销</button>
+              <button v-else class="link" data-testid="revoke" @click="revoking = g.id">{{ t('agent.revoke') }}</button>
             </div>
           </li>
         </ul>

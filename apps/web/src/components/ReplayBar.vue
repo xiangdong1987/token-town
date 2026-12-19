@@ -1,14 +1,15 @@
 <script setup lang="ts">
 // 回放横幅：醒目提示当前看的是过去的只读快照，并可回到现在。
+import { t } from '../i18n'
 defineProps<{ seq: number; label: string | null }>()
 const emit = defineEmits<{ exit: [] }>()
 </script>
 
 <template>
   <div class="pixel-box replay-bar" role="status" data-testid="replay-bar">
-    <span class="title">回放中 · 第 {{ seq }} 条 · 只读</span>
+    <span class="title">{{ t('panels.replayTitle', { seq }) }}</span>
     <span v-if="label" class="muted">{{ label }}</span>
-    <button class="btn" data-testid="replay-exit" @click="emit('exit')">回到现在</button>
+    <button class="btn" data-testid="replay-exit" @click="emit('exit')">{{ t('panels.replayExit') }}</button>
   </div>
 </template>
 
