@@ -1,0 +1,6 @@
+# Caddy 自动申请并续期 Let's Encrypt 证书。
+# 前提：TOWN_DOMAIN 的 DNS A/AAAA 记录指向本机，且 80、443 端口可从公网访问。
+{$TOWN_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy server:8080
+}

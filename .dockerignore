@@ -1,0 +1,14 @@
+# 只把构建需要的源码送进 docker build
+.git
+.github
+.claude
+.superpowers
+target
+**/node_modules
+apps/web/dist
+deploy
+docs
+assets
+*.md
+.env
+**/.env

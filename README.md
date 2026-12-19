@@ -68,6 +68,8 @@ CI 在 PR 上只跑 Ubuntu 一轮（格式、clippy、测试、数据库测试�
 | `TOWN_PUBLIC_URL` | `http://{TOWN_ADDR}` | 生成邀请链接和 GitHub 回调地址用的地址 |
 | `TOWN_GITHUB_CLIENT_ID`、`TOWN_GITHUB_CLIENT_SECRET` | 无 | GitHub 登录，两个都设了才启用，见 [GitHub 登录与找回](docs/github-login.md) |
 
+部署到自己的服务器（数据库与服务两个独立的 Compose 栈，Caddy 自动 HTTPS；邀请、升级、备份恢复）见 [部署](docs/deploy.md)。
+
 | 路径 | 说明 |
 |---|---|
 | `crates/town-core` | 纯规则：地形生成、建造与上架校验、整数经济、事件 |

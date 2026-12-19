@@ -1,0 +1,61 @@
+# Token Town 服务部署：town-server（含网页），只监听本机 127.0.0.1:8092。
+# 对外 HTTPS 二选一：宿主机已有 nginx 时用 deploy/nginx/ 的模板反代；
+# 否则在 .env 里设 COMPOSE_PROFILES=caddy，启用下面自带的 Caddy（自动证书）。
+# 数据库不在这个栈里：PostgreSQL 是单独的栈 deploy/postgres（token-town-postgres），
+# 两者通过它创建的共享 docker 网络连接（默认 town-net）。先起数据库栈，详见 docs/deploy.md。
+# 密钥放在同目录的 .env（不提交，模板见 env.example）。
+name: token-town
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: token-town:${TOWN_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    # tini 作为 1 号进程，docker stop 时能正常结束 town-server
+    init: true
+    environment:
+      # 例：postgres://town:<密码>@town-db:5432/town（town-db 是数据库容器名）
+      TOWN_DATABASE_URL: ${TOWN_DATABASE_URL:?在 deploy/.env 里设置 TOWN_DATABASE_URL}
+      TOWN_ADDR: 0.0.0.0:8080
+      TOWN_WEB_DIR: /app/web
+      TOWN_PUBLIC_URL: ${TOWN_PUBLIC_URL:-https://${TOWN_DOMAIN:?在 deploy/.env 里设置 TOWN_DOMAIN}}
+      TOWN_MAP_SEED: ${TOWN_MAP_SEED:-20261218}
+      # 两个都非空才启用 GitHub 登录
+      TOWN_GITHUB_CLIENT_ID: ${TOWN_GITHUB_CLIENT_ID:-}
+      TOWN_GITHUB_CLIENT_SECRET: ${TOWN_GITHUB_CLIENT_SECRET:-}
+    networks:
+      - default
+      - db
+    # 只监听本机，由宿主机 nginx 或下面的 caddy 反向代理。
+    ports:
+      - "127.0.0.1:${TOWN_HOST_PORT:-8092}:8080"
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - server
+    environment:
+      TOWN_DOMAIN: ${TOWN_DOMAIN}
+    ports:
+      - "${TOWN_HTTP_PORT:-80}:80"
+      - "${TOWN_HTTPS_PORT:-443}:443"
+      - "${TOWN_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    # caddy 只在 default 网络，碰不到数据库。
+
+networks:
+  # 数据库栈创建的网络，本栈只加入不管理。
+  db:
+    external: true
+    name: ${TOWN_DB_NETWORK:-town-net}
+
+volumes:
+  caddy-data:
+  caddy-config:
