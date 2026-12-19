@@ -22,7 +22,7 @@
 - 所有「撤销整条连接」（玩家撤销、重放、授权码重用、同客户端重新授权替换、`/oauth/revoke`）都在同一事务里把该凭据的 `pending` 提案改为 `revoked` 并在提交后 `proposals::notify`，与现有 `revoke_grant` 一致。
 - `/mcp` 只认 Bearer：无 Authorization 头或令牌无效 → 401，头 `WWW-Authenticate: Bearer resource_metadata="<P>/.well-known/oauth-protected-resource/mcp"`；带 `Origin` 且不等于 `<P>` 的源 → 403；不回落 cookie。
 - 服务器不得因本功能多出 `keyring` / `rpassword` / dbus 依赖。T10：对外 HTTP 只发给已配置的身份提供方，`/mcp` 的回调只发往本机回环地址。
-- 迁移号 `0014_remote_mcp.sql`（main 上已有到 0013）。线上是先起新版再停旧版：只加表、加可空列、放宽或拆分约束，旧代码读写 `agent_grants` 不受影响。
+- 迁移号 `0016_remote_mcp.sql`（main 上已有到 0015）。线上是先起新版再停旧版：只加表、加可空列、放宽或拆分约束，旧代码读写 `agent_grants` 不受影响。
 - 面向玩家的文案用中文，不出现 `just`、「仓库根目录」。
 
 ## Review Focus
@@ -78,7 +78,7 @@ fn bearer_from_parts_takes_exactly_one_bearer() {
 ### Task 2: 迁移、`public_url`、元数据与动态注册
 
 **Files:**
-- Create: `crates/town-server/migrations/0014_remote_mcp.sql`、`crates/town-server/src/oauth.rs`、`crates/town-server/tests/oauth.rs`
+- Create: `crates/town-server/migrations/0016_remote_mcp.sql`、`crates/town-server/src/oauth.rs`、`crates/town-server/tests/oauth.rs`
 - Modify: `crates/town-server/src/lib.rs`（`AppState`、`mod oauth`）、`crates/town-server/src/main.rs`、`crates/town-server/src/api.rs`（路由）、`crates/town-server/tests/common/mod.rs`
 
 **Interfaces:**
