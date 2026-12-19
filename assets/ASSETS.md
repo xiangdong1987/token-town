@@ -90,3 +90,19 @@ OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为透明 PNG。路径
 | sprites/maple.png | 红枫 | 32×48 |
 | sprites/signpost.png | 路牌 | 32×48 |
 | sprites/mushrooms.png | 蘑菇丛 | 32×48 |
+
+## 秋日渔港
+
+OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为透明 PNG。路径相对于 `apps/web/public/assets/`。许可与署名按生成时适用的 OpenAI 条款处理。
+
+| 文件 | 内容 | 尺寸 |
+|---|---|---|
+| people/fisher.png | 渔夫 | 32×32 |
+| sprites/lighthouse.png | 灯塔 | 32×48 |
+| sprites/boathouse.png | 渔屋 | 32×48 |
+| sprites/fishstall.png | 鱼摊 | 32×48 |
+| sprites/fishcrate.png | 鱼箱 | 32×48 |
+| sprites/lifebuoy.png | 救生圈 | 32×48 |
+| sprites/sailboat.png | 帆船 | 32×48 |
+| sprites/rowboat.png | 划艇 | 32×48 |
+| sprites/gull.png | 海鸥 | 32×48 |

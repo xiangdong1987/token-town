@@ -682,6 +682,17 @@ async fn stream_notifies_after_commit() {
 async fn scenery_persists_and_replays() {
     check_scenery(
         &[
+            "lighthouse",
+            "boathouse",
+            "fishstall",
+            "fishcrate",
+            "lifebuoy",
+        ],
+        3,
+    )
+    .await;
+    check_scenery(
+        &[
             "windmill",
             "barn",
             "greenhouse",
