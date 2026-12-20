@@ -11,5 +11,5 @@ CREATE TABLE award_reads (
     FOREIGN KEY (world_id, player_id) REFERENCES memberships(world_id, player_id)
 );
 
--- 摘要按账本行的处置记录找 PR 编号。
-CREATE INDEX pr_awards_admin_action ON pr_awards (admin_action_id);
+-- 摘要按账本行的处置记录找 PR 编号；一条处置记录只对应一笔发奖（award 每次都新写处置记录），重复会让摘要多出一行。
+CREATE UNIQUE INDEX pr_awards_admin_action ON pr_awards (admin_action_id);

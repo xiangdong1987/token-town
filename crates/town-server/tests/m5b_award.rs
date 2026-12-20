@@ -155,6 +155,20 @@ async fn award_credits_bound_author() {
             .await
             .is_err()
     );
+    // 一条处置记录只对应一笔发奖：同一 admin_action_id 的第二行被数据库拒绝。
+    let dup = sqlx::query(
+        "INSERT INTO pr_awards (repo, pr_number, admin_action_id, player_id, amount)
+         VALUES ($1, 8, $2, $3, 50)",
+    )
+    .bind(REPO)
+    .bind(out.action_id)
+    .bind(pid)
+    .execute(&env.pool)
+    .await;
+    assert!(
+        matches!(&dup, Err(sqlx::Error::Database(d)) if d.is_unique_violation()),
+        "{dup:?}"
+    );
     cleanup(env).await;
 }
 

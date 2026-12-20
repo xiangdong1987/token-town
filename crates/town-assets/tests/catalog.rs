@@ -512,6 +512,40 @@ fn os_junk_files_are_ignored_in_kind_dirs_and_at_root() {
 }
 
 #[test]
+fn junk_and_gitkeep_names_are_skipped_only_as_regular_files() {
+    // 目录用了杂项文件或 .gitkeep 的名字：不能借此藏进未检查的文件
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "plum", "alice");
+    put(dir.path(), "contrib/icons/Thumbs.db/huge.bin", b"x");
+    put(dir.path(), "contrib/decor/.gitkeep/x.png", b"x");
+    put(dir.path(), "contrib/._stash/x.png", b"x");
+    let r = check_all(dir.path(), &CheckOptions::default());
+    let f = contrib(&r, "pairing");
+    assert!(!f.ok && f.details.len() == 3, "{f:?}");
+    for name in ["icons/Thumbs.db", "decor/.gitkeep", "contrib/._stash"] {
+        assert!(f.details.iter().any(|d| d.contains(name)), "{name}：{f:?}");
+    }
+    assert!(load(&dir.path().join("contrib")).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_junk_name_fails_pairing() {
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "plum", "alice");
+    let real = dir.path().join("real.bin");
+    fs::write(&real, b"x").unwrap();
+    std::os::unix::fs::symlink(&real, dir.path().join("contrib/icons/.DS_Store")).unwrap();
+    std::os::unix::fs::symlink(&real, dir.path().join("contrib/desktop.ini")).unwrap();
+    let r = check_all(dir.path(), &CheckOptions::default());
+    let f = contrib(&r, "pairing");
+    assert!(!f.ok && f.details.len() == 2, "{f:?}");
+    for name in ["icons/.DS_Store", "contrib/desktop.ini"] {
+        assert!(f.details.iter().any(|d| d.contains(name)), "{name}：{f:?}");
+    }
+}
+
+#[test]
 fn os_junk_names_never_count_as_assets() {
     // 只有 ._plum.png，没有 plum.png：plum.toml 仍然缺图，不能拿杂项文件凑数。
     let dir = tempfile::tempdir().unwrap();

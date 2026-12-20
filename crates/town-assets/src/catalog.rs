@@ -121,7 +121,8 @@ const GITKEEP: &str = ".gitkeep";
 
 /// 操作系统自己生成的元数据文件（macOS Finder 的 `.DS_Store`、AppleDouble `._*`，
 /// Windows 的 `Thumbs.db`、`desktop.ini`）：素材目录与 `contrib/` 根目录里一律静默跳过，
-/// 既不算素材也不报错。名字必须完全一致（`._` 只看前缀），其余隐藏文件照旧报错。
+/// 既不算素材也不报错——仅限普通文件，同名的目录或符号链接照常报错。
+/// 名字必须完全一致（`._` 只看前缀），其余隐藏文件照旧报错。
 fn is_os_junk(name: &str) -> bool {
     matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") || name.starts_with("._")
 }
@@ -142,10 +143,11 @@ fn check_root(contrib: &Path, pairing: &mut Vec<String>) {
         .collect();
     names.sort();
     for name in names {
-        if is_os_junk(&name) {
+        let path = contrib.join(&name);
+        // 只有普通文件才按杂项跳过；同名的目录或链接照常报错，免得借名字藏进未检查的文件
+        if is_os_junk(&name) && is_regular_file(&path) {
             continue;
         }
-        let path = contrib.join(&name);
         let ft = std::fs::symlink_metadata(&path).map(|m| m.file_type());
         if KINDS.iter().any(|k| dir_name(*k) == name) {
             if !ft.is_ok_and(|t| t.is_dir()) {
@@ -212,7 +214,8 @@ fn scan(contrib: &Path) -> Scan {
         for e in names {
             let name = e.file_name().to_string_lossy().into_owned();
             let label = format!("{}/{name}", dir_name(kind));
-            if name == GITKEEP || is_os_junk(&name) {
+            // 只有普通文件才跳过；同名的目录或链接落到下面的报错
+            if (name == GITKEEP || is_os_junk(&name)) && is_regular_file(&e.path()) {
                 continue;
             }
             if name.starts_with('.') {

@@ -224,6 +224,32 @@ async fn forged_award_cursor_cannot_hide_later_awards() {
 
 #[tokio::test]
 #[ignore = "需要 PostgreSQL"]
+async fn visitor_read_moves_only_own_award_cursor() {
+    let (env, wid, amu) = ready().await;
+    let bob = member(&env, "Bob", 5151).await;
+    let l1 = give(&env, wid, 7, 4242, 50).await;
+
+    // Bob 在阿木的岛上标记已读，带上阿木那笔奖励的账本编号：Bob 自己还没有奖励，位置停在 0
+    let visit = Member {
+        cookie: bob.cookie.clone(),
+        island: amu.island.clone(),
+    };
+    let r = read(&env, &visit, 0, Some(l1)).await;
+    assert_eq!(r.body["awardCursor"], 0, "{}", r.body);
+    // Bob 有了自己的奖励后，在阿木的岛上回传它：记下的是 Bob 自己的位置
+    let lb = give(&env, wid, 8, 5151, 10).await;
+    let r = read(&env, &visit, 0, Some(lb)).await;
+    assert_eq!(r.body["awardCursor"], lb, "{}", r.body);
+    // 只动了 Bob 自己的位置：Bob 的奖励看过了，阿木的仍然显示
+    assert_eq!(summary(&env, &bob.cookie).await["awards"], json!([]));
+    let s = summary(&env, &amu.cookie).await;
+    assert_eq!(s["awards"], json!([award_json(l1, 7, 50)]), "{s}");
+
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
 async fn old_client_read_keeps_awards_showing() {
     let (env, wid, amu) = ready().await;
     let l1 = give(&env, wid, 7, 4242, 50).await;
