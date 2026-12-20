@@ -1304,9 +1304,11 @@ async function copyLink() {
 .shop p { margin: 4px 0; }
 
 .redesign { margin: 4px 3px 14px; width: calc(100% - 6px); }
-.items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+/* 三列等宽：minmax(0, 1fr) 不让长名字把所在列撑宽、把别的列挤出面板；放不下的名字折行。
+   左右内边距 2px：桌面面板里格子约 77px，「工作室 · 10」这类三字名加两位价格宽 72px，要留在一行。 */
+.items { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
 .item {
-  white-space: nowrap; font-size: 12px; text-align: center; padding: 8px 4px 6px; color: var(--ink);
+  min-width: 0; overflow-wrap: anywhere; font-size: 12px; text-align: center; padding: 8px 2px 6px; color: var(--ink);
   background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
 }
 .by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
