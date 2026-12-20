@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
+// 画图集的脚本和图集本身：只在测试里读，用来核对帧号没有对错
+import spriteScript from '../../../assets/scenery-sprites.py?raw'
+import atlasUrl from '../public/assets/scenery/scenery.png?inline'
 import { tileToScreen } from './iso'
 import {
   type Ground,
   type SceneryItem,
   type SceneryName,
   type SceneryView,
+  BUTTERFLY_FRAMES,
+  CRAB_FRAMES,
   CRAB_RANGE,
+  FISH_FRAME,
   FISH_JUMP_MS,
+  FRAME,
   butterflyHosts,
   crabWalk,
   fishJump,
@@ -281,5 +288,38 @@ describe('fishSpots', () => {
   it('没有地形或全是海时没有地方可跳', () => {
     expect(fishSpots([])).toEqual([])
     expect(fishSpots(Array.from({ length: 32 }, () => '~'.repeat(32)))).toEqual([])
+  })
+})
+
+describe('图集', () => {
+  /** 脚本里 FRAMES 列表的顺序，就是图集里的帧号。 */
+  const start = spriteScript.indexOf('FRAMES = [')
+  const names = spriteScript
+    .slice(start + 'FRAMES = ['.length, spriteScript.indexOf(']', start))
+    .replace(/#.*$/gm, '')
+    .match(/[A-Z_]+/g) ?? []
+  const camel = (s: string) => s.toLowerCase().replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+
+  it('每件点缀的帧号和画素材的脚本对得上', () => {
+    expect(names.length).toBe(32)
+    for (const [name, frame] of Object.entries(FRAME)) {
+      expect(camel(names[frame]), `${name} → 第 ${frame} 帧`).toBe(name === 'crab' ? 'crabA' : name)
+    }
+  })
+
+  it('螃蟹、蝴蝶和鱼的帧号也对得上', () => {
+    expect(CRAB_FRAMES.map((f) => names[f])).toEqual(['CRAB_A', 'CRAB_B'])
+    expect(BUTTERFLY_FRAMES.map((pair) => pair.map((f) => names[f]))).toEqual([
+      ['BUTTERFLY_WHITE_OPEN', 'BUTTERFLY_WHITE_SHUT'],
+      ['BUTTERFLY_ORANGE_OPEN', 'BUTTERFLY_ORANGE_SHUT'],
+    ])
+    expect(names[FISH_FRAME]).toBe('FISH')
+  })
+
+  it('图集是 8 列 4 行、每格 16 像素', () => {
+    const bytes = atob(atlasUrl.slice(atlasUrl.indexOf(',') + 1))
+    const u32 = (at: number) => ((bytes.charCodeAt(at) << 24) | (bytes.charCodeAt(at + 1) << 16) | (bytes.charCodeAt(at + 2) << 8) | bytes.charCodeAt(at + 3)) >>> 0
+    // PNG 的 IHDR：第 16–23 字节是宽和高
+    expect([u32(16), u32(20)]).toEqual([8 * 16, (names.length / 8) * 16])
   })
 })
