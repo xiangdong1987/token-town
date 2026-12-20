@@ -12,6 +12,8 @@ import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
 import { rocketOffset, rocketPose } from './rocket'
 import { SceneryLayer } from './SceneryLayer'
+import { GroundWeatherLayer } from './GroundWeatherLayer'
+import type { Weather } from './weather'
 import { PRELOAD_KINDS, anchorOf, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
 import { type ArtifactSign, FORMAT_ICON } from './artifacts'
@@ -55,6 +57,9 @@ interface SignHit {
 export class IslandScene extends Phaser.Scene {
   private residents = new ResidentLayer(this)
   private scenery = new SceneryLayer(this)
+  private groundWeather = new GroundWeatherLayer(this)
+  /** 场景建好之前就收到的天气，建好后补上。 */
+  private sky: Weather = 'sun'
   private view: SceneView = { replaying: false, inStock: false, terrain: [], buildings: [], draft: [], tool: null, errorTile: null, islandId: null }
   private ground!: Phaser.GameObjects.Graphics
   private objects!: Phaser.GameObjects.Graphics
@@ -171,6 +176,8 @@ export class IslandScene extends Phaser.Scene {
       this.press = null
       this.dragging = false
     })
+    this.groundWeather.create()
+    this.groundWeather.setWeather(this.sky)
     this.ready = true
     this.redraw()
     // 字体按需加载：加载完再重绘，地图标签才不会停在回退字体
@@ -202,6 +209,12 @@ export class IslandScene extends Phaser.Scene {
     }
   }
 
+  /** 当前天气：地面跟着积雪、积水。只影响画面。 */
+  setWeather(sky: Weather) {
+    this.sky = sky
+    if (this.ready) this.groundWeather.setWeather(sky)
+  }
+
   setView(view: SceneView) {
     this.view = view
     if (this.ready) this.redraw()
@@ -211,6 +224,7 @@ export class IslandScene extends Phaser.Scene {
     if (!this.ready) return
     this.residents.update(delta)
     this.scenery.update(time)
+    this.groundWeather.update(time)
     if (!this.view.replaying) {
       for (const { image, y } of this.boats) {
         image.y = y + Math.round(1.3 * Math.sin(time / 650 + image.x / 40))
@@ -370,6 +384,7 @@ export class IslandScene extends Phaser.Scene {
     this.drawSigns(tops)
     this.residents.sync(this.view)
     this.scenery.sync(this.view)
+    this.groundWeather.sync(this.view)
     if (this.view.errorTile) {
       const { x, y } = this.view.errorTile
       pixelCross(g, x, y, 0xd0342c)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { t } from '../i18n'
-import { animateWeather, modes, period, preferences, weatherAt } from '../weather'
+import { type Weather, animateWeather, modes, period, preferences, weatherAt } from '../weather'
 import { createMusic } from '../music'
 
 const key = 'tt.atmosphere'
@@ -12,6 +12,9 @@ function load() {
 const settings = reactive(load())
 const now = ref(Date.now())
 const sky = computed(() => weatherAt(settings.mode, now.value))
+// 地图据此在地面上积雪、积水
+const emit = defineEmits<{ sky: [Weather] }>()
+watch(sky, (s) => emit('sky', s), { immediate: true })
 const panel = ref<HTMLDialogElement>()
 const canvas = ref<HTMLCanvasElement>()
 const failed = ref(false)

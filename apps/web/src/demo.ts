@@ -5,6 +5,7 @@ import { IslandScene } from './IslandScene'
 import type { Building, Kind } from './api'
 import { tileToScreen } from './iso'
 import { t } from './i18n'
+import type { Weather } from './weather'
 
 const at = (kind: Kind, x: number, y: number): Building => ({ kind, x, y, name: null })
 const buildings = [
@@ -94,4 +95,5 @@ pause.onclick = () => {
 }
 document.querySelector<HTMLButtonElement>('#reset')!.onclick = restart
 
-createApp(IslandAtmosphere).mount('#atmosphere')
+createApp(IslandAtmosphere, { onSky: (sky: Weather) => scene.setWeather(sky) }).mount('#atmosphere')
+
