@@ -16,10 +16,11 @@ const emit = defineEmits<{ exit: [] }>()
 <style scoped>
 .replay-bar {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 8px 12px; font-size: 12px;
+  padding: 8px 12px; font-size: 12px; line-height: 1.5;
   background: var(--hi); box-shadow:
-    0 -4px 0 0 var(--line), 0 4px 0 0 var(--line), -4px 0 0 0 var(--line), 4px 0 0 0 var(--line),
+    0 0 0 4px var(--line), 0 5px 0 4px var(--lift),
     inset 0 0 0 3px var(--accent);
+  animation: pop-in .14s ease-out;
 }
 .title { font-size: 24px; color: var(--btn); white-space: nowrap; }
 .muted { min-width: 0; overflow-wrap: anywhere; }

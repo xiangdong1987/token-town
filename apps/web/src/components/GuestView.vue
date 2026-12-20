@@ -191,18 +191,18 @@ function useInvite() {
 .invite { display: flex; gap: 12px; align-items: center; flex-basis: 100%; }
 .invite input { margin: 0; }
 .drawer {
-  right: 20px; top: 120px; width: 272px; padding: 14px; font-size: 12px;
+  right: 20px; top: 120px; width: 276px; padding: 16px; font-size: 12px; line-height: 1.6;
   max-height: calc(100vh - 120px - 104px); overflow-y: auto; overscroll-behavior: contain;
+  animation: pop-in .14s ease-out;
 }
 .drawer h3 { font-size: 24px; margin-right: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.close { position: absolute; right: 8px; top: 6px; background: none; color: var(--ink); font-size: 24px; line-height: 1; padding: 2px 6px; }
 .shop-name { color: var(--btn); }
 .shop p { margin: 4px 0; }
 .listing { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
 .listing p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .pix { image-rendering: pixelated; }
 .buy { display: flex; align-items: center; gap: 12px; margin: 12px 3px 3px; }
-.toast { left: 20px; bottom: 96px; padding: 8px 12px; font-size: 12px; max-width: 300px; }
+.toast { left: 20px; bottom: 96px; padding: 8px 12px; font-size: 12px; line-height: 1.5; max-width: 300px; animation: pop-in .14s ease-out; }
 .toolbar { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 12px; display: flex; gap: 12px; font-size: 12px; }
 .short { display: none; }
 

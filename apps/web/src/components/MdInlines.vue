@@ -17,6 +17,6 @@ defineProps<{ nodes: MdInline[] }>()
 </template>
 
 <style scoped>
-code { padding: 0 3px; background: var(--slot); }
+code { padding: 0 3px; border-radius: 4px; background: var(--slot); }
 .omitted { opacity: .7; }
 </style>

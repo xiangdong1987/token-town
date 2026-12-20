@@ -68,12 +68,12 @@ function active(key: Resource) {
 .economy { line-height: 1.5; }
 .summary, .sell { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .summary { color: var(--btn); }
-.receipt { background: var(--hi); border-left: 4px solid var(--accent); padding: 8px; }
+.receipt { background: var(--hi); border-radius: var(--r-ctl); border-left: 4px solid var(--accent); padding: 8px 10px; }
 .row { display: grid; grid-template-columns: 32px 1fr auto; align-items: center; gap: 8px; padding: 6px 5px; border-top: 2px solid var(--slot-line); }
 .row img { image-rendering: pixelated; width: 32px; }
 .dim { opacity: .48; }
-.bar { height: 4px; background: var(--shade); margin: 3px 0; }
-.bar i { display: block; height: 100%; background: #527b43; }
+.bar { height: 6px; border-radius: 3px; background: var(--shade); margin: 3px 0; overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 3px; background: #527b43; }
 .sell { grid-column: 1/-1; }
 .sell input { width: 65px; margin: 0; }
 </style>

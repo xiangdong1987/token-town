@@ -11,6 +11,6 @@ import { locale, setLocale, t } from '../i18n'
 
 <style scoped>
 .locale-switch { display: inline-flex; gap: 4px; }
-.locale-switch button { background: none; color: var(--ink); border: 2px solid var(--line); padding: 2px 8px; font: inherit; cursor: pointer; }
+.locale-switch button { background: none; color: var(--ink); border: 2px solid var(--line); border-radius: var(--r-chip); padding: 2px 8px; font: inherit; cursor: pointer; }
 .locale-switch button.sel { background: var(--line); color: var(--btn-ink); }
 </style>

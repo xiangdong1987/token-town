@@ -19,9 +19,9 @@ const sign = computed(() => infoSignFor(props.building.kind))
 </template>
 
 <style scoped>
-.info-card { position: absolute; z-index: 1; left: 20px; bottom: 150px; padding: 8px 32px 8px 12px; font-size: 12px; max-width: 300px; overflow-wrap: anywhere; }
+.info-card { position: absolute; z-index: 1; left: 20px; bottom: 150px; padding: 8px 36px 8px 12px; font-size: 12px; line-height: 1.5; max-width: 300px; overflow-wrap: anywhere; animation: pop-in .14s ease-out; }
 .by { display: block; margin-top: 2px; font-size: 11px; }
-.close { position: absolute; right: 2px; top: 2px; background: none; color: var(--ink); font-size: 20px; line-height: 1; padding: 2px 6px; }
+.close { right: 6px; top: 6px; width: 24px; height: 24px; font-size: 20px; }
 @media (max-width: 860px) {
   .info-card { left: 12px; right: 12px; bottom: 140px; max-width: none; }
 }

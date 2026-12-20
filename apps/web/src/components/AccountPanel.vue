@@ -68,16 +68,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </template>
 
 <style scoped>
-.scrim { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgb(20 12 6 / 45%); }
+.scrim { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgb(20 12 6 / 45%); animation: fade-in .14s ease-out; }
 .dialog {
   position: relative; width: 100%; max-width: 360px; max-height: calc(100vh - 40px); overflow-y: auto; overscroll-behavior: contain;
   padding: 16px 18px; font-size: 12px; line-height: 1.6;
+  animation: pop-in .14s ease-out;
 }
 .dialog h3 { font-size: 24px; color: var(--btn); margin-right: 40px; }
-.close { position: absolute; right: 8px; top: 6px; background: none; color: var(--ink); font-size: 24px; line-height: 1; padding: 2px 6px; }
 .rows { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; }
 .rows dt { opacity: .7; }
 .rows dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.block { border-top: 3px dashed var(--slot-line); margin-top: 12px; padding-top: 4px; }
+.block { border-top: 2px dashed var(--slot-line); margin-top: 12px; padding-top: 4px; }
 .block .btn { margin-top: 4px; }
 </style>

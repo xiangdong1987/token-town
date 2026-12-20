@@ -217,33 +217,33 @@ onBeforeUnmount(forgetToken)
 </template>
 
 <style scoped>
-.scrim { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgb(20 12 6 / 45%); }
+.scrim { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgb(20 12 6 / 45%); animation: fade-in .14s ease-out; }
 .dialog {
   position: relative; width: 100%; max-width: 400px; max-height: calc(100vh - 40px); overflow-y: auto; overscroll-behavior: contain;
   padding: 16px 18px; font-size: 12px; line-height: 1.6;
+  animation: pop-in .14s ease-out;
 }
 .dialog h3 { font-size: 24px; color: var(--btn); margin-right: 40px; }
-.close { position: absolute; right: 8px; top: 6px; background: none; color: var(--ink); font-size: 24px; line-height: 1; padding: 2px 6px; }
 h4 { margin: 12px 0 6px; }
-.connect { border-top: 3px dashed var(--slot-line); margin-top: 12px; }
+.connect { border-top: 2px dashed var(--slot-line); margin-top: 12px; }
 .copy-row { display: flex; gap: 10px; align-items: center; }
 .cmd { flex: 1; min-width: 0; padding: 6px 8px; user-select: all; }
-.advanced { border-top: 3px dashed var(--slot-line); margin-top: 12px; padding-top: 8px; }
+.advanced { border-top: 2px dashed var(--slot-line); margin-top: 12px; padding-top: 8px; }
 .advanced summary { cursor: pointer; }
 .advanced > .create, .advanced > .token-box { border-top: 0; margin-top: 0; }
-.create, .token-box, .grants { border-top: 3px dashed var(--slot-line); margin-top: 12px; }
+.create, .token-box, .grants { border-top: 2px dashed var(--slot-line); margin-top: 12px; }
 .radio { display: flex; gap: 6px; align-items: baseline; margin: 4px 0; }
 .radio input { width: auto; margin: 0; box-shadow: none; }
 .warn { color: var(--bad); }
 .token-row { display: flex; gap: 10px; align-items: center; }
 .token { flex: 1; min-width: 0; margin-top: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-code { background: var(--slot); padding: 0 4px; overflow-wrap: anywhere; }
+code { background: var(--slot); padding: 0 4px; border-radius: 4px; overflow-wrap: anywhere; }
 .list { list-style: none; padding: 0; margin: 0; }
 .list li { padding: 6px 0; border-bottom: 2px dashed var(--slot-line); overflow-wrap: anywhere; }
 .list li.dead { opacity: .6; }
 .head { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
 .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge { flex: none; padding: 1px 6px; background: var(--accent); color: var(--btn-ink); }
+.badge { flex: none; padding: 1px 6px; border-radius: var(--r-chip); background: var(--accent); color: var(--btn-ink); }
 .revoke { margin-top: 4px; }
 .actions { display: flex; gap: 12px; margin-top: 6px; }
 </style>

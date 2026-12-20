@@ -163,18 +163,19 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.scrim { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgb(20 12 6 / 45%); }
+.scrim { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgb(20 12 6 / 45%); animation: fade-in .14s ease-out; }
 .dialog {
   display: flex; flex-direction: column; width: 100%; max-width: 560px; max-height: calc(100vh - 40px);
   padding: 16px 18px; font-size: 12px; line-height: 1.6;
+  animation: pop-in .14s ease-out;
 }
 .dialog.draft { box-shadow: inset 0 0 0 3px var(--accent); outline: 3px dashed var(--accent); outline-offset: 4px; }
-.frame { margin: 0 0 8px; padding: 2px 8px; align-self: flex-start; background: var(--accent); color: var(--btn-ink); }
+.frame { margin: 0 0 8px; padding: 2px 8px; align-self: flex-start; border-radius: var(--r-chip); background: var(--accent); color: var(--btn-ink); }
 header h3 { margin: 6px 0 2px; font-size: 24px; color: var(--btn); overflow-wrap: anywhere; }
 header p { margin: 2px 0; }
 .desc { white-space: pre-wrap; overflow-wrap: anywhere; }
-.badge { display: inline-block; padding: 1px 6px; background: var(--accent); color: var(--btn-ink); }
-.facts { margin: 8px 0; padding: 6px 0; border-top: 3px dashed var(--slot-line); border-bottom: 3px dashed var(--slot-line); }
+.badge { display: inline-block; padding: 1px 6px; border-radius: var(--r-chip); background: var(--accent); color: var(--btn-ink); }
+.facts { margin: 8px 0; padding: 6px 0; border-top: 2px dashed var(--slot-line); border-bottom: 2px dashed var(--slot-line); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .facts .check { color: var(--bad); }
 .content { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; margin: 8px 0; }

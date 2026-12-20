@@ -138,21 +138,21 @@ async function reject() {
 </template>
 
 <style scoped>
-.card { padding: 8px 10px; margin: 8px 0; background: var(--hi); box-shadow: inset 0 0 0 3px var(--slot-line); line-height: 1.7; }
+.card { padding: 10px 12px; margin: 10px 0; border-radius: var(--r-ctl); background: var(--hi); box-shadow: inset 0 0 0 3px var(--slot-line); line-height: 1.7; }
 .card.gone { opacity: .6; }
 header { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
-.badge { flex: none; padding: 1px 6px; background: var(--accent); color: var(--btn-ink); }
+.badge { flex: none; padding: 1px 6px; border-radius: var(--r-chip); background: var(--accent); color: var(--btn-ink); }
 .from { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timer { flex: none; }
 .timer.late { color: var(--bad); }
 .short { color: var(--bad); }
-.private { display: inline-block; padding: 0 6px; background: var(--slot); box-shadow: inset 0 0 0 2px var(--accent); }
+.private { display: inline-block; padding: 0 6px; border-radius: var(--r-chip); background: var(--slot); box-shadow: inset 0 0 0 2px var(--accent); }
 .card p { margin: 4px 0; }
-.lines { list-style: none; padding: 0; margin: 6px 0; border-top: 3px dashed var(--slot-line); }
+.lines { list-style: none; padding: 4px 0 0; margin: 6px 0; border-top: 2px dashed var(--slot-line); }
 .lines li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
 .lines .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.lines li.text .what { white-space: pre-wrap; background: var(--slot); padding: 2px 6px; }
+.lines li.text .what { white-space: pre-wrap; border-radius: var(--r-chip); background: var(--slot); padding: 2px 6px; }
 .cost { flex: none; }
-.total { display: flex; justify-content: space-between; border-top: 3px dashed var(--slot-line); padding-top: 4px; }
+.total { display: flex; justify-content: space-between; border-top: 2px dashed var(--slot-line); padding-top: 4px; }
 .actions { display: flex; gap: 12px; margin-top: 8px; }
 </style>

@@ -38,10 +38,10 @@ function when(at: string): string {
 .summary {
   /* 位置由父组件给 */
   width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 200px); overflow-y: auto;
-  padding: 14px; font-size: 12px;
+  padding: 16px; font-size: 12px; line-height: 1.6;
+  animation: pop-in .14s ease-out;
 }
 .summary h3 { font-size: 24px; margin-right: 40px; }
-.close { position: absolute; right: 8px; top: 6px; background: none; color: var(--ink); font-size: 24px; line-height: 1; padding: 2px 6px; }
 .counts { color: var(--btn); }
 .list { list-style: none; padding: 0; margin: 0 0 12px; }
 .list li { padding: 6px 0; border-bottom: 2px dashed var(--slot-line); overflow-wrap: anywhere; }
