@@ -218,7 +218,8 @@ const FILTER_KEY = { all: 'world.filterAll', shop: 'world.filterShop', stock: 'w
 }
 .chip:hover { filter: brightness(1.06); }
 .chip.on, .chip.home { background: #7a4318; border-color: #4a2a12; color: #ffe9c4; box-shadow: inset 0 -3px 0 #5a2f10; }
-.close { position: absolute; right: 18px; top: 10px; background: none; color: #4a2a12; font-size: 28px; line-height: 1; padding: 2px 6px; }
+.close { right: 12px; top: 8px; width: 32px; height: 32px; color: #4a2a12; font-size: 28px; }
+.close:hover { background: #ecc48c; }
 .pager { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; }
 .arrow { width: 48px; height: 44px; padding: 0; color: var(--btn); display: flex; align-items: center; justify-content: center; }
 .arrow svg { display: block; }

@@ -142,15 +142,15 @@ async function onError(e: unknown, old: Offer) {
 </template>
 
 <style scoped>
-.scrim { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgb(20 12 6 / 45%); }
-.dialog { width: 100%; max-width: 320px; padding: 16px 18px; font-size: 12px; line-height: 1.6; }
+.scrim { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgb(20 12 6 / 45%); animation: fade-in .14s ease-out; }
+.dialog { width: 100%; max-width: 320px; padding: 16px 18px; font-size: 12px; line-height: 1.6; animation: pop-in .14s ease-out; }
 .dialog h3 { font-size: 24px; color: var(--btn); }
 .goods { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
 .goods p { margin: 0; }
 .goods > div { min-width: 0; overflow-wrap: anywhere; }
 .goods .name { font-size: 24px; }
 .pix { image-rendering: pixelated; }
-.bill { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 8px 0; padding: 8px 0; border-top: 3px dashed var(--slot-line); border-bottom: 3px dashed var(--slot-line); }
+.bill { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 8px 0; padding: 8px 0; border-top: 2px dashed var(--slot-line); border-bottom: 2px dashed var(--slot-line); }
 .bill dt { opacity: .7; }
 .bill dd { margin: 0; text-align: right; }
 .actions { margin-top: 12px; display: flex; gap: 12px; }

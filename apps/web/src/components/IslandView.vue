@@ -940,7 +940,8 @@ async function copyLink() {
       <EconomyPanel v-if="panel === 'economy' && economyId" :data="economy" :busy="trading"
         :message="receipt" :error="tradeError" :retry="retry?.sale" :buildings="view.buildings"
         :seconds="Math.max(0, Math.ceil((due - nowMs) / 1000))" @sync="sync" />
-      <div v-if="view.shop && panel !== 'economy' && panel !== 'design'" class="shop" :class="{ past: replaying }">
+      <!-- 店铺卡：访客和回放里一直显示；岛主只在「建造」面板里看到，别的面板把位置让给面板自己的内容 -->
+      <div v-if="view.shop && panel !== 'economy' && panel !== 'design' && (panel === 'build' || !isOwner || replaying)" class="shop" :class="{ past: replaying }">
         <h3 class="shop-name" :title="view.shop.name ?? ''">{{ view.shop.name }}</h3>
         <p class="muted">{{ t('island.ownerIs', { name: view.owner.nickname }) }}<template v-if="replaying"> · {{ t('island.atSeq', { n: replaySeq ?? 0 }) }}</template></p>
         <div v-if="view.shop.listing" class="listing">
@@ -1174,13 +1175,13 @@ async function copyLink() {
             {{ describeEvent(r.event.payload) }}
             <span v-if="r.event.seq === highlightSeq" class="badge mark">{{ t('island.youBought') }}</span>
             <div v-if="r.event.content" class="creation" :class="{ hidden: r.event.content.hidden }">
-              <span class="badge">{{ t('island.playerMade') }}</span>{{ r.event.content.kind === 'note' ? t('island.note') : t('island.message') }} · {{ r.event.content.author }}<br />
-              {{ r.event.content.text }}
+              <span class="badge">{{ t('island.playerMade') }}</span>{{ r.event.content.kind === 'note' ? t('island.note') : t('island.message') }} · {{ r.event.content.author }}
+              <span class="words">{{ r.event.content.text }}</span>
             </div>
             <div v-for="n in r.notes" :key="n.seq" class="creation note" :class="{ hidden: n.content?.hidden }">
               <span class="badge">{{ t('island.playerMade') }}</span>{{ t('island.note') }} · {{ n.content?.author ?? '' }}
-              <span class="muted">#{{ n.seq }}</span><br />
-              {{ n.content?.text ?? '' }}
+              <span class="muted">#{{ n.seq }}</span>
+              <span class="words">{{ n.content?.text ?? '' }}</span>
             </div>
             <template v-if="isOwner && canWrite && r.event.payload.type !== 'note_written'">
               <button class="link note-btn" @click="openNote(r.event.seq)">{{ noteFor === r.event.seq ? t('island.cancel') : t('island.writeNote') }}</button>
@@ -1288,18 +1289,21 @@ async function copyLink() {
 .hud-title:hover .me { text-decoration: underline; text-underline-offset: 3px; }
 .hud-title .owner { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .hud-title small { display: block; font-size: 12px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag { margin-left: 8px; font-size: 12px; padding: 1px 6px; background: var(--line); color: var(--btn-ink); vertical-align: middle; }
+.tag { margin-left: 8px; font-size: 12px; padding: 1px 6px; border-radius: var(--r-chip); background: var(--line); color: var(--btn-ink); vertical-align: middle; }
 .hud-coins { flex: none; padding: 8px 14px; font-size: 24px; display: flex; align-items: center; gap: 8px; }
-.coin { width: 16px; height: 16px; background: #f6c445; box-shadow: inset -3px -3px 0 #c98a1b, inset 3px 3px 0 #fff1a8; }
+.coin { width: 18px; height: 18px; border-radius: 50%; background: #f6c445; box-shadow: 0 0 0 2px var(--line), inset -3px -3px 0 #c98a1b, inset 3px 3px 0 #fff1a8; }
 
 .drawer {
-  right: 20px; top: 84px; width: 272px; padding: 14px; font-size: 12px;
+  right: 20px; top: 84px; width: 276px; padding: 16px; font-size: 12px; line-height: 1.6;
   max-height: calc(100vh - 84px - 104px); overflow-y: auto; overscroll-behavior: contain;
+  animation: pop-in .14s ease-out;
 }
 .drawer section + section, .shop + section { margin-top: 12px; }
-.close { position: absolute; right: 8px; top: 6px; background: none; color: var(--ink); font-size: 24px; line-height: 1; padding: 2px 6px; }
-.shop { padding: 0 0 12px; margin-bottom: 12px; border-bottom: 3px dashed var(--slot-line); }
-.drawer h3 { font-size: 24px; margin-right: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shop { padding: 0 0 12px; margin-bottom: 12px; border-bottom: 2px dashed var(--slot-line); }
+/* 访客面板里店铺卡下面没有别的内容时，不留一条悬空的虚线 */
+.shop:last-child { padding-bottom: 0; margin-bottom: 0; border-bottom: 0; }
+/* 子面板（背包、签名簿、经营、改造）的标题也用同一个字号 */
+.drawer :deep(h3) { font-size: 24px; line-height: 1.3; margin-right: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shop-name { margin: 0 40px 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--btn); }
 .shop p { margin: 4px 0; }
 
@@ -1308,9 +1312,14 @@ async function copyLink() {
    左右内边距 2px：桌面面板里格子约 77px，「工作室 · 10」这类三字名加两位价格宽 72px，要留在一行。 */
 .items { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
 .item {
-  min-width: 0; overflow-wrap: anywhere; font-size: 12px; text-align: center; padding: 8px 2px 6px; color: var(--ink);
-  background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
+  min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.3; text-align: center; padding: 8px 2px 6px; color: var(--ink);
+  border-radius: var(--r-ctl); background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
+  transition: background-color .12s, transform .08s ease-out;
 }
+.item:hover, .icon-btn:hover { background: var(--hi); }
+/* 图标格子排在一个没有内边距的滚动框里，聚焦圈画在格子里面才不会被裁掉 */
+.item:focus-visible, .icon-btn:focus-visible { outline-offset: -3px; }
+.item:active, .icon-btn:active { transform: translateY(1px); }
 .by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .item.contrib { min-width: 0; overflow: hidden; }
 .item.contrib .nm { display: block; }
@@ -1332,8 +1341,9 @@ async function copyLink() {
   margin-top: 4px; max-height: 200px; overflow-y: auto;
 }
 .icon-btn {
-  font-size: 12px; text-align: center; padding: 4px 2px; color: var(--ink);
-  background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
+  font-size: 12px; line-height: 1.3; text-align: center; padding: 4px 2px; color: var(--ink);
+  border-radius: var(--r-ctl); background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
+  transition: background-color .12s, transform .08s ease-out;
 }
 .icon-btn img { display: block; margin: 0 auto 2px; }
 .icon-btn.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
@@ -1344,15 +1354,15 @@ async function copyLink() {
 .pair.tight label { margin: 4px 0; }
 .pair.tight .btn { margin-bottom: 7px; }
 .shop-actions { margin: 10px 0 8px; display: flex; gap: 12px; }
-.rehearsal { margin: 10px 0; padding: 8px 10px; background: var(--hi); box-shadow: inset 0 0 0 3px var(--accent); }
+.rehearsal { margin: 10px 0; padding: 8px 10px; border-radius: var(--r-ctl); background: var(--hi); box-shadow: inset 0 0 0 3px var(--accent); }
 .rehearsal p { margin: 6px 0; }
 .rehearsal .actions { display: flex; gap: 12px; margin-top: 8px; }
-.badge { display: inline-block; margin-right: 6px; padding: 1px 6px; background: var(--accent); color: var(--btn-ink); }
+.badge { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: var(--r-chip); background: var(--accent); color: var(--btn-ink); }
 .daily, .ai-badge { font-size: 12px; padding: 4px 8px; margin-left: 4px; }
-.ai-badge { background: var(--accent); }
+.ai-badge { background: var(--accent); --lip: #b96a17; }
 .short { display: none; }
 
-.plan { border-top: 3px dashed var(--slot-line); margin-top: 12px; padding-top: 10px; line-height: 1.8; }
+.plan { border-top: 2px dashed var(--slot-line); margin-top: 12px; padding-top: 10px; line-height: 1.8; }
 .plan .row { display: flex; gap: 8px; align-items: baseline; }
 .plan .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan .row.bad { color: var(--bad); }
@@ -1363,7 +1373,7 @@ async function copyLink() {
 .list { list-style: none; padding: 0; margin: 0; }
 .list li { padding: 6px 0; border-bottom: 2px dashed var(--slot-line); overflow-wrap: anywhere; }
 
-.toast { left: 20px; bottom: 96px; padding: 8px 12px; font-size: 12px; max-width: 300px; }
+.toast { left: 20px; bottom: 96px; padding: 8px 12px; font-size: 12px; line-height: 1.5; max-width: 300px; animation: pop-in .14s ease-out; }
 
 .game > .replay-pos { left: 20px; top: 92px; max-width: calc(100vw - 340px); z-index: 2; }
 .game > .summary-pos { left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; }
@@ -1371,21 +1381,19 @@ async function copyLink() {
 .pick { margin-top: 0; }
 .tabs { display: flex; gap: 12px; margin: 4px 0 12px; }
 .history li.later { opacity: .45; }
-.history li.hl { background: var(--hi); box-shadow: inset 0 0 0 3px var(--accent); padding: 6px; }
+.history li.hl { border-radius: var(--r-ctl); background: var(--hi); box-shadow: inset 0 0 0 3px var(--accent); padding: 6px; }
 .badge.mark { margin-left: 6px; }
 .exhibit { margin-bottom: 8px; }
 .ex-title { margin: 6px 0 2px; font-size: 18px; color: var(--btn); overflow-wrap: anywhere; }
 .ex-desc { white-space: pre-wrap; overflow-wrap: anywhere; }
 .badge.private { margin-left: 6px; background: var(--slot); color: var(--ink); }
-.creation { margin-top: 6px; padding: 4px 6px; background: var(--slot); white-space: pre-wrap; }
+.creation { margin-top: 6px; padding: 6px 8px; border-radius: var(--r-ctl); background: var(--slot); }
+/* 玩家写的正文单独成块：保留换行，不带模板里的缩进空白 */
+.creation .words { display: block; margin-top: 2px; white-space: pre-wrap; }
 .creation.hidden { opacity: .6; }
 .note-btn { display: block; margin-top: 4px; font-size: 12px; }
 .note-form { margin-top: 6px; }
-.note-form textarea {
-  font: inherit; width: 100%; padding: 6px 8px; border: 0; border-radius: 0; resize: vertical;
-  background: var(--hi); color: var(--ink); box-shadow: inset 0 0 0 3px var(--slot-line);
-}
-.note-form textarea:focus { outline: none; box-shadow: inset 0 0 0 3px var(--accent); }
+.note-form textarea { margin-top: 0; resize: vertical; }
 .note-form .row { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
 .over { color: var(--bad); opacity: 1; }
 .toolbar { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 12px; display: flex; gap: 12px; font-size: 12px; }
@@ -1402,7 +1410,8 @@ async function copyLink() {
   /* 窄屏抽屉占上半屏，横幅放在工具栏上方，提示再往上让 */
   .game > .replay-pos { left: 12px; right: 12px; top: auto; bottom: 92px; max-width: none; }
   .toast.lifted { bottom: 180px; }
-  .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 6px; padding: 8px; font-size: 12px; }
-  .toolbar .btn { flex-direction: column; gap: 2px; padding: 4px 0; flex: 1 1 0; min-width: 0; overflow: hidden; }
+  /* 九个按钮挤一行：边距、间距收紧，描边减到 2px，三个字的名字（我的岛、工作室、签名簿）才放得下 */
+  .toolbar { left: 4px; right: 4px; bottom: 12px; transform: none; justify-content: space-between; gap: 4px; padding: 8px 6px; font-size: 12px; }
+  .toolbar .btn { --edge: 2px; flex-direction: column; gap: 2px; padding: 4px 0; flex: 1 1 0; min-width: 0; overflow: hidden; }
 }
 </style>

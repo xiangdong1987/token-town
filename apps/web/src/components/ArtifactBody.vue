@@ -77,7 +77,7 @@ const scale = computed(() => {
 
 <style scoped>
 .body { overflow-wrap: anywhere; }
-.pic { display: block; margin: 0 auto; padding: 6px; background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line); cursor: zoom-in; max-width: 100%; overflow: auto; }
+.pic { display: block; margin: 0 auto; padding: 6px; border-radius: var(--r-ctl); background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line); cursor: zoom-in; max-width: 100%; overflow: auto; }
 .pic.zoomed { cursor: zoom-out; }
 .pic img { display: block; image-rendering: pixelated; max-width: none; }
 .md { line-height: 1.8; }
@@ -88,8 +88,8 @@ const scale = computed(() => {
 .md .h3 { font-size: 14px; font-weight: bold; }
 .md ul, .md ol { margin: 6px 0; padding-left: 20px; }
 .md blockquote { margin: 6px 0; padding: 2px 8px; border-left: 3px solid var(--slot-line); white-space: pre-wrap; opacity: .85; }
-.md hr { border: 0; border-top: 3px dashed var(--slot-line); margin: 10px 0; }
-pre { margin: 6px 0; padding: 6px 8px; background: var(--slot); overflow: auto; white-space: pre; font: inherit; font-size: 12px; line-height: 1.5; }
+.md hr { border: 0; border-top: 2px dashed var(--slot-line); margin: 10px 0; }
+pre { margin: 6px 0; padding: 6px 8px; border-radius: var(--r-ctl); background: var(--slot); overflow: auto; white-space: pre; font: inherit; font-size: 12px; line-height: 1.5; }
 .source { max-height: 50vh; }
-.notice { margin: 4px 0 8px; padding: 6px 8px; background: var(--hi); box-shadow: inset 0 0 0 3px var(--accent); }
+.notice { margin: 4px 0 8px; padding: 6px 8px; border-radius: var(--r-ctl); background: var(--hi); box-shadow: inset 0 0 0 3px var(--accent); }
 </style>

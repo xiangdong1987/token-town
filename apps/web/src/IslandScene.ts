@@ -11,6 +11,7 @@ import { ResidentLayer } from './ResidentLayer'
 import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
 import { rocketOffset, rocketPose } from './rocket'
+import { SceneryLayer } from './SceneryLayer'
 import { PRELOAD_KINDS, anchorOf, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
 import { type ArtifactSign, FORMAT_ICON } from './artifacts'
@@ -36,6 +37,10 @@ export interface SceneView {
   islandId: number | null
   /** 工作室上的作品牌（回放中为空）。 */
   artifacts?: ArtifactSign[]
+  /** 随机点缀的种子；不给就用岛的编号（演示岛每次重播都换编号，所以要单独给一个固定的）。 */
+  scenerySeed?: number
+  /** 另外不放点缀的地块（演示岛自己画的小径，不在 paving 里）。 */
+  sceneryFree?: { x: number; y: number }[]
 }
 
 /** 牌子在世界坐标里的可点区域。 */
@@ -49,11 +54,13 @@ interface SignHit {
 
 export class IslandScene extends Phaser.Scene {
   private residents = new ResidentLayer(this)
+  private scenery = new SceneryLayer(this)
   private view: SceneView = { replaying: false, inStock: false, terrain: [], buildings: [], draft: [], tool: null, errorTile: null, islandId: null }
   private ground!: Phaser.GameObjects.Graphics
   private objects!: Phaser.GameObjects.Graphics
   private hoverLayer!: Phaser.GameObjects.Graphics
-  private labels: Phaser.GameObjects.Text[] = []
+  /** 店名牌：文字和它底下的圆角牌 */
+  private labels: (Phaser.GameObjects.Text | Phaser.GameObjects.Graphics)[] = []
   private boats: { image: Phaser.GameObjects.Image; y: number }[] = []
   private accents: { kind: Kind; g: Phaser.GameObjects.Graphics }[] = []
   private sprites: Phaser.GameObjects.Image[] = []
@@ -97,6 +104,7 @@ export class IslandScene extends Phaser.Scene {
   preload() {
     for (const art of HARBOR_ART) this.load.image(art, `/assets/sprites/${art}.png`)
     this.load.image('rocket', '/assets/sprites/rocket.png')
+    SceneryLayer.preload(this)
     for (const role of RESIDENTS) this.load.image(`person-${role}`, `/assets/people/${role}.png`)
     for (const k of PRELOAD_KINDS) this.load.image(`sprite-${k}`, spriteUrl(k))
     // 失败的文件不会进入纹理表，下面 create 里据此得到已加载集合
@@ -202,6 +210,7 @@ export class IslandScene extends Phaser.Scene {
   update(time: number, delta: number) {
     if (!this.ready) return
     this.residents.update(delta)
+    this.scenery.update(time)
     if (!this.view.replaying) {
       for (const { image, y } of this.boats) {
         image.y = y + Math.round(1.3 * Math.sin(time / 650 + image.x / 40))
@@ -341,17 +350,26 @@ export class IslandScene extends Phaser.Scene {
         paintBuilding(graphicsPainter(g, alpha), b.kind, cx, top)
       }
       if (b.name) {
+        // 店名牌：深色圆角牌上写浅色字，和作品牌一个形状
+        const px = Math.round(cx)
         const label = this.add
-          .text(cx, labelY, shortLabel(b.name), { fontFamily: '"Fusion Pixel", monospace', fontSize: '12px', color: '#fff8e8', backgroundColor: '#3b2414cc', padding: { x: 2, y: 1 } })
+          .text(px, labelY - 1, shortLabel(b.name), { fontFamily: '"Fusion Pixel", monospace', fontSize: '12px', color: '#fff8e8' })
           .setOrigin(0.5, 1)
           .setAlpha(alpha)
-          .setDepth(6000)
-        this.labels.push(label)
+        const w = Math.ceil(label.width) + 8
+        const h = Math.ceil(label.height) + 2
+        // 每块牌子各占一层（底牌在下、字在上），靠前的建筑后画，整块盖住后面的牌子
+        const z = 6000 + this.labels.length * 0.001
+        label.setDepth(z + 0.0005)
+        const plate = this.add.graphics().setAlpha(alpha).setDepth(z)
+        plate.fillStyle(0x3b2414, 0.85).fillRoundedRect(px - Math.ceil(w / 2), labelY - h, w, h, 4)
+        this.labels.push(plate, label)
       }
       if (alpha === 1) tops.set(`${b.x},${b.y}`, b.name ? labelY - 18 : labelY)
     }
     this.drawSigns(tops)
     this.residents.sync(this.view)
+    this.scenery.sync(this.view)
     if (this.view.errorTile) {
       const { x, y } = this.view.errorTile
       pixelCross(g, x, y, 0xd0342c)

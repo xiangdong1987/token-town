@@ -170,5 +170,5 @@ async function save() {
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .choices { display: flex; gap: 12px 10px; flex-wrap: wrap; margin: 15px 3px; }
 .choices .btn { padding: 5px 8px; }
-.preview { background: var(--hi); padding: 8px; border-left: 4px solid var(--accent); }
+.preview { background: var(--hi); padding: 8px 10px; border-radius: var(--r-ctl); border-left: 4px solid var(--accent); }
 </style>

@@ -60,6 +60,6 @@ function when(at: string): string {
 .list { list-style: none; padding: 0; margin: 0; }
 .list li { padding: 6px 0; border-bottom: 2px dashed var(--slot-line); overflow-wrap: anywhere; }
 .list .link { text-align: left; }
-.badge { display: inline-block; margin-right: 6px; padding: 1px 6px; background: var(--accent); color: var(--btn-ink); }
+.badge { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: var(--r-chip); background: var(--accent); color: var(--btn-ink); }
 .more { margin-top: 10px; }
 </style>

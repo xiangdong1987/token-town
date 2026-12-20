@@ -116,6 +116,16 @@ OpenAI ImageGen 生成，按轮廓裁切、最近邻缩放为透明 PNG。路径
 | sprites/launchpad.png | 发射台与塔架（不含火箭） | 32×48 |
 | sprites/rocket.png | 火箭本体（黑色），由网页代码移动 | 16×29 |
 
+## 岛上随机点缀
+
+用脚本逐像素手绘（`assets/scenery-sprites.py`，Pillow；未使用 AI 生成或第三方素材），随代码同一许可。颜色只用贡献素材规范的 16 色（`contrib/palette.hex`）。路径相对于 `apps/web/public/assets/`。
+
+| 文件 | 内容 | 尺寸 |
+|---|---|---|
+| scenery/scenery.png | 图集，一行 8 格、每格 16×16，共 32 格：草地上的五种野花、高草、落叶、蕨、碎石、石头、灌木、浆果丛、树桩；沙滩上的贝壳、海星、浮木、螃蟹（两帧）；沙地上的仙人掌、枯草、碎石；水面的礁石、睡莲；蝴蝶（两色各两帧）和鱼。帧号与 `apps/web/src/scenery.ts` 的 `FRAME` 对应 | 128×64 |
+
+这些点缀由浏览器按岛的编号和地块坐标算出位置，只是画面，不是可建造的装饰，也不走 `contrib/` 的贡献流程。
+
 ## 网页图标
 
 由 `apps/web/public/assets/icons/sprout.png`（盆栽）最近邻放大得到，来源与许可同该文件。
