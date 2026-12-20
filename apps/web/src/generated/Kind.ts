@@ -2,5 +2,7 @@
 
 /**
  * 可建造的物件。
+ *
+ * 对外 JSON：内置种类写小写名，贡献装饰写 `c-<id>`，未知装饰写 `c-unknown`（只写不读）。
  */
-export type Kind = "home" | "tree" | "shop" | "windmill" | "barn" | "greenhouse" | "clocktower" | "well" | "gazebo" | "bench" | "lamp" | "planter" | "desk" | "studio" | "fountain" | "fruitstall" | "mailbox" | "maple" | "signpost" | "mushrooms" | "lighthouse" | "boathouse" | "fishstall" | "fishcrate" | "lifebuoy" | "launchpad";
+export type Kind = "home" | "tree" | "shop" | "windmill" | "barn" | "greenhouse" | "clocktower" | "well" | "gazebo" | "bench" | "lamp" | "planter" | "desk" | "studio" | "fountain" | "fruitstall" | "mailbox" | "maple" | "signpost" | "mushrooms" | "lighthouse" | "boathouse" | "fishstall" | "fishcrate" | "lifebuoy" | "launchpad" | `c-${string}` | "c-unknown";

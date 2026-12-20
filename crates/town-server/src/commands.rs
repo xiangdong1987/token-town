@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
-use town_core::island::{Action, Building, EventPayload, IslandState, Listing, simulate};
+use town_core::island::{Action, Building, EventPayload, Icon, IslandState, Listing, simulate};
 use town_core::terrain::Terrain;
 use town_core::{Kind, RULES_VERSION, RuleError, STARTING_BALANCE};
 
@@ -391,6 +391,8 @@ pub struct LoadedIsland {
     pub listing_row: Option<(i64, i64)>,
     /// 与 state.buildings 一一对应的数据库编号。
     pub building_ids: Vec<i64>,
+    /// 库里存的商品图标原文（本版不认识的贡献图标在 state 里只是替身，对外显示用这个）。
+    pub listing_icon: Option<String>,
 }
 
 /// 读取一座岛。lock 为真时对岛行加 FOR UPDATE。
@@ -452,17 +454,12 @@ pub async fn load_island(
     .fetch_optional(&mut *conn)
     .await?;
     let listing_row = listing.as_ref().map(|l| (l.5, l.6));
+    let listing_icon = listing.as_ref().map(|l| l.2.clone());
     let listing = match listing {
         Some((name, description, icon, price, stock, _, _)) => Some(Listing {
             name,
             description,
-            icon: serde_json::from_value(Value::String(icon)).map_err(|_| {
-                ApiError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "INTERNAL",
-                    "图标数据损坏",
-                )
-            })?,
+            icon: parse_icon(&icon)?,
             price: price as u32,
             stock: stock as u32,
         }),
@@ -487,47 +484,48 @@ pub async fn load_island(
         },
         listing_row,
         building_ids,
+        listing_icon,
     })
 }
 
+/// 读库里的建筑种类。本版不认识的贡献种类（新版本写下的 `c-<id>`）宽容地读成
+/// [`Kind::UnknownDecor`]，对外显示为 `c-unknown`；该行的 `kind` 列从不被改写（搬迁只改坐标）。
 fn parse_kind(kind: &str) -> ApiResult<Kind> {
-    serde_json::from_value(Value::String(kind.to_owned())).map_err(|_| {
-        ApiError::new(
+    match serde_json::from_value(Value::String(kind.to_owned())) {
+        Ok(kind) => Ok(kind),
+        Err(_) if kind.starts_with(CONTRIB_PREFIX) => Ok(Kind::UnknownDecor),
+        Err(_) => Err(ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL",
             "建筑数据损坏",
-        )
-    })
+        )),
+    }
 }
 
-pub(crate) fn kind_str(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Home => "home",
-        Kind::Tree => "tree",
-        Kind::Shop => "shop",
-        Kind::Windmill => "windmill",
-        Kind::Barn => "barn",
-        Kind::Greenhouse => "greenhouse",
-        Kind::Clocktower => "clocktower",
-        Kind::Well => "well",
-        Kind::Gazebo => "gazebo",
-        Kind::Bench => "bench",
-        Kind::Lamp => "lamp",
-        Kind::Planter => "planter",
-        Kind::Desk => "desk",
-        Kind::Studio => "studio",
-        Kind::Fountain => "fountain",
-        Kind::Fruitstall => "fruitstall",
-        Kind::Mailbox => "mailbox",
-        Kind::Maple => "maple",
-        Kind::Signpost => "signpost",
-        Kind::Mushrooms => "mushrooms",
-        Kind::Lighthouse => "lighthouse",
-        Kind::Boathouse => "boathouse",
-        Kind::Fishstall => "fishstall",
-        Kind::Fishcrate => "fishcrate",
-        Kind::Lifebuoy => "lifebuoy",
-        Kind::Launchpad => "launchpad",
+/// 新建建筑写入 `kind` 列的文本。未知装饰只是读库时的占位，不能新建，更不能以 `c-unknown` 入库
+/// （数据库约束同样拒绝 `c-unknown`）。
+fn stored_kind(kind: Kind) -> &'static str {
+    debug_assert!(kind != Kind::UnknownDecor, "未知装饰不得写入建筑表");
+    kind.as_str()
+}
+
+/// 贡献素材在库里与对外 JSON 里的前缀。
+const CONTRIB_PREFIX: &str = "c-";
+
+/// 本版不认识的贡献图标（新版本上架的 `c-<id>`）在内存里的替身。它只用来让规则层能装下这件商品：
+/// 商品图标只在首次上架时写库，从不改写；对外显示与成交快照一律用库里存的原文。
+const UNKNOWN_ICON_STAND_IN: Icon = Icon::Gift;
+
+/// 读库里的商品图标；本版不认识的贡献图标读成 [`UNKNOWN_ICON_STAND_IN`]。
+fn parse_icon(icon: &str) -> ApiResult<Icon> {
+    match serde_json::from_value(Value::String(icon.to_owned())) {
+        Ok(icon) => Ok(icon),
+        Err(_) if icon.starts_with(CONTRIB_PREFIX) => Ok(UNKNOWN_ICON_STAND_IN),
+        Err(_) => Err(ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL",
+            "图标数据损坏",
+        )),
     }
 }
 
@@ -601,7 +599,7 @@ async fn apply(
         .bind(island.id)
         .bind(b.x as i16)
         .bind(b.y as i16)
-        .bind(kind_str(b.kind))
+        .bind(stored_kind(b.kind))
         .bind(&b.name)
         .bind(player.id)
         .fetch_one(&mut *tx)
@@ -755,13 +753,7 @@ async fn buy(
         Some((name, description, icon, price, stock, _)) => Some(Listing {
             name: name.clone(),
             description: description.clone(),
-            icon: serde_json::from_value(Value::String(icon.clone())).map_err(|_| {
-                ApiError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "INTERNAL",
-                    "图标数据损坏",
-                )
-            })?,
+            icon: parse_icon(icon)?,
             price: *price as u32,
             stock: *stock as u32,
         }),
@@ -1327,13 +1319,7 @@ pub async fn preview_buy(
     let listing = Listing {
         name: name.clone(),
         description,
-        icon: serde_json::from_value(Value::String(icon.clone())).map_err(|_| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL",
-                "图标数据损坏",
-            )
-        })?,
+        icon: parse_icon(&icon)?,
         price: price as u32,
         stock: stock as u32,
     };
@@ -1358,4 +1344,39 @@ pub async fn preview_buy(
             "balanceAfter": balance - price,
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use town_core::contrib::{DecorRef, IconRef};
+
+    #[test]
+    fn unknown_contrib_kinds_and_icons_load_leniently() {
+        assert_eq!(parse_kind("tree").unwrap(), Kind::Tree);
+        let crate_kind = Kind::Contrib(DecorRef::by_id("test-crate").unwrap());
+        assert_eq!(parse_kind("c-test-crate").unwrap(), crate_kind);
+        assert_eq!(parse_kind("c-from-future").unwrap(), Kind::UnknownDecor);
+        assert!(parse_kind("castle").is_err());
+
+        assert_eq!(parse_icon("coffee").unwrap(), Icon::Coffee);
+        let star = Icon::Contrib(IconRef::by_id("test-star").unwrap());
+        assert_eq!(parse_icon("c-test-star").unwrap(), star);
+        assert_eq!(parse_icon("c-from-future").unwrap(), UNKNOWN_ICON_STAND_IN);
+        assert!(parse_icon("teapot").is_err());
+    }
+
+    #[test]
+    fn stored_kind_writes_the_external_name() {
+        let crate_kind = Kind::Contrib(DecorRef::by_id("test-crate").unwrap());
+        assert_eq!(stored_kind(crate_kind), "c-test-crate");
+        assert_eq!(stored_kind(Kind::Lamp), "lamp");
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "未知装饰不得写入建筑表")]
+    fn unknown_decor_is_never_stored() {
+        stored_kind(Kind::UnknownDecor);
+    }
 }

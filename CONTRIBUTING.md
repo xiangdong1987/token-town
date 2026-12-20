@@ -15,6 +15,10 @@
 - `town-server` 是唯一写入方。网页、桌面端、MCP 不重复实现结算。
 - 公共构建不得要求 Steam 账号、Steamworks SDK 或模型密钥。
 
+## 贡献素材
+
+想用 AI 画图工具为游戏贡献图标或装饰建筑，见 [contrib/README.md](contrib/README.md)：规范、调色板、提交步骤、授权与奖励都在那里，给 AI 的提示词在 [contrib/PROMPT.md](contrib/PROMPT.md)。提 PR 后会自动运行检查，本地可先跑 `just assets-check`。维护者的发奖、分支保护等操作见 [docs/co-creation-ops.md](docs/co-creation-ops.md)。
+
 ## 依赖与素材
 
 - 新增依赖前确认其许可允许再分发，并在 PR 说明里写明。

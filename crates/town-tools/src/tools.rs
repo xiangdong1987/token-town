@@ -8,6 +8,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
@@ -270,6 +272,99 @@ pub struct GetProposalArgs {
     pub proposal_id: i64,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ValidateAssetArgs {
+    /// 素材种类：`icon`（32×32 图标）或 `decor`（32×48 装饰建筑）。
+    pub kind: String,
+    /// PNG 文件内容的 base64（标准字母表；解码后不超过 64 KiB）。
+    pub png_base64: String,
+    /// 仅装饰建筑：锚点行，33–41 的整数。图标不用。
+    pub anchor_y: Option<Value>,
+}
+
+/// `validate_asset` 接受的 PNG 上限（解码后）。
+const MAX_ASSET_BYTES: usize = 64 * 1024;
+/// 64 KiB 编码成 base64（带填充）的最大长度；更长的输入不可能合法，不解码直接拒绝。
+const MAX_ASSET_BASE64_LEN: usize = MAX_ASSET_BYTES.div_ceil(3) * 4;
+
+/// 宽容的 base64：标准字母表，填充可有可无（AI 常漏掉 `=`）。
+const LENIENT_BASE64: GeneralPurpose = GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
+
+/// 素材规范（`contrib/README.md`）与通用提示词（`contrib/PROMPT.md`，其中 `{{PALETTE}}` 换成 16 个色值）。
+fn asset_guide_text() -> String {
+    let palette = town_assets::PALETTE
+        .iter()
+        .map(|c| format!("- `#{:02x}{:02x}{:02x}`", c[0], c[1], c[2]))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "{}\n\n---\n\n{}",
+        include_str!("../../../contrib/README.md"),
+        include_str!("../../../contrib/PROMPT.md").replace("{{PALETTE}}", &palette)
+    )
+}
+
+fn asset_error(code: &str, message: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![text_result(
+        &json!({ "error": { "code": code, "message": message.into() } }),
+    )])
+}
+
+/// 校验一张素材：纯本地计算，不碰游戏服务器，不保存也不记录图片。
+fn validate_asset_result(args: &ValidateAssetArgs) -> CallToolResult {
+    let too_large = || {
+        asset_error(
+            "ASSET_TOO_LARGE",
+            "图片超过 64 KiB（解码后）；合法素材不会超过 16 KiB，请缩小或重新导出",
+        )
+    };
+    let kind = match args.kind.parse::<town_assets::AssetKind>() {
+        Ok(k) => k,
+        Err(e) => return asset_error("INVALID_ASSET_INPUT", e),
+    };
+    let anchor_y = match &args.anchor_y {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64().and_then(|n| u8::try_from(n).ok()) {
+            Some(n) => Some(n),
+            None => {
+                return asset_error(
+                    "INVALID_ASSET_INPUT",
+                    "anchorY 必须是 0–255 的整数（装饰建筑应在 33–41）",
+                );
+            }
+        },
+    };
+    let encoded = args.png_base64.trim();
+    if encoded.len() > MAX_ASSET_BASE64_LEN {
+        return too_large();
+    }
+    let png = match LENIENT_BASE64.decode(encoded) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return asset_error(
+                "INVALID_ASSET_INPUT",
+                "pngBase64 不是合法的 base64 编码（用标准字母表，不要带 data: 前缀）",
+            );
+        }
+    };
+    if png.len() > MAX_ASSET_BYTES {
+        return too_large();
+    }
+    let report = town_assets::validate(kind, &png, anchor_y);
+    let mut content = vec![text_result(&report.to_json())];
+    if let Some(preview) = town_assets::preview::render(kind, &png, anchor_y) {
+        content.push(ContentBlock::image(
+            base64::engine::general_purpose::STANDARD.encode(preview),
+            "image/png",
+        ));
+    }
+    CallToolResult::success(content)
+}
+
 /// 令牌从哪里来。
 #[derive(Clone, Copy)]
 enum TokenMode {
@@ -372,6 +467,29 @@ impl TownTools {
             Err(e) => return respond(Err(e)),
         };
         respond(client.islands(args.after).await)
+    }
+
+    #[tool(
+        name = "get_asset_guide",
+        description = "返回给 Token Town 贡献像素素材（图标、装饰建筑）的规范：画布、调色板、说明文件字段、提交步骤，\
+以及可直接交给 AI 画图的通用提示词。纯文本说明，不读取也不改变游戏状态。"
+    )]
+    async fn get_asset_guide(&self) -> CallToolResult {
+        CallToolResult::success(vec![ContentBlock::text(asset_guide_text())])
+    }
+
+    #[tool(
+        name = "validate_asset",
+        description = "校验一张要贡献的素材图。kind 为 icon（32×32 图标）或 decor（32×48 装饰建筑）；pngBase64 是 PNG 文件的 base64\
+（解码后不超过 64 KiB）；装饰建筑另传 anchorY（33–41 的整数）。返回逐条规则的报告（passed 为 true 才算全部通过，\
+每条失败带说明与位置），能解码时再附一张预览图。只在本地计算：不保存图片、不改变游戏状态，只读凭据也能用。\
+请按报告逐条修改，直到通过。"
+    )]
+    async fn validate_asset(
+        &self,
+        Parameters(args): Parameters<ValidateAssetArgs>,
+    ) -> CallToolResult {
+        validate_asset_result(&args)
     }
 
     #[tool(
@@ -943,8 +1061,10 @@ mod tests {
             .into_iter()
             .map(|t| t.name.to_string())
             .collect();
-        assert_eq!(names.len(), 12, "{names:?}");
+        assert_eq!(names.len(), 14, "{names:?}");
         assert!(names.iter().any(|n| n == "propose_artifact"));
+        assert!(names.iter().any(|n| n == "get_asset_guide"));
+        assert!(names.iter().any(|n| n == "validate_asset"));
         assert!(names.iter().any(|n| n == "get_island_artifact"));
         // 没有发布 / 撤展工具：只能由玩家本人在网页上操作。
         assert!(
@@ -1131,5 +1251,215 @@ mod tests {
         assert_eq!(bearer_from_parts(&parts(&[])), None);
         assert_eq!(bearer_from_parts(&parts(&["Basic x"])), None);
         assert_eq!(bearer_from_parts(&parts(&["Bearer a", "Bearer b"])), None);
+    }
+
+    // ---- 素材工具 ----
+
+    /// 一张合法图标：中间 10×10 色块，四角透明。
+    fn icon_png() -> Vec<u8> {
+        let (w, h) = (32u32, 32u32);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for y in 10..20 {
+            for x in 10..20 {
+                let i = ((y * w + x) * 4) as usize;
+                let c = town_assets::PALETTE[1];
+                rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().unwrap();
+        writer.write_image_data(&rgba).unwrap();
+        writer.finish().unwrap();
+        out
+    }
+
+    fn b64(bytes: &[u8]) -> String {
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    /// 凭据只有「读」甚至没有凭据的服务也能校验：工具不碰游戏服务器。
+    fn offline_tools() -> TownTools {
+        let client = TownClient::new(
+            "http://127.0.0.1:1",
+            Arc::new(StaticToken::new("tt_unused")),
+        )
+        .unwrap();
+        TownTools::per_request(client)
+    }
+
+    fn validate_args(
+        kind: &str,
+        png_base64: String,
+        anchor_y: Option<Value>,
+    ) -> Parameters<ValidateAssetArgs> {
+        Parameters(ValidateAssetArgs {
+            kind: kind.into(),
+            png_base64,
+            anchor_y,
+        })
+    }
+
+    fn error_message(r: &CallToolResult) -> String {
+        assert_eq!(r.is_error, Some(true));
+        let body: Value = serde_json::from_str(&r.content[0].as_text().unwrap().text).unwrap();
+        body["error"]["message"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn validate_asset_returns_report_and_image() {
+        let r =
+            block_on(offline_tools().validate_asset(validate_args("icon", b64(&icon_png()), None)));
+        assert_ne!(r.is_error, Some(true));
+        assert_eq!(r.content.len(), 2);
+        let report: Value = serde_json::from_str(&r.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(report["passed"], true, "{report}");
+        assert_eq!(report["kind"], "icon");
+        let image = r.content[1].as_image().expect("第二块是图片");
+        assert_eq!(image.mime_type, "image/png");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&image.data)
+            .unwrap();
+        assert_eq!(&bytes[..4], b"\x89PNG");
+    }
+
+    #[test]
+    fn validate_asset_without_preview_returns_report_only() {
+        // 画布不对：能解码但没有预览，只返回报告。
+        let r = block_on(offline_tools().validate_asset(validate_args(
+            "decor",
+            b64(&icon_png()),
+            None,
+        )));
+        assert_ne!(r.is_error, Some(true));
+        assert_eq!(r.content.len(), 1);
+        let report: Value = serde_json::from_str(&r.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(report["passed"], false);
+        // 根本不是 PNG。
+        let r =
+            block_on(offline_tools().validate_asset(validate_args("icon", b64(b"hello"), None)));
+        assert_eq!(r.content.len(), 1);
+    }
+
+    #[test]
+    fn validate_asset_rejects_over_64_kib() {
+        let ok = vec![0u8; 64 * 1024];
+        let r = block_on(offline_tools().validate_asset(validate_args("icon", b64(&ok), None)));
+        assert_ne!(r.is_error, Some(true), "恰好 64 KiB 走校验（报告里不通过）");
+        let big = vec![0u8; 64 * 1024 + 1];
+        let r = block_on(offline_tools().validate_asset(validate_args("icon", b64(&big), None)));
+        assert!(error_message(&r).contains("64 KiB"));
+    }
+
+    #[test]
+    fn validate_asset_rejects_huge_base64_before_decoding() {
+        // 内容不是合法 base64：若先解码会报「不是合法 base64」，这里必须先按长度拒绝。
+        let huge = "!".repeat(10 * 1024 * 1024);
+        let r = block_on(offline_tools().validate_asset(validate_args("icon", huge, None)));
+        let msg = error_message(&r);
+        assert!(msg.contains("64 KiB"), "{msg}");
+        assert!(!msg.contains("base64 编码"), "{msg}");
+    }
+
+    #[test]
+    fn validate_asset_rejects_bad_base64_and_kind() {
+        let r = block_on(offline_tools().validate_asset(validate_args(
+            "icon",
+            "@@@not base64".into(),
+            None,
+        )));
+        assert!(error_message(&r).contains("base64"));
+        let r = block_on(offline_tools().validate_asset(validate_args(
+            "sprite",
+            b64(&icon_png()),
+            None,
+        )));
+        assert!(error_message(&r).contains("icon"));
+    }
+
+    #[test]
+    fn validate_asset_anchor_y_must_be_u8_integer() {
+        for bad in [json!(256), json!(-1), json!(37.5), json!("37"), json!(1e30)] {
+            let r = block_on(offline_tools().validate_asset(validate_args(
+                "decor",
+                b64(&icon_png()),
+                Some(bad.clone()),
+            )));
+            assert!(error_message(&r).contains("anchorY"), "{bad}");
+        }
+        let r = block_on(offline_tools().validate_asset(validate_args(
+            "decor",
+            b64(&icon_png()),
+            Some(json!(37)),
+        )));
+        assert_ne!(r.is_error, Some(true));
+        let r = block_on(offline_tools().validate_asset(validate_args(
+            "decor",
+            b64(&icon_png()),
+            Some(Value::Null),
+        )));
+        assert_ne!(r.is_error, Some(true));
+    }
+
+    #[test]
+    fn validate_asset_works_without_island_or_proposal_scope() {
+        // 没有 Bearer、服务器连不上，仍然能校验：纯本地计算，不调用游戏服务器。
+        let tools = offline_tools();
+        assert!(tools.client_for(None).is_err());
+        let r = block_on(tools.validate_asset(validate_args("icon", b64(&icon_png()), None)));
+        assert_ne!(r.is_error, Some(true));
+        let g = block_on(tools.get_asset_guide());
+        assert_ne!(g.is_error, Some(true));
+    }
+
+    fn guide_text() -> String {
+        let r = block_on(offline_tools().get_asset_guide());
+        assert_eq!(r.content.len(), 1);
+        r.content[0].as_text().unwrap().text.clone()
+    }
+
+    #[test]
+    fn get_asset_guide_contains_all_16_colours_and_no_placeholder() {
+        let text = guide_text();
+        for c in town_assets::PALETTE {
+            let hex = format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+            assert!(text.contains(&hex), "缺少 {hex}");
+        }
+        assert!(!text.contains("{{"), "占位符未替换");
+        assert!(text.contains("validate_asset"));
+    }
+
+    #[test]
+    fn guide_numbers_match_constants() {
+        let text = guide_text();
+        for needle in [
+            "32 × 32",
+            "32 × 48",
+            "16 KiB",
+            "33",
+            "41",
+            "CC0-1.0",
+            "CC-BY-4.0",
+        ] {
+            assert!(text.contains(needle), "缺少 {needle}");
+        }
+    }
+
+    #[test]
+    fn readme_lists_the_same_palette_as_the_source() {
+        let readme = include_str!("../../../contrib/README.md");
+        for c in town_assets::PALETTE {
+            let hex = format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+            assert!(readme.contains(&hex), "README 缺少 {hex}");
+        }
     }
 }

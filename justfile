@@ -16,7 +16,11 @@ default:
     @just --list
 
 # 提交前检查：格式、clippy、测试、网页测试与构建（不含数据库测试）
-check: fmt-check clippy test web-check admin-check
+check: fmt-check clippy test assets-check web-check admin-check
+
+# 检查 contrib/ 下的贡献素材（与 PR 自动检查同一规则，不含发布冻结与署名对照）
+assets-check:
+    cargo run -p town-assets --locked -- check-all
 
 # 格式化 Rust 代码
 fmt:

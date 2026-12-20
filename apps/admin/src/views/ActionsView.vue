@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ApiError, actionLabel, api, formatTime, signed, type AdminAction } from '../api'
+import { ApiError, actionAmount, actionLabel, api, formatTime, type AdminAction } from '../api'
 
 const emit = defineEmits<{ expired: [] }>()
 const actions = ref<AdminAction[]>([])
@@ -47,7 +47,7 @@ onMounted(() => load())
           <td>
             <a v-if="a.playerId" :href="`#/members/${a.playerId}`">{{ a.nickname }}</a>
           </td>
-          <td class="num">{{ a.action === 'adjust' ? signed(Number(a.payload.amount)) : '' }}</td>
+          <td class="num">{{ actionAmount(a) }}</td>
           <td>{{ a.reason }}</td>
         </tr>
         <tr v-if="!actions.length">

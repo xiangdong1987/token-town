@@ -104,13 +104,24 @@ export interface ChronicleItem {
   text: string
 }
 
-/** 离线摘要：已读之后别人在自己岛上做的事。还没入驻时 islandId 为 null。 */
+/** 摘要里一笔还没看过的贡献奖励（只给领奖人本人）。 */
+export interface SummaryAward {
+  ledgerId: number
+  pr: number
+  amount: number
+}
+
+/** 离线摘要：已读之后别人在自己岛上做的事，外加没看过的贡献奖励。还没入驻时 islandId 为 null。 */
 export interface Summary {
   islandId: number | null
   lastReadSeq: number
   currentSeq: number
   counts: Partial<Record<string, number>>
   recent: IslandEvent[]
+  /** 旧到新，最多 20 条；滚动更新期间的旧服务端不给。 */
+  awards?: SummaryAward[]
+  /** 关闭摘要时回传，标记这些奖励已看过。 */
+  awardCursor?: number
 }
 
 export interface Preview {
@@ -338,8 +349,13 @@ export const api = {
   /** 世界镇志一页（新到旧，最多 50 条）；before 为上一页最后一条的事件编号。 */
   chronicle: (before?: number) => request<{ items: ChronicleItem[] }>('GET', `/chronicle${before ? `?before=${before}` : ''}`),
   summary: () => request<Summary>('GET', '/me/summary'),
-  /** 标记读到第几条；只增不减，天然幂等。 */
-  markRead: (id: number, seq: number) => request<{ lastSeq: number }>('POST', `/islands/${id}/read`, { seq }),
+  /** 标记读到第几条（可同时标记贡献奖励看到哪一笔）；只增不减，天然幂等。 */
+  markRead: (id: number, seq: number, awardCursor?: number) =>
+    request<{ lastSeq: number; awardCursor?: number }>(
+      'POST',
+      `/islands/${id}/read`,
+      awardCursor === undefined ? { seq } : { seq, awardCursor },
+    ),
   writeNote: (key: string, islandId: number, aboutSeq: number, text: string) =>
     request<{ contentId: number; version: number }>('POST', '/commands', { type: 'write_note', islandId, aboutSeq, text }, key),
   leaveMessage: (key: string, islandId: number, text: string) =>

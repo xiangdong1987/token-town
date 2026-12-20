@@ -8,6 +8,7 @@ export default defineMessages({
     desk: '电脑桌', studio: '工作室', fountain: '喷泉', fruitstall: '水果摊', mailbox: '邮筒', maple: '红枫', signpost: '路牌', mushrooms: '蘑菇丛',
     lighthouse: '灯塔', boathouse: '渔屋', fishstall: '鱼摊', fishcrate: '鱼箱', lifebuoy: '救生圈',
     launchpad: '火箭发射台',
+    byline: '由 {byline} 绘制', unknown: '未知装饰', unknownIcon: '未知图标',
   },
   en: {
     home: 'Home', tree: 'Tree', shop: 'Shop',
@@ -15,5 +16,6 @@ export default defineMessages({
     desk: 'Desk', studio: 'Studio', fountain: 'Fountain', fruitstall: 'Fruit stall', mailbox: 'Mailbox', maple: 'Maple', signpost: 'Signpost', mushrooms: 'Mushrooms',
     lighthouse: 'Lighthouse', boathouse: 'Boathouse', fishstall: 'Fish stall', fishcrate: 'Fish crate', lifebuoy: 'Lifebuoy',
     launchpad: 'Launch pad',
+    byline: 'Art by {byline}', unknown: 'Unknown decoration', unknownIcon: 'Unknown icon',
   },
 })

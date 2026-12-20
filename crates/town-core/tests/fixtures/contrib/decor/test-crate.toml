@@ -1,0 +1,6 @@
+title_zh = "测试木箱"
+title_en = "Test Crate"
+author = "fixture-bot"
+license = "CC0-1.0"
+model = "fixture"
+anchor_y = 38

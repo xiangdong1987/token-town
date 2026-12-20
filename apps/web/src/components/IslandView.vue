@@ -20,7 +20,9 @@ import {
   textLength,
 } from '../api'
 import { paintBuilding } from '../buildingArt'
+import { CONTRIB_ICONS, bylineOf } from '../contrib'
 import { describeEvent, findSoldSeq, historyRows, kindName, replayNodes } from '../events'
+import { fullLabel, iconLabel, infoSignFor, bylineText } from '../labels'
 import { artifactDrafts, describeAction, formatName, proposalBuildings, proposalErrorText, unexpired } from '../proposals'
 import type { ArtifactState } from '../api'
 import { ArtifactFeed, FORMAT_ICON, artifactSigns, exhibitSite } from '../artifacts'
@@ -34,6 +36,7 @@ import { previewDesign } from '../design'
 import EconomyPanel from './EconomyPanel.vue'
 import { useEconomy } from '../economy'
 import AgentPanel from './AgentPanel.vue'
+import BuildingInfoSign from './BuildingInfoSign.vue'
 import BuyDialog from './BuyDialog.vue'
 import InventoryPanel from './InventoryPanel.vue'
 import GuestbookPanel from './GuestbookPanel.vue'
@@ -43,6 +46,7 @@ import ReplayBar from './ReplayBar.vue'
 import SummaryCard from './SummaryCard.vue'
 import WorldMapOverlay from './WorldMapOverlay.vue'
 import { VersionTracker, connectStream } from '../stream'
+import { shouldOpenSummary } from '../summary'
 import { t } from '../i18n'
 import type { MessageKey } from '../locales'
 
@@ -101,6 +105,14 @@ const ICONS: { value: Icon; label: MessageKey }[] = [
   { value: 'book', label: 'island.iconBook' },
   { value: 'sprout', label: 'island.iconSprout' },
 ]
+/** 图标选择：内置图标，加上未下架的贡献图标（带署名）。 */
+const iconChoices = computed(() => [
+  ...ICONS.map((i) => ({ value: i.value as Icon, label: t(i.label), byline: null as string | null })),
+  ...CONTRIB_ICONS.filter((a) => !a.retired).map((a) => {
+    const value: Icon = `c-${a.id}`
+    return { value, label: iconLabel(value), byline: bylineOf(value, 'icon') }
+  }),
+])
 const product = ref({ name: '', description: '', icon: 'coffee' as Icon, price: 5, stock: 5 })
 
 const SHOP_REF = 'shop1'
@@ -486,7 +498,17 @@ async function runPreview() {
   }
 }
 
+/** 点中的贡献装饰：显示信息牌。建造或改造时点地块是放置，内置建筑与未收录的不弹。 */
+const inspectedAt = ref<{ x: number; y: number } | null>(null)
+const inspected = computed(() => {
+  const at = inspectedAt.value
+  const b = at && view.value?.buildings.find((b) => b.x === at.x && b.y === at.y)
+  return b && infoSignFor(b.kind) ? b : null
+})
+watch(() => props.islandId, () => (inspectedAt.value = null))
+
 function onTile(x: number, y: number) {
+  if (!tool.value && !designer.value) inspectedAt.value = { x, y }
   if (!isOwner.value || !canWrite.value) return
   if (designer.value) return designer.value.tile(x, y)
   if (!tool.value) return
@@ -723,27 +745,26 @@ async function locateFocus() {
   drawerEl.value?.querySelector(`[data-seq="${seq}"]`)?.scrollIntoView({ block: 'center' })
 }
 
-/** 进入自己的岛时：有别人留下的未读动静就显示摘要。 */
+/** 进入自己的岛时：有别人留下的未读动静、或有没看过的贡献奖励，就显示摘要。 */
 async function checkSummary() {
   const own = props.me.member?.islandId
   if (own == null || props.islandId !== own) return
   try {
     const s = await api.summary()
     if (props.islandId !== own || s.islandId !== own) return
-    const any = s.recent.length > 0 || Object.values(s.counts).some((n) => !!n)
-    if (s.currentSeq > s.lastReadSeq && any) summary.value = s
+    if (shouldOpenSummary(s)) summary.value = s
   } catch {
     // 摘要读不到不打扰玩家
   }
 }
 
-/** 关闭摘要即标记读到摘要时的最新一条。 */
+/** 关闭摘要即标记读到摘要时的最新一条，连同摘要里列出的贡献奖励。 */
 async function closeSummary() {
   const s = summary.value
   summary.value = null
   if (s?.islandId == null) return
   try {
-    await api.markRead(s.islandId, s.currentSeq)
+    await api.markRead(s.islandId, s.currentSeq, s.awardCursor)
   } catch {
     // 没记上下次再显示一次，无害
   }
@@ -927,6 +948,7 @@ async function copyLink() {
           <p>
             {{ view.shop.listing.name }} · {{ t('island.coins', { n: view.shop.listing.price }) }}<br />
             <span class="muted">{{ t('island.stockLeft', { n: view.shop.listing.stock }) }}</span>
+            <template v-if="bylineOf(view.shop.listing.icon, 'icon')"><br /><span class="muted" data-testid="byline">{{ bylineText(bylineOf(view.shop.listing.icon, 'icon') ?? '') }}</span></template>
           </p>
         </div>
         <p v-if="view.shop.listing?.description" class="muted">{{ view.shop.listing.description }}</p>
@@ -980,13 +1002,19 @@ async function copyLink() {
             v-for="k in BUILD_KINDS"
             :key="k"
             class="item"
-            :class="{ sel: tool === k }"
+            :class="{ sel: tool === k, contrib: bylineOf(k, 'decor') }"
             :aria-pressed="tool === k"
+            :title="fullLabel(kindName(k), bylineOf(k, 'decor'))"
+            :aria-label="fullLabel(kindName(k), bylineOf(k, 'decor'), price(k))"
             @click="tool = tool === k ? null : k"
           >
             <img v-if="!failedKinds.has(k)" class="pix" :src="spriteUrl(k)" width="32" height="48" alt="" @error="failedKinds.add(k)" />
             <canvas v-else :ref="(el) => paintIcon(el, k)" width="32" height="48" />
-            {{ kindName(k) }} · {{ price(k) }}
+            <template v-if="bylineOf(k, 'decor')">
+              <span class="nm">{{ kindName(k) }}</span>
+              <span class="line"><span class="pr">{{ price(k) }} ·</span><span class="by muted">{{ bylineOf(k, 'decor') }}</span></span>
+            </template>
+            <template v-else>{{ kindName(k) }} · {{ price(k) }}</template>
           </button>
         </div>
         <label v-if="tool === 'shop'">
@@ -1002,16 +1030,19 @@ async function copyLink() {
             {{ t('island.icon') }}
             <div class="icons" role="group" :aria-label="t('island.icon')">
               <button
-                v-for="i in ICONS"
+                v-for="i in iconChoices"
                 :key="i.value"
                 type="button"
                 class="icon-btn"
                 :class="{ sel: product.icon === i.value }"
                 :aria-pressed="product.icon === i.value"
+                :title="fullLabel(i.label, i.byline)"
+                :aria-label="fullLabel(i.label, i.byline)"
                 @click="product.icon = i.value"
               >
                 <img class="pix" :src="ICON_URL(i.value)" width="32" height="32" alt="" />
-                {{ t(i.label) }}
+                <span class="nm">{{ i.label }}</span>
+                <span v-if="i.byline" class="by muted">{{ i.byline }}</span>
               </button>
             </div>
           </div>
@@ -1177,6 +1208,7 @@ async function copyLink() {
 
     </aside>
 
+    <BuildingInfoSign v-if="inspected" :building="inspected" @close="inspectedAt = null" />
     <div v-if="loadError" class="pixel-box toast error" :class="{ lifted: replaying }">{{ loadError }}</div>
     <div v-else-if="notice" class="pixel-box toast" :class="{ lifted: replaying }">{{ notice }}</div>
     <div v-else-if="isOwner && tool && canWrite" class="pixel-box toast">{{ t('island.placeHint') }}</div>
@@ -1277,12 +1309,21 @@ async function copyLink() {
   white-space: nowrap; font-size: 12px; text-align: center; padding: 8px 4px 6px; color: var(--ink);
   background: var(--slot); box-shadow: inset 0 0 0 3px var(--slot-line);
 }
+.by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.item.contrib { min-width: 0; overflow: hidden; }
+.item.contrib .nm { display: block; }
+.item .line { display: flex; justify-content: center; max-width: 100%; }
+.item .line .by { min-width: 0; display: block; }
+.item .nm, .icon-btn .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .pr { flex: none; font-size: 11px; margin-right: .3em; }
+.icon-btn { min-width: 0; overflow: hidden; }
+.icon-btn .nm { display: block; }
 .item.sel { box-shadow: inset 0 0 0 3px var(--accent); background: var(--hi); }
 .item canvas { image-rendering: pixelated; }
 .item img, .item canvas { width: 32px; height: 48px; display: block; margin: 0 auto 4px; }
 .pix { image-rendering: pixelated; }
 .listing { display: flex; gap: 8px; align-items: center; }
-.listing p { margin: 0; }
+.listing p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .field { display: block; margin: 8px 0; }
 .icons {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 6px;

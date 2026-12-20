@@ -1,0 +1,20 @@
+[package]
+name = "town-assets"
+description = "Token Town 玩家贡献素材的校验规则：调色板、画布、元数据与目录检查。不依赖数据库或网络。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+png = "0.18.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
+
+[dev-dependencies]
+tempfile = "3.27.0"

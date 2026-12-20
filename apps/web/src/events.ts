@@ -1,9 +1,10 @@
 import { describeEdit } from './design'
+import { kindLabel } from './labels'
 import { t } from './i18n'
 import type { EventPayload, IslandEvent, Kind } from './api'
 
 export function kindName(kind: Kind): string {
-  return t(`kinds.${kind}`)
+  return kindLabel(kind)
 }
 
 /** 岛史的一行说明。 */

@@ -13,7 +13,7 @@ workspace = true
 [dependencies]
 axum = "0.8.9"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 png = "0.18.1"
 time = { version = "0.3.55", default-features = false }
 futures-util = { version = "0.3.34", default-features = false }
@@ -37,5 +37,9 @@ sha1 = "0.11.0"
 [dev-dependencies]
 futures = "0.3.34"
 http-body-util = "0.1.5"
+png = "0.18.1"
 rmcp = { version = "3.16.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
-tokio = { version = "1.54.2", features = ["io-util"] }
+tokio = { version = "1.54.2", features = ["io-util", "process"] }
+town-assets = { path = "../town-assets" }
+# 测试带上 town-core 的样例贡献素材。
+town-core = { path = "../town-core", features = ["contrib-fixtures"] }

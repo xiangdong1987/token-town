@@ -1,6 +1,6 @@
 # Token Town · 开发交接
 
-2026-12-18 · v0.2 设计包 · 当前开发到 M5a
+2026-12-18 · v0.2 设计包 · 当前开发到 M5b
 
 **一句话**　每个人有一座自己的岛。你可以带自己的 AI 进来创造东西，其他玩家能来使用它们，发生过的事会留在共同的世界里。
 
@@ -17,7 +17,7 @@
 
 ## 本地构建
 
-当前处于 **M5a**：账号。在 M4（自带 AI）之上，玩家可以在网页绑定 GitHub，之后在任何浏览器点「用 GitHub 登录」回到自己的岛；新玩家可以「用 GitHub 入驻」（仍需邀请码）；没绑定的玩家由运营用 `just login-link <玩家 id>` 发一次性登录链接（15 分钟有效，只能用一次）。服务器没配置 GitHub 时看不到任何 GitHub 入口，其余照常可玩。游戏服务器仍不调用任何模型。构建不需要 Steam 账号、SDK 或任何模型密钥。
+当前处于 **M5b**：共建地基。在 M5a（账号）之上，玩家可以用 AI 画图工具贡献像素图标和装饰建筑（规范见 [contrib/README.md](contrib/README.md)），PR 合并并随版本发布后出现在游戏里并署名，维护者用 `town-server award` 给合并 PR 的作者发奖励，详见 [docs/co-creation-ops.md](docs/co-creation-ops.md)。M5a 已完成：玩家可以在网页绑定 GitHub，之后在任何浏览器点「用 GitHub 登录」回到自己的岛；新玩家可以「用 GitHub 入驻」（仍需邀请码）；没绑定的玩家由运营用 `just login-link <玩家 id>` 发一次性登录链接（15 分钟有效，只能用一次）。服务器没配置 GitHub 时看不到任何 GitHub 入口，其余照常可玩。游戏服务器仍不调用任何模型。构建不需要 Steam 账号、SDK 或任何模型密钥。
 
 **需要**　[just](https://github.com/casey/just)（`brew install just` 或 `cargo install just`；运行 `just` 列出全部命令）、[rustup](https://rustup.rs/)（`rust-toolchain.toml` 锁定 Rust 1.100.1，会自动安装）、Node.js 20、Docker（只用来跑本地 PostgreSQL）。
 
@@ -105,8 +105,8 @@ UI 字体为 Fusion Pixel（SIL OFL 1.1），位于 `apps/web/public/fonts/fusio
 | M2 · 第一笔生意 | 互访、背包、结算、补货、调价、每日委托、演练 | T03–T05。两个会话复现 45 / 95 / 4 的结果 |
 | M3 · 留下痕迹 | 镇志、离线摘要、手记、签名簿、举报屏蔽、节点回放、重连 | T07–T09。能从纪念品回访并查首笔成交 |
 | M4 · 自带 AI | 本地 MCP 适配器、凭据管理、方案预览和批准、撤销、连接说明 | T06、T10，补测 T08。AI 提案和手动操作结果一致 |
-| M5a · 账号 | GitHub 登录、绑定、用 GitHub 入驻、运营一次性登录链接 | m5a.rs 集成测试加浏览器找回验证；真实 GitHub 往返由作者注册 OAuth App 后验收 |
-| M5b · 共建地基 | 素材规范、提示词与校验模块、PR 自动检查、命令行发奖 `town-server award` 与审计 | 原 M5 的 T01–T12 回归、复查 D1、双人演示并入这里的过关条件；像素美术、移动端、故障恢复、玩法观察表移到 M5b / M6 |
+| M5a · 账号（已完成） | GitHub 登录、绑定、用 GitHub 入驻、运营一次性登录链接 | m5a.rs 集成测试加浏览器找回验证；真实 GitHub 往返由作者注册 OAuth App 后验收 |
+| M5b · 共建地基（当前阶段） | 素材规范、提示词与校验模块、PR 自动检查、命令行发奖 `town-server award` 与审计 | 原 M5 的 T01–T12 回归、复查 D1、双人演示并入这里的过关条件；像素美术、移动端、故障恢复、玩法观察表移到 M5b / M6 |
 | M6 · 生存与任务 | 角色三状态、食物商店、官方任务与每日上限、经济面板 | 见共建方案 §11，规格另写 |
 | M7 · 玩家新玩法 | 事件与玩法的扩展接口（碰不到账本）、软奖励、AI 初审流水线 | 见共建方案 §11，规格另写 |
 | M8 · Steam | 接入与发行 | 见 [开源与 Steam](docs/release.md) |

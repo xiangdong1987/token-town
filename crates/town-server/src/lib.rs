@@ -7,6 +7,7 @@ mod api;
 mod artifacts;
 mod auth;
 mod auth_github;
+pub mod award;
 mod commands;
 mod content;
 mod error;

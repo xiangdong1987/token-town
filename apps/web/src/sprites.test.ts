@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SPRITE_ANCHOR, SPRITE_KINDS, spriteKeyFor } from './sprites'
+import { PRELOAD_KINDS, SPRITE_ANCHOR, SPRITE_KINDS, anchorOf, spriteKeyFor } from './sprites'
 
 describe('spriteKeyFor', () => {
   it('已加载时返回键', () => {
@@ -19,6 +19,14 @@ describe('SPRITE_ANCHOR', () => {
   })
   it('锚点放在地块中心时，贴图底边不低于中心 16px 以上', () => {
     const H = 48
-    for (const k of SPRITE_KINDS) expect(H - SPRITE_ANCHOR[k].y).toBeLessThanOrEqual(16)
+    for (const k of SPRITE_KINDS) expect(H - anchorOf(k).y).toBeLessThanOrEqual(16)
+  })
+})
+
+describe('SPRITE_KINDS', () => {
+  it('含未下架的贡献装饰，不含已下架的；已下架的仍预加载贴图', () => {
+    expect(SPRITE_KINDS).toContain('c-test-crate')
+    expect(SPRITE_KINDS).not.toContain('c-test-old')
+    expect(PRELOAD_KINDS).toContain('c-test-old')
   })
 })

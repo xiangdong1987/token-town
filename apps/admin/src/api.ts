@@ -132,6 +132,7 @@ const REASONS: Record<string, string> = {
   purchase: '购买',
   sale: '售出',
   admin_adjust: '运营调整',
+  pr_award: '贡献奖励',
 }
 
 export function reasonLabel(reason: string): string {
@@ -144,10 +145,16 @@ const ACTIONS: Record<string, string> = {
   adjust: '调整单',
   takedown: '撤下作品',
   set_param: '参数配置',
+  award: '贡献奖励',
 }
 
 export function actionLabel(action: string): string {
   return ACTIONS[action] ?? action
+}
+
+/** 处置涉及的金额（调整单、发奖），带符号；其他处置为空。 */
+export function actionAmount(a: Pick<AdminAction, 'action' | 'payload'>): string {
+  return a.action === 'adjust' || a.action === 'award' ? signed(Number(a.payload.amount)) : ''
 }
 
 export const MAX_ADJUST = 100_000

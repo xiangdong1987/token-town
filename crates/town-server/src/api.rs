@@ -17,6 +17,7 @@ use futures_util::stream::{self, Stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
+use town_core::contrib::DecorRef;
 use town_core::island::{Action, EventPayload, IslandState};
 use town_core::{Kind, RULES_VERSION};
 
@@ -38,6 +39,8 @@ const PAGE_GUESTBOOK: i64 = 50;
 const PAGE_CHRONICLE: i64 = 50;
 /// 离线摘要里最多列出的事件条数。
 const SUMMARY_RECENT: i64 = 5;
+/// 离线摘要一次最多列出的发奖条数（旧到新）；其余关闭后下一次再列。
+const SUMMARY_AWARDS: i64 = 20;
 /// 实时通知的注释心跳间隔，防止代理断开空闲连接。
 const STREAM_KEEP_ALIVE: Duration = Duration::from_secs(25);
 
@@ -303,7 +306,13 @@ async fn get_island(
         .fetch_one(&mut *conn)
         .await?;
     let Some(n) = q.at_seq else {
-        let shop = shop_json(&island.state, island.listing_row);
+        let mut shop = shop_json(&island.state, island.listing_row);
+        // 商品图标按库里原文给出：本版不认识的贡献图标也原样显示，不露出内存里的替身。
+        if let (Some(shop), Some(icon)) = (shop.as_mut(), &island.listing_icon)
+            && shop["listing"].is_object()
+        {
+            shop["listing"]["icon"] = json!(icon);
+        }
         return Ok(Json(island_json(
             &island,
             &owner,
@@ -380,8 +389,9 @@ fn island_json(
 ) -> Value {
     let terrain: Vec<String> = state.terrain.to_text().lines().map(str::to_owned).collect();
     let mut prices = json!({ "restockUnit": town_core::RESTOCK_UNIT_COST });
-    for kind in Kind::ALL {
-        prices[commands::kind_str(kind)] = json!(kind.cost());
+    let contrib = DecorRef::all().map(Kind::Contrib);
+    for kind in Kind::ALL.into_iter().chain(contrib) {
+        prices[kind.as_str()] = json!(kind.cost());
     }
     json!({
         "id": island.id,
@@ -605,11 +615,16 @@ async fn chronicle(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ReadBody {
     seq: i64,
+    /// 摘要里列出的最后一笔发奖的账本编号；旧网页不传，发奖已读位置保持不变。
+    award_cursor: Option<i64>,
 }
 
 /// 标记读到本岛第几条事件：只增不减，超过当前版本按当前版本记。天然幂等，不要幂等键。
+/// 带 `awardCursor` 时同时记下发奖看到哪一笔：只增不减，且最多记到调用者自己最新的一笔
+/// 发奖账本行（乱写的大数藏不住以后的奖励）。回复里的 `awardCursor` 是记下后的位置。
 async fn mark_read(
     State(state): State<AppState>,
     Session(player): Session,
@@ -617,6 +632,7 @@ async fn mark_read(
     Json(body): Json<ReadBody>,
 ) -> ApiResult<Json<Value>> {
     require_member(&state, player.id).await?;
+    let mut tx = state.pool.begin().await?;
     let last: Option<i64> = sqlx::query_scalar(
         "INSERT INTO island_reads (player_id, island_id, last_seq)
          SELECT $1, i.id, GREATEST(0, LEAST($3, i.version)) FROM islands i
@@ -629,10 +645,86 @@ async fn mark_read(
     .bind(id)
     .bind(body.seq)
     .bind(state.world_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
     let last = last.ok_or_else(ApiError::island_not_found)?;
-    Ok(Json(json!({ "lastSeq": last })))
+    let award_cursor = match body.award_cursor {
+        Some(cursor) => mark_awards_read(&mut tx, state.world_id, player.id, cursor).await?,
+        None => award_cursor(&mut tx, state.world_id, player.id).await?,
+    };
+    tx.commit().await?;
+    Ok(Json(
+        json!({ "lastSeq": last, "awardCursor": award_cursor }),
+    ))
+}
+
+/// 发奖已读位置：还没有记录时为 0。
+async fn award_cursor(
+    conn: &mut sqlx::PgConnection,
+    world_id: i64,
+    player_id: i64,
+) -> ApiResult<i64> {
+    let cursor: Option<i64> = sqlx::query_scalar(
+        "SELECT last_ledger_id FROM award_reads WHERE world_id = $1 AND player_id = $2",
+    )
+    .bind(world_id)
+    .bind(player_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(cursor.unwrap_or(0))
+}
+
+/// 把发奖已读位置推进到 `cursor`：只增不减，且不超过调用者自己最新的一笔发奖账本行。
+async fn mark_awards_read(
+    conn: &mut sqlx::PgConnection,
+    world_id: i64,
+    player_id: i64,
+    cursor: i64,
+) -> ApiResult<i64> {
+    let stored: i64 = sqlx::query_scalar(
+        "INSERT INTO award_reads (world_id, player_id, last_ledger_id)
+         SELECT $1, $2, GREATEST(0, LEAST($3, COALESCE(
+             (SELECT max(id) FROM ledger
+              WHERE world_id = $1 AND player_id = $2 AND reason = 'pr_award'), 0)))
+         ON CONFLICT (world_id, player_id) DO UPDATE
+         SET last_ledger_id = GREATEST(award_reads.last_ledger_id, EXCLUDED.last_ledger_id),
+             updated_at = now()
+         RETURNING last_ledger_id",
+    )
+    .bind(world_id)
+    .bind(player_id)
+    .bind(cursor)
+    .fetch_one(conn)
+    .await?;
+    Ok(stored)
+}
+
+/// 调用者在本世界尚未看过的发奖（旧到新，最多 [`SUMMARY_AWARDS`] 条）与摘要的发奖游标：
+/// 列出的最后一笔的账本编号，没有时为当前已读位置。PR 编号取自发奖记录，不解析说明文字。
+async fn unseen_awards(
+    conn: &mut sqlx::PgConnection,
+    world_id: i64,
+    player_id: i64,
+) -> ApiResult<(Vec<Value>, i64)> {
+    let seen = award_cursor(conn, world_id, player_id).await?;
+    let rows: Vec<(i64, i64, i32)> = sqlx::query_as(
+        "SELECT l.id, a.pr_number, l.delta FROM ledger l
+         JOIN pr_awards a ON a.admin_action_id = l.admin_action_id
+         WHERE l.world_id = $1 AND l.player_id = $2 AND l.reason = 'pr_award' AND l.id > $3
+         ORDER BY l.id LIMIT $4",
+    )
+    .bind(world_id)
+    .bind(player_id)
+    .bind(seen)
+    .bind(SUMMARY_AWARDS)
+    .fetch_all(conn)
+    .await?;
+    let cursor = rows.last().map_or(seen, |(id, _, _)| *id);
+    let awards = rows
+        .into_iter()
+        .map(|(id, pr, amount)| json!({ "ledgerId": id, "pr": pr, "amount": amount }))
+        .collect();
+    Ok((awards, cursor))
 }
 
 async fn require_member(state: &AppState, player_id: i64) -> ApiResult<()> {
@@ -647,12 +739,14 @@ async fn require_member(state: &AppState, player_id: i64) -> ApiResult<()> {
 }
 
 /// 离线摘要：自己不在时别人在自己岛上做了什么——已读之后、操作者不是岛主的事件按类型计数，
-/// 外加最近几条（新到旧，正文按屏蔽规则）。还没入驻时返回空摘要。只读。
+/// 外加最近几条（新到旧，正文按屏蔽规则）；另列出自己还没看过的贡献奖励（`awards`，旧到新）
+/// 与关闭摘要时回传的 `awardCursor`。还没入驻时返回空摘要。只读。
 async fn summary(
     State(state): State<AppState>,
     Session(player): Session,
 ) -> ApiResult<Json<Value>> {
     let mut conn = state.pool.acquire().await?;
+    let (awards, award_cursor) = unseen_awards(&mut conn, state.world_id, player.id).await?;
     let row: Option<(i64, i64, i64)> = sqlx::query_as(
         "SELECT i.id, i.version, COALESCE(r.last_seq, 0) FROM islands i
          LEFT JOIN island_reads r ON r.island_id = i.id AND r.player_id = i.owner_id
@@ -669,6 +763,8 @@ async fn summary(
             "currentSeq": 0,
             "counts": {},
             "recent": [],
+            "awards": awards,
+            "awardCursor": award_cursor,
         })));
     };
     // 摘要的岛就是调用者自己的岛，岛主即 player.id。
@@ -702,5 +798,7 @@ async fn summary(
         "currentSeq": current,
         "counts": counts,
         "recent": recent,
+        "awards": awards,
+        "awardCursor": award_cursor,
     })))
 }

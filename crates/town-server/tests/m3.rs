@@ -599,7 +599,8 @@ async fn offline_summary() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(
         r.body,
-        json!({"islandId": null, "lastReadSeq": 0, "currentSeq": 0, "counts": {}, "recent": []})
+        json!({"islandId": null, "lastReadSeq": 0, "currentSeq": 0, "counts": {}, "recent": [],
+               "awards": [], "awardCursor": 0})
     );
 
     cleanup(env).await;

@@ -9,6 +9,8 @@ WORKDIR /src/apps/web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/web/ ./
+# 构建前的脚本读 ../../contrib（即 /src/contrib），把贡献素材并入网页
+COPY contrib /src/contrib
 RUN npm run build
 
 # ---- 运营后台前端（apps/admin） ----
@@ -26,6 +28,8 @@ WORKDIR /src
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY .cargo ./.cargo
 COPY crates ./crates
+# 玩家贡献素材目录：town-core 构建时读入目录表，town-assets 编译时嵌入调色板。
+COPY contrib ./contrib
 # 迁移文件在编译时由 sqlx::migrate!() 嵌入二进制。
 # BUILD_SHA 写进二进制，健康检查返回它（发布流程据此确认新版本已上线）。
 ARG BUILD_SHA=dev
