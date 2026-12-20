@@ -55,6 +55,8 @@ export const STANDING: ReadonlySet<SceneryName> = new Set(['rock', 'bush', 'berr
 
 type Table = readonly (readonly [SceneryName, number])[]
 
+// 下面几张表决定每座岛长什么。改顺序、权重或密度，所有岛的点缀都会重新洗一遍牌（只是画面，不坏数据）。
+
 /** 草地按 4×4 的区块分片：这一片偏花、偏石头、偏灌木，还是基本空着。空地最常见。 */
 const MEADOWS: readonly { density: number; table: Table }[] = [
   { density: 0.05, table: [['tallGrass', 3], ['pebbles', 2], ['fern', 2], ['leaves', 2]] },

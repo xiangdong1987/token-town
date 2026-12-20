@@ -51,6 +51,8 @@ export class SceneryLayer {
 
   sync(view: SceneView) {
     if (!this.scene.textures.exists(KEY)) return
+    // 进入回放：会动的都停住；正跳在半空的鱼直接收起来，免得定在空中
+    if (view.replaying && !this.paused) this.endJump()
     this.paused = view.replaying
     const occupied = [...view.buildings, ...view.draft]
     const seed = view.scenerySeed ?? view.islandId ?? 0
@@ -149,6 +151,10 @@ export class SceneryLayer {
     this.images = []
     this.crabs = []
     this.butterflies = []
+    this.endJump()
+  }
+
+  private endJump() {
     this.jump = null
     this.fish?.image.setVisible(false)
     this.fish?.ring.clear()

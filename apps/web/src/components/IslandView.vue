@@ -1357,7 +1357,7 @@ async function copyLink() {
 .rehearsal .actions { display: flex; gap: 12px; margin-top: 8px; }
 .badge { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: var(--r-chip); background: var(--accent); color: var(--btn-ink); }
 .daily, .ai-badge { font-size: 12px; padding: 4px 8px; margin-left: 4px; }
-.ai-badge { background: var(--accent); }
+.ai-badge { background: var(--accent); --lip: #b96a17; }
 .short { display: none; }
 
 .plan { border-top: 2px dashed var(--slot-line); margin-top: 12px; padding-top: 10px; line-height: 1.8; }
@@ -1408,7 +1408,8 @@ async function copyLink() {
   /* 窄屏抽屉占上半屏，横幅放在工具栏上方，提示再往上让 */
   .game > .replay-pos { left: 12px; right: 12px; top: auto; bottom: 92px; max-width: none; }
   .toast.lifted { bottom: 180px; }
-  .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 6px; padding: 8px; font-size: 12px; }
-  .toolbar .btn { flex-direction: column; gap: 2px; padding: 4px 0; flex: 1 1 0; min-width: 0; overflow: hidden; }
+  /* 九个按钮挤一行：边距、间距收紧，描边减到 2px，三个字的名字（我的岛、工作室、签名簿）才放得下 */
+  .toolbar { left: 4px; right: 4px; bottom: 12px; transform: none; justify-content: space-between; gap: 4px; padding: 8px 6px; font-size: 12px; }
+  .toolbar .btn { --edge: 2px; flex-direction: column; gap: 2px; padding: 4px 0; flex: 1 1 0; min-width: 0; overflow: hidden; }
 }
 </style>

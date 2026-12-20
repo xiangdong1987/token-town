@@ -48,13 +48,15 @@ button { font: inherit; border: 0; border-radius: 0; margin: 0; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px;
   border-radius: var(--r-ctl);
   background: var(--btn); color: var(--btn-ink);
-  box-shadow: 0 0 0 3px var(--line), inset 0 -3px 0 0 var(--btn-shade);
+  /* --edge 描边粗细，--lip 底部那条厚度的颜色；各种按钮只改这两个变量 */
+  --edge: 3px; --lip: var(--btn-shade);
+  box-shadow: 0 0 0 var(--edge) var(--line), inset 0 -3px 0 0 var(--lip);
   transition: transform .08s ease-out, filter .12s;
 }
 a.btn { text-decoration: none; }
-.btn.ghost { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 3px var(--line), inset 0 -3px 0 0 var(--shade); }
+.btn.ghost { background: var(--panel); color: var(--ink); --lip: var(--shade); }
 .btn.off, .btn:disabled { opacity: .45; cursor: not-allowed; }
-.btn.on { background: var(--accent); color: var(--btn-ink); box-shadow: 0 0 0 3px var(--line), inset 0 -3px 0 0 #b96a17; }
+.btn.on { background: var(--accent); color: var(--btn-ink); --lip: #b96a17; }
 .btn:not(:disabled):not(.off):hover { filter: brightness(1.08); }
 .btn:not(:disabled):not(.off):active { transform: translateY(2px); }
 button.link { background: none; color: var(--btn); padding: 0; text-decoration: underline; text-underline-offset: 3px; }

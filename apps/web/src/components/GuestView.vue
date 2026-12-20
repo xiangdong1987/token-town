@@ -215,7 +215,8 @@ function useInvite() {
   .short { display: inline; }
   .drawer { left: 12px; right: 12px; top: auto; bottom: 92px; width: auto; max-height: 45vh; }
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }
-  .toolbar { left: 8px; right: 8px; bottom: 12px; transform: none; justify-content: space-between; gap: 6px; padding: 8px; }
-  .toolbar .btn { flex-direction: column; gap: 2px; padding: 4px 0; flex: 1 1 0; min-width: 0; overflow: hidden; }
+  /* 九个按钮挤一行：边距、间距收紧，描边减到 2px，三个字的名字（我的岛、工作室、签名簿）才放得下 */
+  .toolbar { left: 4px; right: 4px; bottom: 12px; transform: none; justify-content: space-between; gap: 4px; padding: 8px 6px; }
+  .toolbar .btn { --edge: 2px; flex-direction: column; gap: 2px; padding: 4px 0; flex: 1 1 0; min-width: 0; overflow: hidden; }
 }
 </style>
