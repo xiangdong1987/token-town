@@ -61,7 +61,7 @@ function center() {
 }
 function play() {
   scene.setView({ terrain, buildings, draft: [], islandId: ++islandId, tool: null, errorTile: null,
-    replaying: false, inStock: true })
+    replaying: false, inStock: true, scenerySeed: 7 })
 }
 play()
 new Phaser.Game({

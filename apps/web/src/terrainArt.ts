@@ -13,6 +13,33 @@ export function isBeach(terrain: string[], x: number, y: number): boolean {
   return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => at(terrain, x + dx, y + dy) === '~')
 }
 
+/** 海面离岸的圈数：1 贴岸（斜角也算），2 再外一格，0 是深海或不是海。河也算岸。只用于绘制。 */
+export function shoreRing(terrain: string[], x: number, y: number): 0 | 1 | 2 {
+  if (at(terrain, x, y) !== '~') return 0
+  for (const d of [1, 2] as const) {
+    for (let dy = -d; dy <= d; dy++) {
+      for (let dx = -d; dx <= d; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) === d && at(terrain, x + dx, y + dy) !== '~') return d
+      }
+    }
+  }
+  return 0
+}
+
+/** 整张地图的浅水圈，按地形数组缓存（水面动画每几百毫秒重画一次地形，不必每次重算）。 */
+const rings = new WeakMap<string[], Uint8Array>()
+function ringMap(terrain: string[]): Uint8Array {
+  let map = rings.get(terrain)
+  if (!map) {
+    map = new Uint8Array(MAP_SIZE * MAP_SIZE)
+    for (let y = 0; y < MAP_SIZE; y++) {
+      for (let x = 0; x < MAP_SIZE; x++) map[y * MAP_SIZE + x] = shoreRing(terrain, x, y)
+    }
+    rings.set(terrain, map)
+  }
+  return map
+}
+
 export function tileTop(x: number, y: number): { cx: number; top: number } {
   return { cx: ORIGIN_X + ((x - y) * TILE_W) / 2, top: ORIGIN_Y + ((x + y) * TILE_H) / 2 }
 }
@@ -45,6 +72,8 @@ function rng(seed: number): () => number {
 
 const C = {
   sea: 0x0e6cbb, spark: 0x7fc4e8,
+  // 浅水两圈，由浅到深；崖脚的浪花
+  shallow: 0x3a97da, shelf: 0x1f81cc, foam: 0xe9f7ff, foamSoft: 0x9ad3f0,
   dirt: 0x8b5a3c, dirtDark: 0x6e4430,
   river: 0x4fa6d4, riverLight: 0xb8e4f5,
   beachA: 0xecd8a0, beachB: 0xe4cd92,
@@ -56,6 +85,28 @@ function diamond(g: Phaser.GameObjects.Graphics, cx: number, top: number, color:
   for (let row = 0; row < TILE_H; row++) {
     const w = rowWidth(row)
     g.fillRect(cx - w / 2, top + row, w, 1)
+  }
+}
+
+/**
+ * 崖脚的浪花：贴着土坡底边的一段 16 像素宽的线，按相位涌上来、变薄、退掉。
+ * 相位沿岸线错开，看起来像一道浪顺着岸走。
+ */
+function foam(g: Phaser.GameObjects.Graphics, x0: number, y: number, phase: number) {
+  const p = ((phase % 4) + 4) % 4
+  if (p === 3) return
+  if (p === 2) {
+    g.fillStyle(C.foamSoft, 1)
+    g.fillRect(x0 + 2, y, 5, 1)
+    g.fillRect(x0 + 10, y, 4, 1)
+    return
+  }
+  g.fillStyle(C.foam, 1)
+  g.fillRect(x0, y, 16, 1)
+  if (p === 0) {
+    g.fillStyle(C.foamSoft, 1)
+    g.fillRect(x0 + 1, y + 1, 6, 1)
+    g.fillRect(x0 + 9, y + 1, 5, 1)
   }
 }
 
@@ -96,15 +147,33 @@ export function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: string[], t
     const p = Math.floor(rs() * 40)
     if ((Math.floor(t / 300) + p) % 40 < 6) g.fillRect(x, y, 6, 2)
   }
+  // 浅水：陆地外两圈由浅到深，岛不再硬生生立在深海里。先画，后面的土坡和陆地盖在上面。
+  if (terrain.length) {
+    const ring = ringMap(terrain)
+    for (let y = 0; y < MAP_SIZE; y++) {
+      for (let x = 0; x < MAP_SIZE; x++) {
+        const r = ring[y * MAP_SIZE + x]
+        if (!r) continue
+        const { cx, top } = tileTop(x, y)
+        diamond(g, cx, top, r === 1 ? C.shallow : C.shelf)
+      }
+    }
+  }
+  const wave = Math.floor(t / 400)
   for (let y = 0; y < MAP_SIZE; y++) {
     for (let x = 0; x < MAP_SIZE; x++) {
       const k = at(terrain, x, y)
       if (k === '~') continue
       const { cx, top } = tileTop(x, y)
       // 岛边缘的土坡厚度
-      if (at(terrain, x, y + 1) === '~' || at(terrain, x + 1, y) === '~') {
+      const south = at(terrain, x, y + 1) === '~'
+      const east = at(terrain, x + 1, y) === '~'
+      if (south || east) {
         g.fillStyle(C.dirt, 1); g.fillRect(cx - 16, top + 8, 32, 8)
         g.fillStyle(C.dirtDark, 1); g.fillRect(cx, top + 8, 16, 8)
+        // 只在真正临水的那半边画浪花
+        if (south) foam(g, cx - 16, top + 16, wave + x - y)
+        if (east) foam(g, cx, top + 16, wave + x - y + 1)
       }
       const surface = paving?.[`${x},${y}`]
       if (k === '.' && surface && surface !== 'natural') {

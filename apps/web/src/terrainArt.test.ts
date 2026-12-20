@@ -1,6 +1,6 @@
 import { SPRITE_KINDS } from './sprites'
 import { describe, expect, it } from 'vitest'
-import { hasFlower, hasTuft, isBeach } from './terrainArt'
+import { hasFlower, hasTuft, isBeach, shoreRing } from './terrainArt'
 import { paintBuilding, type Painter } from './buildingArt'
 
 describe('isBeach', () => {
@@ -8,6 +8,32 @@ describe('isBeach', () => {
     expect(isBeach(['~~~', '~..', '~..'], 1, 1)).toBe(true)
     expect(isBeach(['...', '...', '...'], 1, 1)).toBe(false)
     expect(isBeach(['~=~', '~=~', '~~~'], 1, 1)).toBe(false)
+  })
+})
+
+describe('shoreRing', () => {
+  // 一格陆地在 (3,3)，四周全是海
+  const terrain = ['~~~~~~~', '~~~~~~~', '~~~~~~~', '~~~.~~~', '~~~~~~~', '~~~~~~~', '~~~~~~~']
+
+  it('贴着陆地的海面是第一圈浅水，斜角也算', () => {
+    expect(shoreRing(terrain, 2, 3)).toBe(1)
+    expect(shoreRing(terrain, 4, 4)).toBe(1)
+  })
+
+  it('再往外一格是第二圈', () => {
+    expect(shoreRing(terrain, 1, 3)).toBe(2)
+    expect(shoreRing(terrain, 5, 5)).toBe(2)
+    expect(shoreRing(terrain, 3, 5)).toBe(2)
+  })
+
+  it('更远的是深海，陆地自己不算', () => {
+    expect(shoreRing(terrain, 0, 3)).toBe(0)
+    expect(shoreRing(terrain, 6, 6)).toBe(0)
+    expect(shoreRing(terrain, 3, 3)).toBe(0)
+  })
+
+  it('河也算岸', () => {
+    expect(shoreRing(['~~~', '~=~', '~~~'], 0, 0)).toBe(1)
   })
 })
 
