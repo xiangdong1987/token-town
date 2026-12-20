@@ -3,6 +3,9 @@ import { defineMessages } from './define'
 // 地图上的居民台词（两句轮换）与演示页按钮。
 export default defineMessages({
   zh: {
+    atmosphere: '天气与音乐', close: '关闭', auto: '自动', sun: '晴天', cloud: '多云', rain: '下雨', snow: '下雪',
+    forecast: '当前为{sky}，每 5 分钟切换一次。', localWeather: '仅在这台设备上固定天气。',
+    music: '小岛音乐', volume: '音量', playMusic: '播放', stopMusic: '暂停', soundError: '音乐无法播放，请重试。',
     fisher0: '刚上岸的鲜鱼！', fisher1: '今天的海风真好。',
     programmer0: '测试全过啦！', programmer1: '喝口咖啡再写两行。',
     resident0: '来我家喝杯茶吧！', resident1: '今天的风好舒服！',
@@ -19,6 +22,9 @@ export default defineMessages({
     resume: '继续',
   },
   en: {
+    atmosphere: 'Weather & music', close: 'Close', auto: 'Auto', sun: 'Sunny', cloud: 'Cloudy', rain: 'Rain', snow: 'Snow',
+    forecast: '{sky} · Changes every 5 minutes.', localWeather: 'Weather is fixed on this device only.',
+    music: 'Island music', volume: 'Volume', playMusic: 'Play', stopMusic: 'Pause', soundError: 'Cannot play music. Try again.',
     fisher0: 'Fresh catch!', fisher1: 'Lovely sea breeze today.',
     programmer0: 'All tests pass!', programmer1: 'Coffee, then more code.',
     resident0: 'Come over for tea!', resident1: 'Such a nice breeze!',
