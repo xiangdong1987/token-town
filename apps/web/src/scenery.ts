@@ -197,17 +197,18 @@ export const FISH_JUMP_MS = 1500
 const FISH_AIR = FISH_JUMP_MS * 0.6
 
 /**
- * 鱼跃：elapsed 是起跳后的毫秒数。lift 是离水面的高度，dx 是横向位移，angle 是鱼身的倾角（度）；
- * 落水后 fish 为 false，只剩一圈半径 ripple、不透明度 alpha 的水花。不在跳的时候返回 null。
+ * 鱼跃：elapsed 是起跳后的毫秒数。lift 是离水面的高度；forward 是沿鱼头方向前进的距离（从 -6 到 6，
+ * 往哪边游由调用方定）；pitch 是鱼头的仰角（度）：起跳时抬头为正，落水前低头为负。
+ * 落水后 fish 为 false，只在落水处留一圈半径 ripple、不透明度 alpha 的水花。不在跳的时候返回 null。
  */
-export function fishJump(elapsed: number): { lift: number; dx: number; angle: number; fish: boolean; ripple: number; alpha: number } | null {
+export function fishJump(elapsed: number): { lift: number; forward: number; pitch: number; fish: boolean; ripple: number; alpha: number } | null {
   if (elapsed < 0 || elapsed >= FISH_JUMP_MS) return null
   if (elapsed < FISH_AIR) {
     const p = elapsed / FISH_AIR
-    return { lift: Math.round(14 * Math.sin(Math.PI * p)), dx: Math.round(-6 + 12 * p), angle: -50 + 100 * p, fish: true, ripple: 0, alpha: 1 }
+    return { lift: Math.round(14 * Math.sin(Math.PI * p)), forward: Math.round(-6 + 12 * p), pitch: 50 - 100 * p, fish: true, ripple: 0, alpha: 1 }
   }
   const p = (elapsed - FISH_AIR) / (FISH_JUMP_MS - FISH_AIR)
-  return { lift: 0, dx: 6, angle: 0, fish: false, ripple: 2 + 6 * p, alpha: 1 - p }
+  return { lift: 0, forward: 6, pitch: 0, fish: false, ripple: 2 + 6 * p, alpha: 1 - p }
 }
 
 /** 鱼可以跳的地方：离岸两到四格的海面（太近会压到岸，太远就不在这座岛的画面里了）。 */

@@ -258,6 +258,24 @@ describe('fishJump', () => {
     expect(up.fish && top.fish && down.fish).toBe(true)
   })
 
+  it('一路向前游：起跳时抬头，落水前低头', () => {
+    const up = fishJump(FISH_JUMP_MS * 0.1)!
+    const top = fishJump(FISH_JUMP_MS * 0.3)!
+    const down = fishJump(FISH_JUMP_MS * 0.5)!
+    // forward 是沿鱼头方向前进的距离，pitch 是鱼头的仰角
+    expect(top.forward).toBeGreaterThan(up.forward)
+    expect(down.forward).toBeGreaterThan(top.forward)
+    expect(up.pitch).toBeGreaterThan(20)
+    expect(Math.abs(top.pitch)).toBeLessThan(5)
+    expect(down.pitch).toBeLessThan(-20)
+  })
+
+  it('水花留在鱼落水的地方', () => {
+    const last = fishJump(FISH_JUMP_MS * 0.6 - 1)!
+    const splash = fishJump(FISH_JUMP_MS * 0.6)!
+    expect(splash.forward).toBe(last.forward)
+  })
+
   it('落水后只剩一圈散开、变淡的水花', () => {
     const early = fishJump(FISH_JUMP_MS * 0.7)!
     const late = fishJump(FISH_JUMP_MS * 0.95)!

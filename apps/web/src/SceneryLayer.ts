@@ -129,16 +129,17 @@ export class SceneryLayer {
       this.jump = null
       return
     }
-    const dir = this.jump.flip ? -1 : 1
+    // 贴图里鱼头朝左：不翻转就往左游，翻转了往右游。抬头时朝左的鱼要顺时针转，朝右的逆时针。
+    const dir = this.jump.flip ? 1 : -1
     image
       .setVisible(pose.fish)
-      .setPosition(this.jump.x + dir * pose.dx, this.jump.y - pose.lift)
+      .setPosition(this.jump.x + dir * pose.forward, this.jump.y - pose.lift)
       .setFlipX(this.jump.flip)
-      .setAngle(dir * pose.angle)
+      .setAngle(-dir * pose.pitch)
     if (pose.ripple > 0) {
       // 落水处一圈散开的水花
       const r = Math.round(pose.ripple)
-      const cx = Math.round(this.jump.x + dir * pose.dx)
+      const cx = Math.round(this.jump.x + dir * pose.forward)
       const cy = Math.round(this.jump.y)
       ring.fillStyle(0xd6f0fb, pose.alpha)
       ring.fillRect(cx - r, cy - 1, 2, 1).fillRect(cx + r - 1, cy - 1, 2, 1)
