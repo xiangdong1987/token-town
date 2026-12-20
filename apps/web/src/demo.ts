@@ -1,3 +1,5 @@
+import { createApp } from 'vue'
+import IslandAtmosphere from './components/IslandAtmosphere.vue'
 import Phaser from 'phaser'
 import { IslandScene } from './IslandScene'
 import type { Building, Kind } from './api'
@@ -91,3 +93,5 @@ pause.onclick = () => {
   pause.textContent = t(paused ? 'scene.pause' : 'scene.resume')
 }
 document.querySelector<HTMLButtonElement>('#reset')!.onclick = restart
+
+createApp(IslandAtmosphere).mount('#atmosphere')

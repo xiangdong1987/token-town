@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IslandAtmosphere from './IslandAtmosphere.vue'
 import Phaser from 'phaser'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { IslandScene, type SceneView } from '../IslandScene'
@@ -43,6 +44,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="host" class="map" />
+  <IslandAtmosphere />
 </template>
 
 <style scoped>
