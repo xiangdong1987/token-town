@@ -46,6 +46,7 @@ import ReplayBar from './ReplayBar.vue'
 import SummaryCard from './SummaryCard.vue'
 import WorldMapOverlay from './WorldMapOverlay.vue'
 import { VersionTracker, connectStream } from '../stream'
+import { shouldOpenSummary } from '../summary'
 import { t } from '../i18n'
 import type { MessageKey } from '../locales'
 
@@ -744,27 +745,26 @@ async function locateFocus() {
   drawerEl.value?.querySelector(`[data-seq="${seq}"]`)?.scrollIntoView({ block: 'center' })
 }
 
-/** 进入自己的岛时：有别人留下的未读动静就显示摘要。 */
+/** 进入自己的岛时：有别人留下的未读动静、或有没看过的贡献奖励，就显示摘要。 */
 async function checkSummary() {
   const own = props.me.member?.islandId
   if (own == null || props.islandId !== own) return
   try {
     const s = await api.summary()
     if (props.islandId !== own || s.islandId !== own) return
-    const any = s.recent.length > 0 || Object.values(s.counts).some((n) => !!n)
-    if (s.currentSeq > s.lastReadSeq && any) summary.value = s
+    if (shouldOpenSummary(s)) summary.value = s
   } catch {
     // 摘要读不到不打扰玩家
   }
 }
 
-/** 关闭摘要即标记读到摘要时的最新一条。 */
+/** 关闭摘要即标记读到摘要时的最新一条，连同摘要里列出的贡献奖励。 */
 async function closeSummary() {
   const s = summary.value
   summary.value = null
   if (s?.islandId == null) return
   try {
-    await api.markRead(s.islandId, s.currentSeq)
+    await api.markRead(s.islandId, s.currentSeq, s.awardCursor)
   } catch {
     // 没记上下次再显示一次，无害
   }

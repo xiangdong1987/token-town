@@ -47,12 +47,13 @@ town-server ── HTTPS ──> GitHub（可选，仅登录与绑定）
 | login_links | player_id、token_hash（只存 SHA-256）、expires_at（15 分钟）、used_at。只能用一次，由运营命令生成。迁移 0010_accounts.sql |
 | oauth_states_used | state_hash 主键、expires_at。防止 OAuth state 重放，过期行在下一次回调时清理。迁移 0011_oauth_states.sql |
 | pr_awards | repo（小写 owner/name）、pr_number、admin_action_id、player_id、amount（1–100 000）、created_at。主键 (repo, pr_number)：同一仓库同一 PR 只发一次。只追加（触发器禁止改删）。迁移 0021_pr_awards.sql |
+| award_reads | world_id、player_id、last_ledger_id、updated_at。主键 (world_id, player_id)，对应成员。领奖人看过的最后一笔 `pr_award` 账本行编号，只增不减；没有行等同于 0。迁移 0022_award_reads.sql（同时给 `pr_awards.admin_action_id` 加索引） |
 
 **贡献素材**　玩家贡献的图标与装饰建筑由 `contrib/` 目录定义，合并并随版本发布后才生效，没有按需加载的服务器目录接口：网页在构建时由 `apps/web/scripts/contrib.mjs` 读取目录，服务端由 `crates/town-core/build.rs` 编进程序，两个 Docker 构建阶段都复制 `contrib/`。贡献装饰以 `c-<id>` 存进 `buildings.kind`（迁移 0020_contrib_kinds.sql 把枚举约束放宽为内置名或 `c-` 前缀，`c-unknown` 不得入库），贡献图标 `c-<id>` 直接存进商品与成交记录的图标列。读取时宽容：当前岛、背包、交易遇到本版不认识的贡献种类，按「未知装饰」（对外 `c-unknown`）显示而不是报错；只有对包含这类素材的事件做历史回放（`?atSeq=n`）仍会失败，见 [co-creation-ops.md](co-creation-ops.md) 的已知限制。素材一经随版本标签发布即冻结，只允许改标题或标 `retired`。
 
-**发奖**　运营处置类型新增 `award`（`admin_actions.action`，迁移 0021），账本原因新增 `pr_award`，两者与 `admin_adjust` 一样必须关联处置记录。命令行 `town-server award` 在一个事务里写一条 `award` 处置记录、一行账本、增加余额、写一行 `pr_awards`。
+**发奖**　运营处置类型新增 `award`（`admin_actions.action`，迁移 0021），账本原因新增 `pr_award`，两者与 `admin_adjust` 一样必须关联处置记录。命令行 `town-server award` 在一个事务里写一条 `award` 处置记录、一行账本、增加余额、写一行 `pr_awards`。离线摘要（`GET /api/v1/me/summary`）另给 `awards`：调用者在本世界、账本编号大于 `award_reads.last_ledger_id` 的 `pr_award` 行，旧到新最多 20 条，每条 `{ledgerId, pr, amount}`（PR 编号经 `admin_action_id` 取自 `pr_awards`）；以及 `awardCursor`（列出的最后一笔的账本编号，没有时为当前已读位置）。网页关闭摘要时在 `POST /api/v1/islands/:id/read` 里带上 `awardCursor`，服务端按 `GREATEST` 记下，且最多记到调用者自己最新的一笔 `pr_award` 账本行，伪造的大数藏不住以后的奖励；不带 `awardCursor` 的旧网页不改动这个位置。发奖不写事件，所以不进岛史、镇志。
 
-**迁移编号**　0009 是工作室（workshop），0010、0011 是账号与 OAuth，0018 是火箭发射台，0019 是岛上作品，0020 是贡献素材种类，0021 是发奖。sqlx 会补跑编号较小但尚未执行的迁移，所以合并顺序不影响已部署的库；共用的本地开发库在迁移不同的分支间切换会报 VersionMissing，见 [GitHub 登录](github-login.md)。
+**迁移编号**　0009 是工作室（workshop），0010、0011 是账号与 OAuth，0018 是火箭发射台，0019 是岛上作品，0020 是贡献素材种类，0021 是发奖，0022 是发奖已读位置。sqlx 会补跑编号较小但尚未执行的迁移，所以合并顺序不影响已部署的库；共用的本地开发库在迁移不同的分支间切换会报 VersionMissing，见 [GitHub 登录](github-login.md)。
 
 昵称和作品只展示公开字段，世界目录按游标每页 20 岛，事件和留言每页最多 50 项。首版单一世界，每座岛是有访问权限的独立场景。任何写入从会话解析身份，禁止相信客户端提交的 owner_id 或余额。跨岛读取按同一世界校验，私有背包和账本只对本人开放。
 
@@ -122,7 +123,7 @@ town-server ── HTTPS ──> GitHub（可选，仅登录与绑定）
 当前业务表是日常读写来源，事件用于可见历史和回放。建造、上架、售出等变更和事件在同一事务写入。初始地形加顺序事件可重建地块、建筑与当时的店铺状态。事件保存已结算结果，不用新版规则重算旧价格。每次提交按事件条数增加岛版本，回放只允许停在已提交批次末尾。
 
 - 世界镇志按世界、时间、事件 ID 稳定排序。事件关联内容版本，查询时套用当前屏蔽状态，历史不能绕过撤下。私密余额与令牌不进公共事件。
-- 首版从创岛回放，若实测变慢再加快照。断网重连按 seq 补读，序号有缺口时重新加载。每次登录用上次已读序号生成离线摘要。
+- 首版从创岛回放，若实测变慢再加快照。断网重连按 seq 补读，序号有缺口时重新加载。每次登录用上次已读序号生成离线摘要，并列出领奖人还没看过的贡献奖励（发奖已读位置见上文「发奖」）。
 - 试玩环境需要持久存储和每日备份。邀请外部玩家前在隔离数据库验证一次恢复，核对地图、余额、库存、账本和镇志。日志只留请求编号、动作类别和结果。
 
 ## 7. 验收矩阵

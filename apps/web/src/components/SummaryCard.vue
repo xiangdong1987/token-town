@@ -1,14 +1,16 @@
 <script setup lang="ts">
-// 离线摘要：自己不在时别人在自己岛上做了什么。关闭即标记已读。
+// 离线摘要：自己不在时别人在自己岛上做了什么，以及没看过的贡献奖励。关闭即标记已读。
 import { computed } from 'vue'
 import type { Summary } from '../api'
 import { describeEvent, summaryLines } from '../events'
 import { t } from '../i18n'
+import { awardLine, summaryAwards } from '../summary'
 
 const props = defineProps<{ summary: Summary }>()
 const emit = defineEmits<{ close: [] }>()
 
 const lines = computed(() => summaryLines(props.summary.counts))
+const awards = computed(() => summaryAwards(props.summary))
 
 function when(at: string): string {
   return at.replace('T', ' ').replace(/:\d\dZ$/, '')
@@ -20,6 +22,7 @@ function when(at: string): string {
     <button class="close" :aria-label="t('panels.summaryClose')" @click="emit('close')">×</button>
     <h3>{{ t('panels.summaryTitle') }}</h3>
     <p v-if="lines.length" class="counts">{{ lines.join(' · ') }}</p>
+    <p v-for="a in awards" :key="a.ledgerId" class="counts" data-testid="summary-award">{{ awardLine(a) }}</p>
     <ol class="list">
       <li v-for="e in summary.recent" :key="e.seq">
         <span class="muted">#{{ e.seq }} {{ when(e.occurredAt) }} · {{ e.actor }}</span><br />
