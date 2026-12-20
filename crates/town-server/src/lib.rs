@@ -131,19 +131,12 @@ pub fn app_with_admin(
 ) -> Router {
     let mut router = api::routes(&state).merge(admin::routes());
     router = match admin_dir {
-        Some(dir) => {
-            let index = dir.join("index.html");
-            router
-                .route(
-                    "/admin",
-                    axum::routing::get(|| async { axum::response::Redirect::permanent("/admin/") }),
-                )
-                .nest_service(
-                    "/admin/",
-                    tower_http::services::ServeDir::new(dir)
-                        .fallback(tower_http::services::ServeFile::new(index)),
-                )
-        }
+        Some(dir) => router
+            .route(
+                "/admin",
+                axum::routing::get(|| async { axum::response::Redirect::permanent("/admin/") }),
+            )
+            .nest_service("/admin/", spa_static(&dir)),
         None => router
             .route("/admin", axum::routing::any(admin_not_deployed))
             .route("/admin/", axum::routing::any(admin_not_deployed))
@@ -151,17 +144,45 @@ pub fn app_with_admin(
     };
     let router = router.with_state(state);
     match web_dir {
-        Some(dir) => {
-            let index = dir.join("index.html");
-            router
-                .fallback_service(
-                    tower_http::services::ServeDir::new(dir)
-                        .fallback(tower_http::services::ServeFile::new(index)),
-                )
-                .layer(axum::middleware::from_fn(consent_page_headers))
-        }
+        Some(dir) => router
+            .fallback_service(spa_static(&dir))
+            .layer(axum::middleware::from_fn(consent_page_headers)),
         None => router,
     }
+}
+
+/// 托管一个单页应用的构建产物（玩家网页或运营后台）。
+///
+/// `assets/` 只发真实存在的文件：缺了就是 404，不回落到首页。滚动发版时新旧容器同时在线，
+/// 新首页引用的脚本可能被分到旧容器；若回首页 HTML，浏览器会拒绝执行它，页面只剩背景色。
+/// 其余路径照旧：找不到文件就回首页，交给前端路由。
+fn spa_static(dir: &std::path::Path) -> Router {
+    use tower_http::services::{ServeDir, ServeFile};
+    Router::new()
+        .nest_service("/assets", ServeDir::new(dir.join("assets")))
+        .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))))
+        .layer(axum::middleware::from_fn(static_cache_headers))
+}
+
+/// 静态文件的缓存头：带哈希的 `assets/` 文件内容随文件名变，长期缓存；
+/// 缺失资源的 404 不许缓存，免得重叠期过后还卡在错误响应上；
+/// 首页等其余文件每次回源确认，发版后立刻拿到新首页。
+async fn static_cache_headers(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::{HeaderValue, header};
+    let is_asset = req.uri().path().starts_with("/assets/");
+    let mut res = next.run(req).await;
+    let value = match (is_asset, res.status().is_success()) {
+        (true, true) => "public, max-age=31536000, immutable",
+        (true, false) => "no-store",
+        (false, true) => "no-cache",
+        (false, false) => "no-store",
+    };
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+    res
 }
 
 /// 授权同意页（SPA 的 `/oauth/authorize`）禁止被嵌进别的页面，也不外泄来源地址。
@@ -284,6 +305,76 @@ mod tests {
         // 普通页面仍落到网页。
         assert_eq!(get(&router, "/island/1").await.1, "PLAYER INDEX");
         std::fs::remove_dir_all(web).unwrap();
+    }
+
+    async fn get_headers(router: &Router, uri: &str) -> (StatusCode, Option<String>, String) {
+        let response = router
+            .clone()
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let cache = response
+            .headers()
+            .get(axum::http::header::CACHE_CONTROL)
+            .map(|v| v.to_str().unwrap().to_owned());
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, cache, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// 滚动发版时新旧容器同时在线：新首页引用的脚本可能被分到旧容器。
+    /// 缺失的 /assets/ 文件必须是不缓存的 404，不能拿首页 HTML 冒充脚本；
+    /// 首页每次回源确认，带哈希的资源长期缓存。玩家网页和运营后台同一套规则。
+    #[tokio::test]
+    async fn missing_assets_are_uncached_404_not_spa() {
+        let base = std::env::temp_dir().join(format!("town-assets-{}", std::process::id()));
+        let web = base.join("web");
+        let admin = base.join("admin");
+        for (dir, name) in [(&web, "PLAYER"), (&admin, "ADMIN")] {
+            std::fs::create_dir_all(dir.join("assets")).unwrap();
+            std::fs::write(dir.join("index.html"), format!("{name} INDEX")).unwrap();
+            std::fs::write(dir.join("assets/app-abc.js"), format!("{name} JS")).unwrap();
+            std::fs::write(dir.join("favicon.png"), "PNG").unwrap();
+        }
+        let router = app_with_admin(lazy_state(), Some(web.clone()), Some(admin.clone()));
+        let immutable = Some("public, max-age=31536000, immutable".to_owned());
+        let no_cache = Some("no-cache".to_owned());
+        let no_store = Some("no-store".to_owned());
+
+        for (prefix, name) in [("", "PLAYER"), ("/admin", "ADMIN")] {
+            assert_eq!(
+                get_headers(&router, &format!("{prefix}/assets/app-abc.js")).await,
+                (StatusCode::OK, immutable.clone(), format!("{name} JS")),
+                "{prefix}"
+            );
+            for missing in ["/assets/app-old.js", "/assets/nested/x.css", "/assets/"] {
+                let (status, cache, body) =
+                    get_headers(&router, &format!("{prefix}{missing}")).await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{prefix}{missing}");
+                assert_eq!(cache, no_store, "{prefix}{missing}");
+                assert!(!body.contains("INDEX"), "{prefix}{missing}: {body}");
+            }
+            assert_eq!(
+                get_headers(&router, &format!("{prefix}/")).await,
+                (StatusCode::OK, no_cache.clone(), format!("{name} INDEX")),
+                "{prefix}"
+            );
+            assert_eq!(
+                get_headers(&router, &format!("{prefix}/island/1")).await,
+                (StatusCode::OK, no_cache.clone(), format!("{name} INDEX")),
+                "{prefix}"
+            );
+            assert_eq!(
+                get_headers(&router, &format!("{prefix}/favicon.png"))
+                    .await
+                    .1,
+                no_cache,
+                "{prefix}"
+            );
+        }
+        // 接口自己的缓存头不被静态规则改写。
+        assert_eq!(get_headers(&router, "/api/v1/health").await.1, None);
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[tokio::test]
