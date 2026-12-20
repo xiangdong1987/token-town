@@ -382,7 +382,7 @@ fn same_id_in_icons_and_decor_is_allowed() {
 }
 
 #[test]
-fn stray_files_fail_pairing_but_dotfiles_are_ignored() {
+fn stray_files_fail_pairing_but_gitkeep_is_ignored() {
     let dir = tempfile::tempdir().unwrap();
     put(dir.path(), "contrib/icons/.gitkeep", b"");
     put(dir.path(), "contrib/icons/notes.txt", b"x");
@@ -464,7 +464,11 @@ fn hidden_files_other_than_gitkeep_fail_pairing() {
     assert!(contrib(&r, "pairing").ok, "{:?}", contrib(&r, "pairing"));
 
     put(dir.path(), "contrib/icons/.x.toml", OK_ICON.as_bytes());
-    put(dir.path(), "contrib/decor/.DS_Store", b"x");
+    put(
+        dir.path(),
+        "contrib/decor/.hidden.png",
+        &png(AssetKind::Decor, 0),
+    );
     let r = check_all(dir.path(), &CheckOptions::default());
     let f = contrib(&r, "pairing");
     assert!(!f.ok && f.details.len() == 2, "{f:?}");
@@ -473,10 +477,76 @@ fn hidden_files_other_than_gitkeep_fail_pairing() {
         "{f:?}"
     );
     assert!(
-        f.details.iter().any(|d| d.contains("decor/.DS_Store")),
+        f.details.iter().any(|d| d.contains("decor/.hidden.png")),
         "{f:?}"
     );
     assert!(load(&dir.path().join("contrib")).is_err());
+}
+
+#[test]
+fn os_junk_files_are_ignored_in_kind_dirs_and_at_root() {
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "test-star", "alice");
+    put_decor(dir.path(), "torch", "alice");
+    for rel in [
+        "contrib/.DS_Store",
+        "contrib/._README.md",
+        "contrib/Thumbs.db",
+        "contrib/desktop.ini",
+        "contrib/icons/.DS_Store",
+        "contrib/icons/._test-star.png",
+        "contrib/icons/Thumbs.db",
+        "contrib/icons/desktop.ini",
+        "contrib/decor/.DS_Store",
+        "contrib/decor/._torch.toml",
+    ] {
+        put(dir.path(), rel, b"\x00\x05\x16\x07junk");
+    }
+    let r = check_all(dir.path(), &CheckOptions::default());
+    assert!(r.iter().all(|x| x.passed()), "{r:?}");
+    // 杂项文件不算素材：只有两件真素材
+    assert_eq!(r.iter().filter(|x| x.key != "contrib").count(), 2, "{r:?}");
+    let entries = load(&dir.path().join("contrib")).expect("应当通过");
+    assert_eq!(entries.len(), 2);
+    assert!(load_checked(&dir.path().join("contrib")).is_ok());
+}
+
+#[test]
+fn os_junk_names_never_count_as_assets() {
+    // 只有 ._plum.png，没有 plum.png：plum.toml 仍然缺图，不能拿杂项文件凑数。
+    let dir = tempfile::tempdir().unwrap();
+    put(
+        dir.path(),
+        "contrib/icons/._plum.png",
+        &png(AssetKind::Icon, 0),
+    );
+    put(dir.path(), "contrib/icons/plum.toml", OK_ICON.as_bytes());
+    let r = check_all(dir.path(), &CheckOptions::default());
+    let f = contrib(&r, "pairing");
+    assert!(
+        !f.ok && f.details.len() == 1 && f.details[0].contains("plum.toml 缺少对应的 plum.png"),
+        "{f:?}"
+    );
+    assert!(
+        !r.iter()
+            .any(|x| x.key == "icons/plum" || x.key == "icons/._plum")
+    );
+    assert!(load(&dir.path().join("contrib")).is_err());
+
+    // 名字只是相像的文件照旧报错：大小写不同、带后缀、目录里的同名之外的隐藏文件。
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "plum", "alice");
+    for rel in [
+        "contrib/icons/.DS_Store.png",
+        "contrib/icons/thumbs.db",
+        "contrib/icons/Desktop.ini",
+        "contrib/.hidden.png",
+    ] {
+        put(dir.path(), rel, b"x");
+    }
+    let r = check_all(dir.path(), &CheckOptions::default());
+    let f = contrib(&r, "pairing");
+    assert!(!f.ok && f.details.len() == 4, "{f:?}");
 }
 
 #[test]
@@ -616,6 +686,20 @@ fn frozen_asset_cannot_be_deleted() {
         !f.ok && f.details.iter().any(|d| d.contains("plum.png")),
         "{f:?}"
     );
+}
+
+#[test]
+fn os_junk_in_release_is_not_frozen() {
+    // 万一系统杂项文件被提交进了发布版本，它也不是素材：删掉它不算改动已发布素材。
+    let dir = tempfile::tempdir().unwrap();
+    put_icon(dir.path(), "plum", "alice");
+    put(dir.path(), "contrib/icons/._plum.png", b"junk");
+    put(dir.path(), "contrib/icons/.DS_Store", b"junk");
+    commit_tag(dir.path(), "v0.0.1");
+    fs::remove_file(dir.path().join("contrib/icons/._plum.png")).unwrap();
+    fs::remove_file(dir.path().join("contrib/icons/.DS_Store")).unwrap();
+    let r = check_all(dir.path(), &base_opts("v0.0.1"));
+    assert!(contrib(&r, "frozen").ok, "{:?}", contrib(&r, "frozen"));
 }
 
 #[test]

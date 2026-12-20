@@ -48,7 +48,7 @@
 - `<id>.png`
 - `<id>.toml`
 
-目录里不要放别的文件：符号链接、`.gitkeep` 以外的隐藏文件（如 `.DS_Store`）都会被检查拒绝。
+目录里不要放别的文件：符号链接、`.gitkeep` 以外的隐藏文件（如 `.hidden.png`）都会被检查拒绝。系统自动生成的 `.DS_Store`、`._*`、`Thumbs.db`、`desktop.ini` 会被直接跳过，既不报错也不会当成素材（也请别提交它们）。
 
 `<id>` 匹配 `[a-z][a-z0-9-]{2,23}`，在图标和装饰里各自唯一，不能与内置图标名、建筑名相同，`unknown` 是保留字。
 
@@ -118,7 +118,7 @@ Each asset is two files in `contrib/icons/` or `contrib/decor/`:
 - `<id>.png`
 - `<id>.toml`
 
-Do not put anything else there: symbolic links and hidden files other than `.gitkeep` (such as `.DS_Store`) are rejected by the check.
+Do not put anything else there: symbolic links and hidden files other than `.gitkeep` (such as `.hidden.png`) are rejected by the check. OS metadata files — `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini` — are silently skipped: never an error, never an asset (please do not commit them anyway).
 
 `<id>` matches `[a-z][a-z0-9-]{2,23}`, is unique within icons and within decorations, must not equal a built-in icon or building name, and `unknown` is reserved.
 

@@ -16,7 +16,7 @@
 工作流 `.github/workflows/contrib.yml` 在 PR 改动 `contrib/**`、`crates/town-assets/**` 或工作流本身时运行：
 
 - 触发器是 `pull_request`（不是 `pull_request_target`），权限只有 `contents: read`，不使用任何 secret，所以 fork 来的 PR 也在无凭据环境里跑。
-- 对整个 `contrib/` 执行 `town-assets check-all`，规则包括：画布与调色板、透明度、像素数量、锚点、文件大小、id 与说明文件字段、重名与冲突（含与内置图标、建筑名字以及保留字 `unknown` 重名）、目录里的多余文件（符号链接、`.gitkeep` 以外的隐藏文件、`contrib/` 根目录下 `icons/`、`decor/`、`palette.hex`、`README.md`、`PROMPT.md` 以外的条目）、`pr_author`、`frozen`。
+- 对整个 `contrib/` 执行 `town-assets check-all`，规则包括：画布与调色板、透明度、像素数量、锚点、文件大小、id 与说明文件字段、重名与冲突（含与内置图标、建筑名字以及保留字 `unknown` 重名）、目录里的多余文件（符号链接、`.gitkeep` 以外的隐藏文件（系统杂项 `.DS_Store`、`._*`、`Thumbs.db`、`desktop.ini` 直接跳过）、`contrib/` 根目录下 `icons/`、`decor/`、`palette.hex`、`README.md`、`PROMPT.md` 以外的条目）、`pr_author`、`frozen`。
 - `pr_author`：相对 PR 目标分支（`--pr-base`）新增的素材，`author` 必须等于 PR 作者（不区分大小写）；目标分支上已有（已合并、未必已发布）的素材，如果 PNG 或 `author` 被改，原作者和新作者都必须是 PR 作者，只改标题谁都可以。
 - `frozen`：相对最近的发布标签（`--base`）已发布的素材不能改动，只允许改两个标题和加 `retired = true`。仓库还没有 `v` 开头的版本标签时这一条不生效。
 - 再跑 `cargo test -p town-core --locked contrib_ids_do_not_collide_with_builtins`：`check-all` 已检查重名，这一步是双保险，同时确认 `town-assets` 的保留名单与游戏里的内置图标、建筑一一对应。

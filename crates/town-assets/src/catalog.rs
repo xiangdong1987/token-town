@@ -119,6 +119,13 @@ const ROOT_FILES: [&str; 4] = ["palette.hex", "README.md", "PROMPT.md", ".gitkee
 /// 唯一允许的隐藏文件。
 const GITKEEP: &str = ".gitkeep";
 
+/// 操作系统自己生成的元数据文件（macOS Finder 的 `.DS_Store`、AppleDouble `._*`，
+/// Windows 的 `Thumbs.db`、`desktop.ini`）：素材目录与 `contrib/` 根目录里一律静默跳过，
+/// 既不算素材也不报错。名字必须完全一致（`._` 只看前缀），其余隐藏文件照旧报错。
+fn is_os_junk(name: &str) -> bool {
+    matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") || name.starts_with("._")
+}
+
 /// 不跟随符号链接，判断是不是普通文件。
 fn is_regular_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
@@ -135,6 +142,9 @@ fn check_root(contrib: &Path, pairing: &mut Vec<String>) {
         .collect();
     names.sort();
     for name in names {
+        if is_os_junk(&name) {
+            continue;
+        }
         let path = contrib.join(&name);
         let ft = std::fs::symlink_metadata(&path).map(|m| m.file_type());
         if KINDS.iter().any(|k| dir_name(*k) == name) {
@@ -202,7 +212,7 @@ fn scan(contrib: &Path) -> Scan {
         for e in names {
             let name = e.file_name().to_string_lossy().into_owned();
             let label = format!("{}/{name}", dir_name(kind));
-            if name == GITKEEP {
+            if name == GITKEEP || is_os_junk(&name) {
                 continue;
             }
             if name.starts_with('.') {
@@ -342,6 +352,7 @@ fn is_asset_file(path: &str) -> bool {
     parts.len() == 3
         && parts[0] == "contrib"
         && (parts[1] == "icons" || parts[1] == "decor")
+        && !is_os_junk(parts[2])
         && (path.ends_with(".png") || path.ends_with(".toml"))
 }
 

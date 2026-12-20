@@ -25,7 +25,8 @@ function collect(dir, isDecor) {
   const list = []
   if (!existsSync(src)) return list
   mkdirSync(join(out, dir), { recursive: true })
-  // 隐藏文件（.gitkeep、.x.toml 之类）一律跳过：town-assets 会把它们判为不合规，这里也绝不发出去。
+  // 只读 .toml 且跳过隐藏文件（.gitkeep、.x.toml、.DS_Store、._x.toml 之类）：town-assets 会把它们判为不合规
+  // 或当作系统杂项跳过，这里也绝不发出去；Thumbs.db、desktop.ini 不是 .toml，同样不会被读。
   for (const file of readdirSync(src).filter((f) => !f.startsWith('.') && f.endsWith('.toml')).sort()) {
     const id = file.slice(0, -'.toml'.length)
     const meta = parse(readFileSync(join(src, file), 'utf8'))
