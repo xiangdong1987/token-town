@@ -1317,6 +1317,8 @@ async function copyLink() {
   transition: background-color .12s, transform .08s ease-out;
 }
 .item:hover, .icon-btn:hover { background: var(--hi); }
+/* 图标格子排在一个没有内边距的滚动框里，聚焦圈画在格子里面才不会被裁掉 */
+.item:focus-visible, .icon-btn:focus-visible { outline-offset: -3px; }
 .item:active, .icon-btn:active { transform: translateY(1px); }
 .by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .item.contrib { min-width: 0; overflow: hidden; }

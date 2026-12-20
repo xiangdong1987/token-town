@@ -39,6 +39,8 @@ export interface SceneView {
   artifacts?: ArtifactSign[]
   /** 随机点缀的种子；不给就用岛的编号（演示岛每次重播都换编号，所以要单独给一个固定的）。 */
   scenerySeed?: number
+  /** 另外不放点缀的地块（演示岛自己画的小径，不在 paving 里）。 */
+  sceneryFree?: { x: number; y: number }[]
 }
 
 /** 牌子在世界坐标里的可点区域。 */
@@ -354,10 +356,12 @@ export class IslandScene extends Phaser.Scene {
           .text(px, labelY - 1, shortLabel(b.name), { fontFamily: '"Fusion Pixel", monospace', fontSize: '12px', color: '#fff8e8' })
           .setOrigin(0.5, 1)
           .setAlpha(alpha)
-          .setDepth(6000)
         const w = Math.ceil(label.width) + 8
         const h = Math.ceil(label.height) + 2
-        const plate = this.add.graphics().setAlpha(alpha).setDepth(5999.9)
+        // 每块牌子各占一层（底牌在下、字在上），靠前的建筑后画，整块盖住后面的牌子
+        const z = 6000 + this.labels.length * 0.001
+        label.setDepth(z + 0.0005)
+        const plate = this.add.graphics().setAlpha(alpha).setDepth(z)
         plate.fillStyle(0x3b2414, 0.85).fillRoundedRect(px - Math.ceil(w / 2), labelY - h, w, h, 4)
         this.labels.push(plate, label)
       }

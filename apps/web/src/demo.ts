@@ -48,6 +48,9 @@ class DemoScene extends IslandScene {
     this.scale.on('resize', center)
   }
 }
+/** 上面那两条小径经过的地块：不在 paving 里，要单独告诉场景别往上放点缀。 */
+const pathTiles: { x: number; y: number }[] = []
+for (let i = 12; i <= 20; i++) pathTiles.push({ x: i, y: 15 }, { x: 15, y: i })
 const scene = new DemoScene(() => {})
 const pause = document.querySelector<HTMLButtonElement>('#pause')!
 function center() {
@@ -61,7 +64,7 @@ function center() {
 }
 function play() {
   scene.setView({ terrain, buildings, draft: [], islandId: ++islandId, tool: null, errorTile: null,
-    replaying: false, inStock: true, scenerySeed: 7 })
+    replaying: false, inStock: true, scenerySeed: 7, sceneryFree: pathTiles })
 }
 play()
 new Phaser.Game({

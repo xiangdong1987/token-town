@@ -165,12 +165,16 @@ describe('scatter', () => {
     }
   })
 
-  it('花成片出现：有花的 4×4 区块里不止一朵', () => {
-    const flowers = scatter(view({ terrain: island(false) }), 4).filter((i) => ['daisy', 'pink', 'buttercup', 'bluebell', 'poppy'].includes(i.name))
-    const blocks = new Map<string, number>()
-    for (const f of flowers) blocks.set(`${f.x >> 2},${f.y >> 2}`, (blocks.get(`${f.x >> 2},${f.y >> 2}`) ?? 0) + 1)
-    const sizes = [...blocks.values()]
-    expect(Math.max(...sizes)).toBeGreaterThanOrEqual(3)
+  it('花成片出现：大多数花长在同一个 4×4 区块里有三朵以上的地方', () => {
+    // 如果是均匀撒的，同样多的花落进三十来个区块，绝大多数区块只有一两朵
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const flowers = scatter(view({ terrain: island(false) }), seed).filter((i) => ['daisy', 'pink', 'buttercup', 'bluebell', 'poppy'].includes(i.name))
+      const blocks = new Map<string, number>()
+      for (const f of flowers) blocks.set(`${f.x >> 2},${f.y >> 2}`, (blocks.get(`${f.x >> 2},${f.y >> 2}`) ?? 0) + 1)
+      const inPatches = flowers.filter((f) => (blocks.get(`${f.x >> 2},${f.y >> 2}`) ?? 0) >= 3).length
+      expect(flowers.length, `seed ${seed}`).toBeGreaterThanOrEqual(8)
+      expect(inPatches / flowers.length, `seed ${seed}`).toBeGreaterThan(0.6)
+    }
   })
 
   it('偏移不超出地块中间的一小块', () => {
@@ -228,17 +232,24 @@ describe('crabWalk', () => {
     for (let t = 0; t < 30000; t += 53) expect(Math.abs(crabWalk(t, 5).dx)).toBeLessThanOrEqual(CRAB_RANGE)
   })
 
-  it('走的时候腿在动，停下来就不动', () => {
-    let moved = 0
-    let stoodStill = 0
-    for (let t = 0; t < 30000; t += 100) {
+  it('走的时候两条腿轮流迈，停下来就不动', () => {
+    const walking = new Set<number>()
+    const resting = new Set<number>()
+    let steps = 0
+    for (let t = 0; t < 30000; t += 50) {
       const a = crabWalk(t, 5)
-      const b = crabWalk(t + 100, 5)
-      if (a.dx !== b.dx) moved++
-      else if (a.frame === b.frame) stoodStill++
+      const b = crabWalk(t + 50, 5)
+      // 相邻两次采样位置变了，就是在走
+      if (a.dx !== b.dx) {
+        steps++
+        walking.add(a.frame)
+      } else if (Math.abs(a.dx) === CRAB_RANGE && crabWalk(t - 50, 5).dx === a.dx) {
+        resting.add(a.frame)
+      }
     }
-    expect(moved).toBeGreaterThan(10)
-    expect(stoodStill).toBeGreaterThan(50)
+    expect(steps).toBeGreaterThan(50)
+    expect([...walking].sort()).toEqual([0, 1])
+    expect([...resting]).toEqual([0])
   })
 })
 
@@ -301,6 +312,17 @@ describe('fishSpots', () => {
       expect(nearest).toBeGreaterThanOrEqual(2)
       expect(nearest).toBeLessThanOrEqual(4)
     }
+  })
+
+  it('礁石和它周围一圈不跳，免得鱼从石头里钻出来', () => {
+    const terrain = island()
+    const all = fishSpots(terrain)
+    const reef = all[Math.floor(all.length / 2)]
+    const spots = fishSpots(terrain, [reef])
+    expect(spots.length).toBeLessThan(all.length)
+    for (const s of spots) expect(Math.max(Math.abs(s.x - reef.x), Math.abs(s.y - reef.y))).toBeGreaterThan(1)
+    // 离礁石远的地方不受影响
+    expect(spots).toEqual(all.filter((s) => Math.max(Math.abs(s.x - reef.x), Math.abs(s.y - reef.y)) > 1))
   })
 
   it('没有地形或全是海时没有地方可跳', () => {

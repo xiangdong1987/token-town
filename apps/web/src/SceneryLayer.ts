@@ -20,8 +20,13 @@ import {
 } from './scenery'
 
 const KEY = 'scenery'
-/** 贴在地上的点缀：在地形、船和居民影子之上，在一切建筑和居民之下。 */
-const FLAT_DEPTH = 3
+/**
+ * 贴在地上的点缀：只在地形之上，在船、居民的影子、一切建筑和居民之下。
+ * 比 1 小是因为贴图没加载成功的建筑是用代码画在深度 1 的那一层上的，花草不能盖到它们身上。
+ */
+const FLAT_DEPTH = 0.5
+/** 鱼和水花：在礁石之上。 */
+const FISH_DEPTH = 0.7
 /** 两次鱼跃之间隔多久（毫秒）。 */
 const FISH_GAP = [4000, 9000] as const
 
@@ -54,16 +59,18 @@ export class SceneryLayer {
     // 进入回放：会动的都停住；正跳在半空的鱼直接收起来，免得定在空中
     if (view.replaying && !this.paused) this.endJump()
     this.paused = view.replaying
-    const occupied = [...view.buildings, ...view.draft]
+    const built = [...view.buildings, ...view.draft]
+    const occupied = [...built, ...(view.sceneryFree ?? [])]
     const seed = view.scenerySeed ?? view.islandId ?? 0
-    // 只有地形、铺装或占地变了才重排；价格、库存、选中工具之类的刷新不动点缀
-    const layout = JSON.stringify([seed, view.terrain, view.paving ?? null, occupied.map((b) => [b.x, b.y])])
+    // 只有地形、铺装或占地变了才重排；价格、库存、选中工具之类的刷新不动点缀。
+    // 建筑种类也算进去：船停在哪取决于港口建筑是哪一种。
+    const layout = JSON.stringify([seed, view.terrain, view.paving ?? null, built.map((b) => [b.kind, b.x, b.y]), view.sceneryFree ?? null])
     if (layout === this.layout) return
     this.layout = layout
     this.clear()
     this.boats = moorings(view.terrain, view.buildings)
-    this.spots = fishSpots(view.terrain)
     const items = scatter({ terrain: view.terrain, occupied, paving: view.paving, avoid: this.boats }, seed)
+    this.spots = fishSpots(view.terrain, items.filter((i) => i.ground === 'sea'))
     for (const item of items) {
       const { x, y } = place(item)
       const standing = STANDING.has(item.name)
@@ -86,11 +93,18 @@ export class SceneryLayer {
       this.images.push(image)
       this.butterflies.push({ image, x, y, phase: i * 2 + 1, frames })
     })
-    this.update(this.scene.time.now)
+    // 回放里 update 不跑，这里先摆好一次姿势：蝴蝶停在花的上方，而不是压在花上
+    this.pose(this.scene.time.now)
   }
 
   update(time: number) {
     if (this.paused) return
+    this.pose(time)
+    this.updateFish(time)
+  }
+
+  /** 螃蟹和蝴蝶此刻的位置。 */
+  private pose(time: number) {
     for (const c of this.crabs) {
       const pose = crabWalk(time, c.phase)
       c.image.setX(c.x + pose.dx).setFrame(CRAB_FRAMES[pose.frame])
@@ -99,7 +113,6 @@ export class SceneryLayer {
       const pose = flutter(time, b.phase)
       b.image.setPosition(b.x + pose.dx, b.y + pose.dy).setFrame(b.frames[pose.frame])
     }
-    this.updateFish(time)
   }
 
   /** 鱼跃：隔几秒在看得见的开阔水面上随机挑一处。时间和地点是真随机，不影响任何别的东西。 */
@@ -118,8 +131,8 @@ export class SceneryLayer {
     const pose = fishJump(time - this.jump.start)
     if (!this.fish) {
       this.fish = {
-        image: this.scene.add.image(0, 0, KEY, FISH_FRAME).setOrigin(0.5, 14.5 / 16).setDepth(FLAT_DEPTH + 0.2),
-        ring: this.scene.add.graphics().setDepth(FLAT_DEPTH + 0.1),
+        image: this.scene.add.image(0, 0, KEY, FISH_FRAME).setOrigin(0.5, 14.5 / 16).setDepth(FISH_DEPTH),
+        ring: this.scene.add.graphics().setDepth(FISH_DEPTH - 0.05),
       }
     }
     const { image, ring } = this.fish

@@ -32,6 +32,15 @@ describe('shoreRing', () => {
     expect(shoreRing(terrain, 3, 3)).toBe(0)
   })
 
+  it('地图边界外面也是海：贴着边的陆地外面照样有浅水', () => {
+    // 陆地在最左上角 (0,0)
+    const corner = ['.~~', '~~~', '~~~']
+    expect(shoreRing(corner, -1, 0)).toBe(1)
+    expect(shoreRing(corner, -1, -1)).toBe(1)
+    expect(shoreRing(corner, -2, 0)).toBe(2)
+    expect(shoreRing(corner, -3, 0)).toBe(0)
+  })
+
   it('河也算岸', () => {
     expect(shoreRing(['~~~', '~=~', '~~~'], 0, 0)).toBe(1)
   })

@@ -26,14 +26,18 @@ export function shoreRing(terrain: string[], x: number, y: number): 0 | 1 | 2 {
   return 0
 }
 
+/** 浅水圈比地图四边各多出两格：陆地贴着地图边时，边界外面的那两圈也要画。 */
+const RING_PAD = 2
+const RING_SIZE = MAP_SIZE + RING_PAD * 2
+
 /** 整张地图的浅水圈，按地形数组缓存（水面动画每几百毫秒重画一次地形，不必每次重算）。 */
 const rings = new WeakMap<string[], Uint8Array>()
 function ringMap(terrain: string[]): Uint8Array {
   let map = rings.get(terrain)
   if (!map) {
-    map = new Uint8Array(MAP_SIZE * MAP_SIZE)
-    for (let y = 0; y < MAP_SIZE; y++) {
-      for (let x = 0; x < MAP_SIZE; x++) map[y * MAP_SIZE + x] = shoreRing(terrain, x, y)
+    map = new Uint8Array(RING_SIZE * RING_SIZE)
+    for (let j = 0; j < RING_SIZE; j++) {
+      for (let i = 0; i < RING_SIZE; i++) map[j * RING_SIZE + i] = shoreRing(terrain, i - RING_PAD, j - RING_PAD)
     }
     rings.set(terrain, map)
   }
@@ -150,11 +154,11 @@ export function drawTerrain(g: Phaser.GameObjects.Graphics, terrain: string[], t
   // 浅水：陆地外两圈由浅到深，岛不再硬生生立在深海里。先画，后面的土坡和陆地盖在上面。
   if (terrain.length) {
     const ring = ringMap(terrain)
-    for (let y = 0; y < MAP_SIZE; y++) {
-      for (let x = 0; x < MAP_SIZE; x++) {
-        const r = ring[y * MAP_SIZE + x]
+    for (let j = 0; j < RING_SIZE; j++) {
+      for (let i = 0; i < RING_SIZE; i++) {
+        const r = ring[j * RING_SIZE + i]
         if (!r) continue
-        const { cx, top } = tileTop(x, y)
+        const { cx, top } = tileTop(i - RING_PAD, j - RING_PAD)
         diamond(g, cx, top, r === 1 ? C.shallow : C.shelf)
       }
     }

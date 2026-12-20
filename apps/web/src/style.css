@@ -82,6 +82,8 @@ label { display: block; margin: 8px 0; font-size: 12px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .btn:focus-visible { outline-offset: 5px; }
 .pixel-box:focus-visible { outline-offset: 6px; }
+/* 自己会滚动、或者紧贴着滚动容器边缘的东西：聚焦圈画在里面，免得被裁掉 */
+[tabindex]:focus-visible { outline-offset: -3px; }
 
 .error { color: var(--bad); }
 .muted { opacity: .7; font-size: 12px; }

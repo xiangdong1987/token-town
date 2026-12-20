@@ -211,15 +211,20 @@ export function fishJump(elapsed: number): { lift: number; forward: number; pitc
   return { lift: 0, forward: 6, pitch: 0, fish: false, ripple: 2 + 6 * p, alpha: 1 - p }
 }
 
-/** 鱼可以跳的地方：离岸两到四格的海面（太近会压到岸，太远就不在这座岛的画面里了）。 */
-export function fishSpots(terrain: string[]): { x: number; y: number }[] {
+/**
+ * 鱼可以跳的地方：离岸两到四格的海面（太近会压到岸，太远就不在这座岛的画面里了）。
+ * reefs 是礁石所在的地块：礁石和它周围一圈不跳，免得鱼从石头里钻出来。
+ */
+export function fishSpots(terrain: string[], reefs: { x: number; y: number }[] = []): { x: number; y: number }[] {
   const spots: { x: number; y: number }[] = []
   if (!terrain.length) return spots
   for (let y = 0; y < MAP_SIZE; y++) {
     for (let x = 0; x < MAP_SIZE; x++) {
       if (tile(terrain, x, y) !== '~') continue
       const d = shoreDistance(terrain, x, y)
-      if (d >= 2 && d <= 4) spots.push({ x, y })
+      if (d < 2 || d > 4) continue
+      if (reefs.some((r) => Math.max(Math.abs(r.x - x), Math.abs(r.y - y)) <= 1)) continue
+      spots.push({ x, y })
     }
   }
   return spots
