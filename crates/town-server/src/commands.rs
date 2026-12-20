@@ -491,15 +491,13 @@ pub async fn load_island(
 /// 读库里的建筑种类。本版不认识的贡献种类（新版本写下的 `c-<id>`）宽容地读成
 /// [`Kind::UnknownDecor`]，对外显示为 `c-unknown`；该行的 `kind` 列从不被改写（搬迁只改坐标）。
 fn parse_kind(kind: &str) -> ApiResult<Kind> {
-    match serde_json::from_value(Value::String(kind.to_owned())) {
-        Ok(kind) => Ok(kind),
-        Err(_) if kind.starts_with(CONTRIB_PREFIX) => Ok(Kind::UnknownDecor),
-        Err(_) => Err(ApiError::new(
+    Kind::from_stored(kind).ok_or_else(|| {
+        ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL",
             "建筑数据损坏",
-        )),
-    }
+        )
+    })
 }
 
 /// 新建建筑写入 `kind` 列的文本。未知装饰只是读库时的占位，不能新建，更不能以 `c-unknown` 入库
@@ -509,24 +507,18 @@ fn stored_kind(kind: Kind) -> &'static str {
     kind.as_str()
 }
 
-/// 贡献素材在库里与对外 JSON 里的前缀。
-const CONTRIB_PREFIX: &str = "c-";
-
-/// 本版不认识的贡献图标（新版本上架的 `c-<id>`）在内存里的替身。它只用来让规则层能装下这件商品：
+/// 读库里的商品图标；本版不认识的贡献图标读成替身 [`town_core::contrib::UNKNOWN_ICON_STAND_IN`]。
 /// 商品图标只在首次上架时写库，从不改写；对外显示与成交快照一律用库里存的原文。
-const UNKNOWN_ICON_STAND_IN: Icon = Icon::Gift;
-
-/// 读库里的商品图标；本版不认识的贡献图标读成 [`UNKNOWN_ICON_STAND_IN`]。
 fn parse_icon(icon: &str) -> ApiResult<Icon> {
-    match serde_json::from_value(Value::String(icon.to_owned())) {
-        Ok(icon) => Ok(icon),
-        Err(_) if icon.starts_with(CONTRIB_PREFIX) => Ok(UNKNOWN_ICON_STAND_IN),
-        Err(_) => Err(ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL",
-            "图标数据损坏",
-        )),
-    }
+    Icon::from_stored(icon)
+        .map(|(icon, _)| icon)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL",
+                "图标数据损坏",
+            )
+        })
 }
 
 /// 当前成员余额；lock 为真时锁成员行。
@@ -1349,7 +1341,7 @@ pub async fn preview_buy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use town_core::contrib::{DecorRef, IconRef};
+    use town_core::contrib::{DecorRef, IconRef, UNKNOWN_ICON_STAND_IN};
 
     #[test]
     fn unknown_contrib_kinds_and_icons_load_leniently() {

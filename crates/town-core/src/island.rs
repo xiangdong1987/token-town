@@ -143,11 +143,28 @@ impl Serialize for Icon {
 impl<'de> Deserialize<'de> for Icon {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
+        Icon::from_key(&s).ok_or_else(|| serde::de::Error::custom(format!("未知的商品图标「{s}」")))
+    }
+}
+
+impl Icon {
+    /// 按对外写法查找：预设图标或目录里有的贡献图标（含已下架的）。
+    pub fn from_key(s: &str) -> Option<Icon> {
         Icon::ALL
             .into_iter()
             .find(|i| i.as_str() == s)
-            .or_else(|| IconRef::by_key(&s).map(Icon::Contrib))
-            .ok_or_else(|| serde::de::Error::custom(format!("未知的商品图标「{s}」")))
+            .or_else(|| IconRef::by_key(s).map(Icon::Contrib))
+    }
+
+    /// 读回库里存的图标：同 [`Icon::from_key`]，但本版不认识的贡献图标（`c-` 开头）读成
+    /// [`crate::contrib::UNKNOWN_ICON_STAND_IN`]，第二项为真。替身只供规则层装下这件商品，
+    /// 对外显示与写库一律用库里的原文。
+    pub fn from_stored(s: &str) -> Option<(Icon, bool)> {
+        match Icon::from_key(s) {
+            Some(icon) => Some((icon, false)),
+            None => crate::contrib::is_contrib_key(s)
+                .then_some((crate::contrib::UNKNOWN_ICON_STAND_IN, true)),
+        }
     }
 }
 

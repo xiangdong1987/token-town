@@ -31,6 +31,15 @@ pub const CONTRIB_DECOR_TOTAL_LIMIT: usize = 20;
 /// 对外 JSON 里贡献素材的前缀。
 const PREFIX: &str = "c-";
 
+/// 是否贡献素材的对外写法（`c-` 开头），不管本版认不认识。
+pub fn is_contrib_key(key: &str) -> bool {
+    key.starts_with(PREFIX)
+}
+
+/// 本版不认识的贡献图标（新版本上架的 `c-<id>`，或素材被误删）在内存里的替身。
+/// 它只用来让规则层能装下这件商品：对外显示、成交快照与写库一律用库里存的原文，替身从不外露。
+pub const UNKNOWN_ICON_STAND_IN: crate::island::Icon = crate::island::Icon::Gift;
+
 macro_rules! asset_ref {
     ($(#[$doc:meta])* $name:ident, $table:ident, $keys:ident, $what:literal) => {
         $(#[$doc])*
