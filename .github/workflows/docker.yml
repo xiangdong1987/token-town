@@ -13,7 +13,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 贡献素材冻结检查：对照上一个正式版本标签，已发版的素材不能被删除、改名、换图或换作者
+  # （只能改标题或加 retired = true）。PR 检查不是必需检查，构建脚本又不知道版本标签，
+  # 所以在这里兜底：不通过就不推镜像、不部署，免得线上老岛显示「未知装饰」。
+  assets-frozen:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # 取全部历史与标签，才能读出上一个版本里的 contrib/；不把令牌留在 .git/config 里
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - run: rustup show active-toolchain || rustup toolchain install
+
+      # 先单独编译，免得编译输出混进摘要
+      - run: cargo build -p town-assets --locked
+
+      # 上一个标签：按版本号排序，取当前标签之前的那个正式版本。没有更早的标签时省略 --base，
+      # 冻结规则跳过；更早的标签里没有 contrib/ 时 check-all 自己就没有可比的素材。
+      - name: Check contributed assets against the previous release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -o pipefail
+          PREV=$(git tag --list 'v[0-9]*' --sort=-v:refname \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | awk -v cur="$TAG" 'found { print; exit } $0 == cur { found = 1 }')
+          {
+            echo "### 贡献素材冻结检查：$TAG 对照 ${PREV:-（没有更早的版本标签，跳过冻结规则）}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          cargo run -q -p town-assets --locked -- check-all ${PREV:+--base "$PREV"} 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::贡献素材检查未通过，发版中止。已发版的素材只能改标题或加 retired = true；处理办法见 docs/co-creation-ops.md「发版被冻结检查拦下」"
+            echo "发版被拦下：恢复被删改的已发版素材，或给它加 retired = true，然后打新的版本标签。见 docs/co-creation-ops.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
   build:
+    needs: assets-frozen
     if: github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
     permissions:

@@ -113,7 +113,22 @@ unset TOWN_GITHUB_TOKEN
 - 随 `vX.Y.Z` 标签发布后，该素材的 `id`、PNG、`anchor_y`、`author`、`license`、`model` 不能再改；只允许改两个标题，或加 `retired = true` 下架。
 - 下架后素材不再出现在建造菜单和图标选择里，已经建好的照常显示，旧岛史照常回放。
 - PR 检查拿最近的 `v` 开头标签比较（`frozen` 规则）。
+- 发版时再查一遍：推送 `vX.Y.Z` 标签后，工作流 `image` 的第一个任务 `assets-frozen` 运行 `town-assets check-all --base <上一个版本标签>`（按版本号排序取当前标签之前的那个正式版本）。它不通过，后面的推镜像、发 Release、部署都不会运行。没有更早的版本标签时省略 `--base`，冻结规则跳过；更早的标签里还没有 `contrib/` 时也没有可比的素材，自然通过。
 - 调色板（`contrib/palette.hex`）发布后不增不改。
+
+### 发版被冻结检查拦下
+
+PR 检查不是必需检查，不通过的 PR 也可能被合并；直接推到 `main` 的提交也不经过它。这时发版会停在 `assets-frozen`：
+
+1. 打开这次 `image` 运行的摘要，「贡献素材冻结检查」一节的 `frozen` 一项逐行列出出问题的文件和原因，例如「contrib/decor/<id>.png：已发布的素材不能删除或改名」「contrib/decor/<id>.toml：已发布的素材 字段 author 被修改」「…：已发布的图片不能修改」。
+2. 在 `main` 上提 PR 修：
+   - 被删掉或改了名的素材：从上一个版本标签恢复原文件，`git checkout <上一个标签> -- contrib/<icons|decor>/<id>.png contrib/<icons|decor>/<id>.toml`；
+   - 被换了图、改了 `anchor_y`、`author`、`license`、`model` 的：同样从上一个标签恢复，想改的只能是两个标题；
+   - 确实不想再提供这件素材：恢复原文件后在说明文件里加 `retired = true` 下架（不能删，老岛上已经建好的还要显示）。
+   - 需要新的样子：用新的 id 另提一件素材。
+3. 合并后打一个新的版本标签（例如 `v0.7.1`）重新发版。被拦下的标签没有推出镜像，线上仍是旧版；它可以留着，也可以删掉（`git push --delete origin <标签>`）。注意：留着的话，下一次发版会拿它当「上一个标签」比较，而它里面就是被删改后的状态，所以修复要在打下一个标签之前合并，或者把它删掉。
+
+本地复现：`cargo run -p town-assets --locked -- check-all --base <上一个标签>`。
 
 ## 已知限制
 
@@ -121,4 +136,3 @@ unset TOWN_GITHUB_TOKEN
 2. **PR 检查不在 PR 里评论。** 预览图是工作流产物，要到运行页面下载。
 3. **发错的奖励不能删除**，只能用调整单抵消。
 4. **真实 GitHub 往返和真实 AI 出图由维护者验收**，没有自动化测试覆盖；自动化测试用本地假 GitHub 服务和固定的 fixture 图片。
-5. **发布流程还没有跑 `frozen`。** `frozen` 只在 PR 检查里对照最近的标签；建议（本次未做）在发版流水线里加一步 `town-assets check-all --base <上一个发布标签>`，防止绕过 PR 检查直接改动已发布素材。
