@@ -458,3 +458,120 @@ async fn kind_check_accepts_only_builtin_or_contrib_pattern() {
     insert_building(&env, &id, tiles[10], "lamp").await;
     cleanup(env).await;
 }
+
+async fn at_seq(env: &Env, cookie: &str, id: &Value, n: i64) -> Reply {
+    call(
+        &env.app,
+        Method::GET,
+        &format!("/api/v1/islands/{id}?atSeq={n}"),
+        Some(cookie),
+        None,
+        None,
+    )
+    .await
+}
+
+fn kind_at(island: &Value, at: (i64, i64)) -> Vec<Value> {
+    island["buildings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| (b["x"].as_i64().unwrap(), b["y"].as_i64().unwrap()) == at)
+        .map(|b| b["kind"].clone())
+        .collect()
+}
+
+/// 规格 §10「回放后仍在」：贡献装饰与贡献图标回看历史快照时照常显示。
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn contrib_decor_and_icon_survive_replay() {
+    let env = setup().await;
+    let (a, id) = settled(&env, "阿木").await;
+    let at = free_grass(&island(&env, &a, &id).await)
+        .into_iter()
+        .find(|&(x, y)| y != 9 || !(6..=8).contains(&x))
+        .unwrap();
+    let mut actions = sample_actions();
+    actions[3]["icon"] = json!("c-test-star");
+    actions
+        .as_array_mut()
+        .unwrap()
+        .push(build("c-test-crate", at));
+    let r = apply(&env, &a, "all", &id, version(&env, &a, &id).await, actions).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let n = version(&env, &a, &id).await;
+    let r = at_seq(&env, &a, &id, n).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["readOnly"], true);
+    assert_eq!(kind_at(&r.body, at), [json!("c-test-crate")]);
+    assert_eq!(r.body["shop"]["listing"]["icon"], "c-test-star");
+    cleanup(env).await;
+}
+
+/// 岛史里有本版不认识的贡献素材（新版本写下的，或素材被误删）：回看照常，
+/// 未知装饰显示为 c-unknown，未知图标显示库里原文；库里的事件原文不变。
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn unknown_contrib_in_history_replays() {
+    let env = setup().await;
+    let (a, id) = shop_with_icon(&env, "阿木", "c-test-star").await;
+    let listed_at = version(&env, &a, &id).await;
+    // 新版本上架的图标：商品行与上架事件里都是本版不认识的 c-from-future。
+    sqlx::query("UPDATE listings SET icon = 'c-from-future'")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE events SET payload = jsonb_set(payload, '{icon}', '\"c-from-future\"')
+         WHERE island_id = $1 AND type = 'listed'",
+    )
+    .bind(id.as_i64().unwrap())
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    // 新版本建的装饰：建筑行加一条 built 事件。
+    let at = free_grass(&island(&env, &a, &id).await)[0];
+    insert_building(&env, &id, at, "c-from-future").await;
+    let payload =
+        json!({"type": "built", "kind": "c-from-future", "x": at.0, "y": at.1, "name": null});
+    sqlx::query(
+        "INSERT INTO events (island_id, seq, world_id, command_id, type, actor_id, schema_version, payload)
+         SELECT island_id, seq + 1, world_id, command_id, 'built', actor_id, schema_version, $2
+         FROM events WHERE island_id = $1 ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(id.as_i64().unwrap())
+    .bind(&payload)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE islands SET version = version + 1 WHERE id = $1")
+        .bind(id.as_i64().unwrap())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+
+    let n = version(&env, &a, &id).await;
+    let r = at_seq(&env, &a, &id, n).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(kind_at(&r.body, at), [json!("c-unknown")]);
+    assert_eq!(r.body["shop"]["listing"]["icon"], "c-from-future");
+    // 上架那一刻的快照也一样显示原文。
+    let r = at_seq(&env, &a, &id, listed_at).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["shop"]["listing"]["icon"], "c-from-future");
+    assert!(kind_at(&r.body, at).is_empty());
+
+    // 回看不写库：事件原文照旧，没有 c-unknown 或替身写进去。
+    let stored: Vec<Value> =
+        sqlx::query_scalar("SELECT payload FROM events WHERE island_id = $1 ORDER BY seq")
+            .bind(id.as_i64().unwrap())
+            .fetch_all(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.last().unwrap(), &payload);
+    let text = serde_json::to_string(&stored).unwrap();
+    assert!(!text.contains("c-unknown"), "{text}");
+    assert!(!text.contains("\"gift\""), "{text}");
+    cleanup(env).await;
+}

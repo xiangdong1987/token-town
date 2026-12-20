@@ -18,7 +18,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use town_core::contrib::DecorRef;
-use town_core::island::{Action, EventPayload, IslandState};
+use town_core::island::{Action, IslandState};
+use town_core::replay::{Replayed, StoredEvent, replay_stored};
 use town_core::{Kind, RULES_VERSION};
 
 use crate::accounts;
@@ -338,7 +339,7 @@ async fn get_island(
     .await?;
     let events = payloads
         .into_iter()
-        .map(serde_json::from_value::<EventPayload>)
+        .map(serde_json::from_value::<StoredEvent>)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| {
             ApiError::new(
@@ -347,7 +348,11 @@ async fn get_island(
                 "岛史数据损坏",
             )
         })?;
-    let mut past = town_core::replay::replay(island.original_terrain.clone(), &events);
+    // 本版不认识的贡献素材宽容读入：装饰显示为 c-unknown，图标显示库里原文。只读，不写回。
+    let Replayed {
+        state: mut past,
+        listing_icon: past_icon,
+    } = replay_stored(island.original_terrain.clone(), &events);
     // 上架事件不带描述；描述上架后不能改，取当前商品的即可。
     if let (Some(l), Some(now)) = (past.listing.as_mut(), island.state.listing.as_ref()) {
         l.description = now.description.clone();
@@ -358,7 +363,12 @@ async fn get_island(
     } else {
         None
     };
-    let shop = shop_json(&past, listing_row);
+    let mut shop = shop_json(&past, listing_row);
+    if let (Some(shop), Some(icon)) = (shop.as_mut(), past_icon)
+        && shop["listing"].is_object()
+    {
+        shop["listing"]["icon"] = json!(icon);
+    }
     let mut body = island_json(&island, &owner, viewer_id, n, &past, shop);
     body["replayAtSeq"] = json!(n);
     body["readOnly"] = json!(true);

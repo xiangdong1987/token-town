@@ -217,11 +217,23 @@ impl serde::Serialize for Kind {
 impl<'de> serde::Deserialize<'de> for Kind {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
+        Kind::from_key(&s).ok_or_else(|| serde::de::Error::custom(format!("未知的建筑种类「{s}」")))
+    }
+}
+
+impl Kind {
+    /// 按对外写法查找：内置种类或目录里有的贡献装饰（含已下架的）；`c-unknown` 查不到。
+    pub fn from_key(s: &str) -> Option<Kind> {
         Kind::ALL
             .into_iter()
             .find(|k| k.as_str() == s)
-            .or_else(|| contrib::DecorRef::by_key(&s).map(Kind::Contrib))
-            .ok_or_else(|| serde::de::Error::custom(format!("未知的建筑种类「{s}」")))
+            .or_else(|| contrib::DecorRef::by_key(s).map(Kind::Contrib))
+    }
+
+    /// 读回库里存的种类：同 [`Kind::from_key`]，但本版不认识的贡献装饰（`c-` 开头）读成
+    /// [`Kind::UnknownDecor`]。只用于读，读出的 `UnknownDecor` 不得写回。
+    pub fn from_stored(s: &str) -> Option<Kind> {
+        Kind::from_key(s).or_else(|| contrib::is_contrib_key(s).then_some(Kind::UnknownDecor))
     }
 }
 
