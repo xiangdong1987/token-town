@@ -97,6 +97,9 @@ export const api = {
   me: () => request<AdminMe>('GET', '/me'),
   login: (username: string, password: string, code: string) =>
     request<AdminMe>('POST', '/login', { username, password, code }),
+  /** GitHub 回调之后：凭登录票（cookie）加验证码登录。 */
+  loginGithub: (code: string) => request<AdminMe>('POST', '/login/github', { code }),
+  loginMethods: () => request<{ github: boolean }>('GET', '/login/methods'),
   logout: () => request<{ ok: boolean }>('POST', '/logout'),
   overview: (days = 14) => request<Overview>('GET', `/overview?days=${days}`),
   members: (q: string) =>
@@ -118,6 +121,20 @@ export const api = {
     )
   },
   act: (body: ActionRequest, key: string) => request<AdminAction>('POST', '/actions', body, key),
+}
+
+/** 发起 GitHub 登录的地址（回调后回到 /admin/?auth=…）。 */
+export const GITHUB_LOGIN_URL = '/auth/github/start?intent=admin'
+
+const AUTH_NOTICES: Record<string, string> = {
+  ADMIN_GITHUB_NOT_LINKED: '这个 GitHub 账号没有绑定运营账号',
+  AUTH_STATE_INVALID: 'GitHub 登录已过期，请重新点一次',
+  GITHUB_FAILED: 'GitHub 授权没有完成',
+}
+
+/** GitHub 回调带回的结果码（地址栏 `auth=`）对应的错误提示；不是错误时返回 null。 */
+export function authNotice(code: string | null): string | null {
+  return (code && AUTH_NOTICES[code]) ?? null
 }
 
 /** 一次处置一个幂等键：网络重试用同一个键，不会重复执行。 */
