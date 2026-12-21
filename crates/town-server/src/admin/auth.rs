@@ -259,6 +259,7 @@ pub enum AccountError {
     InvalidUsername,
     Exists,
     NotFound,
+    GithubTaken,
     Db(sqlx::Error),
 }
 
@@ -270,6 +271,7 @@ impl std::fmt::Display for AccountError {
             }
             AccountError::Exists => write!(f, "用户名已存在"),
             AccountError::NotFound => write!(f, "找不到这个运营账号"),
+            AccountError::GithubTaken => write!(f, "这个 GitHub 账号已绑定其他运营账号"),
             AccountError::Db(e) => write!(f, "数据库错误：{e}"),
         }
     }
@@ -354,6 +356,55 @@ pub async fn disable_admin(pool: &PgPool, username: &str) -> Result<(), AccountE
     let id = id.ok_or(AccountError::NotFound)?;
     revoke_sessions(&mut tx, id).await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// 把运营账号绑到一个 GitHub 数字 ID（命令行 `admin link-github`）。`login` 只用于展示。
+/// 同一个 GitHub 只能绑一个运营账号；重复绑到同一个账号算成功。
+pub async fn link_github(
+    pool: &PgPool,
+    username: &str,
+    github_id: i64,
+    login: &str,
+) -> Result<(), AccountError> {
+    let mut tx = pool.begin().await?;
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT username FROM admin_users WHERE github_id = $1")
+            .bind(github_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if owner.as_deref().is_some_and(|o| o != username) {
+        return Err(AccountError::GithubTaken);
+    }
+    let updated =
+        sqlx::query("UPDATE admin_users SET github_id = $2, github_login = $3 WHERE username = $1")
+            .bind(username)
+            .bind(github_id)
+            .bind(login)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| match &e {
+                sqlx::Error::Database(d) if d.is_unique_violation() => AccountError::GithubTaken,
+                _ => AccountError::Db(e),
+            })?;
+    if updated.rows_affected() == 0 {
+        return Err(AccountError::NotFound);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// 解除运营账号的 GitHub 绑定；之后只能用密码加验证码登录。
+pub async fn unlink_github(pool: &PgPool, username: &str) -> Result<(), AccountError> {
+    let updated = sqlx::query(
+        "UPDATE admin_users SET github_id = NULL, github_login = NULL WHERE username = $1",
+    )
+    .bind(username)
+    .execute(pool)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AccountError::NotFound);
+    }
     Ok(())
 }
 

@@ -619,6 +619,41 @@ async fn fetch_user(cfg: &GithubConfig, code: &str) -> Result<GithubUser, ()> {
     res.json().await.map_err(|e| log_http("用户回复解析", e))
 }
 
+/// GitHub 用户名：1–39 位字母、数字和 `-`。
+fn valid_github_login(login: &str) -> bool {
+    (1..=39).contains(&login.len())
+        && login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// 按用户名查 GitHub 公开资料，返回 (数字 id, 用户名)。不带任何令牌（命令行 `admin link-github` 用）。
+/// `api_base` 形如 `https://api.github.com`。
+pub async fn lookup_github_user(api_base: &str, login: &str) -> Result<(i64, String), String> {
+    if !valid_github_login(login) {
+        return Err("GitHub 用户名只能是 1–39 位字母、数字和 -".to_owned());
+    }
+    let client = http().ok_or("HTTP 客户端初始化失败")?;
+    let res = client
+        .get(format!("{}/users/{login}", api_base.trim_end_matches('/')))
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("请求 GitHub 失败：{}", e.without_url()))?;
+    if res.status() == StatusCode::NOT_FOUND {
+        return Err(format!("GitHub 上没有这个用户：{login}"));
+    }
+    if !res.status().is_success() {
+        return Err(format!("GitHub 返回 HTTP {}", res.status().as_u16()));
+    }
+    let user: GithubUser = res
+        .json()
+        .await
+        .map_err(|e| format!("GitHub 回复解析失败：{}", e.without_url()))?;
+    let id = i64::try_from(user.id).map_err(|_| "GitHub 用户 ID 超出范围".to_owned())?;
+    Ok((id, user.login))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

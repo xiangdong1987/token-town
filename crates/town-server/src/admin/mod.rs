@@ -21,7 +21,10 @@ use crate::error::{ApiError, ApiResult};
 use actions::{ACTION_COLUMNS, ActionRow, member_not_found, row_json};
 use auth::{Admin, Operator};
 
-pub use auth::{AccountError, Credentials, Role, create_admin, disable_admin, reset_admin};
+pub use auth::{
+    AccountError, Credentials, Role, create_admin, disable_admin, link_github, reset_admin,
+    unlink_github,
+};
 
 const PAGE_MEMBERS: i64 = 50;
 const PAGE_LEDGER: i64 = 100;
