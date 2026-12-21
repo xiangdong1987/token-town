@@ -1,4 +1,4 @@
-//! 运营账号、登录（密码 + TOTP）与后台会话。和玩家账号、玩家会话、AI 令牌完全分开：
+//! 运营账号、登录（密码 + TOTP，或 GitHub + TOTP）与后台会话。和玩家账号、玩家会话、AI 令牌完全分开：
 //! 后台只认 `town_admin` 这个 Cookie，从不读玩家会话或 Authorization 头。
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -21,6 +21,9 @@ const SESSION_HOURS: i64 = 12;
 /// 连续失败这么多次后锁定。
 const MAX_FAILED_LOGINS: i32 = 5;
 const LOCK_MINUTES: i32 = 15;
+/// GitHub 回调后签发的登录票：只能用一次，5 分钟内凭验证码换成后台会话。
+pub const TICKET_COOKIE: &str = "town_admin_ticket";
+const TICKET_SECS: i64 = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -144,22 +147,30 @@ pub(crate) async fn login_at(
     .bind(username.trim())
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((id, role, password_hash, secret, last_step, locked, disabled)) = row else {
+    let Some((id, role, password_hash, secret, last_step, is_locked, disabled)) = row else {
         return Err(login_failed());
     };
     if disabled {
         return Err(login_failed());
     }
-    if locked {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "ADMIN_LOCKED",
-            "失败次数过多，账号暂时锁定，请 15 分钟后再试",
-        ));
+    if is_locked {
+        return Err(locked());
     }
     let step = (digest(password) == password_hash)
         .then(|| totp::verify(&secret, code, now, last_step.map(|s| s as u64)))
         .flatten();
+    finish_login(tx, id, username.trim().to_owned(), &role, step).await
+}
+
+/// 第二因素校验完之后的共同一段：`step` 为 None 记一次失败（满 5 次锁 15 分钟）并报错；
+/// 否则清零失败次数、记下这个时间步（同一验证码不能再用）并签发 12 小时会话。
+async fn finish_login(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    id: i64,
+    username: String,
+    role: &str,
+    step: Option<u64>,
+) -> ApiResult<(Admin, Cookie<'static>)> {
     let Some(step) = step else {
         sqlx::query(
             "UPDATE admin_users SET
@@ -194,15 +205,117 @@ pub(crate) async fn login_at(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    let role = Role::parse(&role).ok_or_else(login_failed)?;
-    Ok((
-        Admin {
-            id,
-            username: username.trim().to_owned(),
-            role,
-        },
-        session_cookie(token),
-    ))
+    let role = Role::parse(role).ok_or_else(login_failed)?;
+    Ok((Admin { id, username, role }, session_cookie(token)))
+}
+
+fn locked() -> ApiError {
+    ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "ADMIN_LOCKED",
+        "失败次数过多，账号暂时锁定，请 15 分钟后再试",
+    )
+}
+
+fn ticket_invalid() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "ADMIN_GITHUB_TICKET_INVALID",
+        "GitHub 登录已过期，请重新点「用 GitHub 登录」",
+    )
+}
+
+/// GitHub 回调用：给绑定了这个 GitHub 数字 ID、且未停用的运营账号签发登录票，顺带刷新展示用的
+/// GitHub 用户名。没有这样的账号时返回 None。
+pub async fn issue_ticket(
+    pool: &PgPool,
+    github_id: i64,
+    login: &str,
+) -> sqlx::Result<Option<Cookie<'static>>> {
+    let mut tx = pool.begin().await?;
+    let id: Option<i64> = sqlx::query_scalar(
+        "UPDATE admin_users SET github_login = $2
+         WHERE github_id = $1 AND disabled_at IS NULL RETURNING id",
+    )
+    .bind(github_id)
+    .bind(login)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let token = random_token();
+    sqlx::query(
+        "INSERT INTO admin_login_tickets (admin_id, token_hash, expires_at)
+         VALUES ($1, $2, now() + make_interval(secs => $3))",
+    )
+    .bind(id)
+    .bind(digest(&token))
+    .bind(TICKET_SECS as f64)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(ticket_cookie(token, TICKET_SECS)))
+}
+
+fn ticket_cookie(value: String, max_age_secs: i64) -> Cookie<'static> {
+    Cookie::build((TICKET_COOKIE, value))
+        .http_only(true)
+        .secure(true)
+        .same_site(SameSite::Strict)
+        .path(COOKIE_PATH)
+        .max_age(time::Duration::seconds(max_age_secs))
+        .build()
+}
+
+/// 删除登录票 cookie 的 Set-Cookie。
+pub fn clear_ticket() -> Cookie<'static> {
+    ticket_cookie(String::new(), 0)
+}
+
+/// 凭 GitHub 登录票加验证码登录。失败次数、锁定与「同一验证码不能用两次」都和密码登录共用；
+/// 成功后票据作废。票据缺失、伪造、过期、用过或账号已停用一律 `ADMIN_GITHUB_TICKET_INVALID`。
+pub async fn login_github(
+    pool: &PgPool,
+    jar: &CookieJar,
+    code: &str,
+) -> ApiResult<(Admin, Cookie<'static>)> {
+    login_github_at(pool, jar, code, unix_now()).await
+}
+
+pub(crate) async fn login_github_at(
+    pool: &PgPool,
+    jar: &CookieJar,
+    code: &str,
+    now: u64,
+) -> ApiResult<(Admin, Cookie<'static>)> {
+    let token = jar.get(TICKET_COOKIE).ok_or_else(ticket_invalid)?;
+    let mut tx = pool.begin().await?;
+    type Row = (i64, i64, String, String, Vec<u8>, Option<i64>, bool);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT t.id, u.id, u.username, u.role, u.totp_secret, u.totp_last_step,
+                COALESCE(u.locked_until > now(), false)
+         FROM admin_login_tickets t JOIN admin_users u ON u.id = t.admin_id
+         WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > now()
+           AND u.disabled_at IS NULL
+         FOR UPDATE OF t, u",
+    )
+    .bind(digest(token.value()))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (ticket_id, id, username, role, secret, last_step, is_locked) =
+        row.ok_or_else(ticket_invalid)?;
+    if is_locked {
+        return Err(locked());
+    }
+    let step = totp::verify(&secret, code, now, last_step.map(|s| s as u64));
+    if step.is_some() {
+        sqlx::query("UPDATE admin_login_tickets SET used_at = now() WHERE id = $1")
+            .bind(ticket_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    finish_login(tx, id, username, &role, step).await
 }
 
 fn session_cookie(token: String) -> Cookie<'static> {
@@ -430,6 +543,18 @@ mod tests {
         assert_eq!(c.http_only(), Some(true));
         assert_eq!(c.secure(), Some(true));
         assert_eq!(c.same_site(), Some(SameSite::Strict));
+    }
+
+    #[test]
+    fn ticket_cookie_is_scoped_strict_and_short() {
+        let c = ticket_cookie("t".into(), TICKET_SECS);
+        assert_eq!(c.name(), TICKET_COOKIE);
+        assert_eq!(c.path(), Some("/admin"));
+        assert_eq!(c.http_only(), Some(true));
+        assert_eq!(c.secure(), Some(true));
+        assert_eq!(c.same_site(), Some(SameSite::Strict));
+        assert_eq!(c.max_age(), Some(time::Duration::seconds(300)));
+        assert_eq!(clear_ticket().max_age(), Some(time::Duration::ZERO));
     }
 
     #[test]

@@ -35,6 +35,8 @@ const MAX_DAYS: i64 = 90;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/v1/login", post(login))
+        .route("/admin/v1/login/github", post(login_github))
+        .route("/admin/v1/login/methods", get(login_methods))
         .route("/admin/v1/logout", post(logout))
         .route("/admin/v1/me", get(me))
         .route("/admin/v1/overview", get(overview))
@@ -66,6 +68,29 @@ async fn login(
     let (admin, cookie) =
         auth::login(&state.pool, &body.username, &body.password, &body.code).await?;
     Ok((jar.add(cookie), Json(admin_json(&admin))))
+}
+
+#[derive(Deserialize)]
+struct GithubLoginBody {
+    code: String,
+}
+
+/// GitHub 回调之后的第二步：凭登录票 cookie 加验证码换后台会话，并删除登录票。
+async fn login_github(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Json(body): Json<GithubLoginBody>,
+) -> ApiResult<(CookieJar, Json<Value>)> {
+    let (admin, cookie) = auth::login_github(&state.pool, &jar, &body.code).await?;
+    Ok((
+        jar.add(auth::clear_ticket()).add(cookie),
+        Json(admin_json(&admin)),
+    ))
+}
+
+/// 登录页可用的方式：配置了 GitHub 时显示「用 GitHub 登录」。不需要登录。
+async fn login_methods(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({ "github": state.github.is_some() }))
 }
 
 async fn logout(
