@@ -301,6 +301,38 @@ async fn github_admin_ticket_expires_disabled_and_locked() {
 
 #[tokio::test]
 #[ignore = "需要 PostgreSQL"]
+async fn unlink_rebind_and_reset_cancel_outstanding_tickets() {
+    let gh = FakeGithub::start().await;
+    let env = setup_github(&gh).await;
+    let creds = ops(&env).await;
+    let t = now();
+
+    // 解绑后，之前签发的票据不能再用
+    let ticket = admin_oauth(&env, &gh, "c1", (4242, "octo")).await.unwrap();
+    unlink_github(&env.pool, "ops").await.unwrap();
+    let r = login_github(&env, Some(&ticket), &creds.code_at(t)).await;
+    assert_err(&r, StatusCode::UNAUTHORIZED, "ADMIN_GITHUB_TICKET_INVALID");
+
+    // 改绑到另一个 GitHub 后，旧 GitHub 的票据作废
+    link_github(&env.pool, "ops", 4242, "octo").await.unwrap();
+    let ticket = admin_oauth(&env, &gh, "c2", (4242, "octo")).await.unwrap();
+    link_github(&env.pool, "ops", 5151, "other").await.unwrap();
+    let r = login_github(&env, Some(&ticket), &creds.code_at(t)).await;
+    assert_err(&r, StatusCode::UNAUTHORIZED, "ADMIN_GITHUB_TICKET_INVALID");
+
+    // 停用再重置（重新启用）后，停用前的票据也作废
+    let ticket = admin_oauth(&env, &gh, "c3", (5151, "other")).await.unwrap();
+    disable_admin(&env.pool, "ops").await.unwrap();
+    let fresh = town_server::admin::reset_admin(&env.pool, "ops")
+        .await
+        .unwrap();
+    let r = login_github(&env, Some(&ticket), &fresh.code_at(t)).await;
+    assert_err(&r, StatusCode::UNAUTHORIZED, "ADMIN_GITHUB_TICKET_INVALID");
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
 async fn login_methods_reports_github() {
     let gh = FakeGithub::start().await;
     let env = setup_github(&gh).await;

@@ -246,10 +246,11 @@ pub async fn issue_ticket(
     };
     let token = random_token();
     sqlx::query(
-        "INSERT INTO admin_login_tickets (admin_id, token_hash, expires_at)
-         VALUES ($1, $2, now() + make_interval(secs => $3))",
+        "INSERT INTO admin_login_tickets (admin_id, github_id, token_hash, expires_at)
+         VALUES ($1, $2, $3, now() + make_interval(secs => $4))",
     )
     .bind(id)
+    .bind(github_id)
     .bind(digest(&token))
     .bind(TICKET_SECS as f64)
     .execute(&mut *tx)
@@ -297,7 +298,7 @@ pub(crate) async fn login_github_at(
                 COALESCE(u.locked_until > now(), false)
          FROM admin_login_tickets t JOIN admin_users u ON u.id = t.admin_id
          WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > now()
-           AND u.disabled_at IS NULL
+           AND u.disabled_at IS NULL AND u.github_id = t.github_id
          FOR UPDATE OF t, u",
     )
     .bind(digest(token.value()))
@@ -521,12 +522,19 @@ pub async fn unlink_github(pool: &PgPool, username: &str) -> Result<(), AccountE
     Ok(())
 }
 
+/// 撤销该账号所有会话，并作废还没用掉的 GitHub 登录票（reset、disable 时调用）。
 async fn revoke_sessions(conn: &mut sqlx::PgConnection, admin_id: i64) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE admin_sessions SET revoked_at = now() WHERE admin_id = $1 AND revoked_at IS NULL",
     )
     .bind(admin_id)
-    .execute(conn)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE admin_login_tickets SET used_at = now() WHERE admin_id = $1 AND used_at IS NULL",
+    )
+    .bind(admin_id)
+    .execute(&mut *conn)
     .await?;
     Ok(())
 }

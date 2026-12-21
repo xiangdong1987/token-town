@@ -9,6 +9,8 @@ ALTER TABLE admin_users ADD COLUMN github_login TEXT;
 CREATE TABLE admin_login_tickets (
     id BIGSERIAL PRIMARY KEY,
     admin_id BIGINT NOT NULL REFERENCES admin_users(id),
+    -- 签发时绑定的 GitHub；兑换时账号必须仍绑着它（解绑、改绑后旧票据作废）。
+    github_id BIGINT NOT NULL,
     token_hash BYTEA NOT NULL UNIQUE,
     expires_at TIMESTAMPTZ NOT NULL,
     used_at TIMESTAMPTZ,
