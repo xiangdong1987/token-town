@@ -54,7 +54,7 @@ export function rowWidth(row: number): number {
 }
 
 /** 每格固定的整数哈希，用来零散地点缀草丛和小花（取模线性组合会在等距投影里排成竖条）。 */
-function tileHash(x: number, y: number): number {
+export function tileHash(x: number, y: number): number {
   let h = ((x * 73856093) ^ (y * 19349663)) >>> 0
   // 再搅拌一次，避免 x 或 y 为 0 时退化成按另一坐标取模
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)
