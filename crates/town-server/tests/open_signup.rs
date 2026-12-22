@@ -158,6 +158,34 @@ async fn signup_rejects_new_accounts_and_full_days() {
 
 #[tokio::test]
 #[ignore = "需要 PostgreSQL"]
+async fn last_quota_slot_goes_to_exactly_one_of_two_concurrent_signups() {
+    let gh = FakeGithub::start().await;
+    let env = setup_signup(
+        &gh,
+        Some(OpenSignup {
+            daily_limit: 1,
+            min_github_days: 30,
+        }),
+    )
+    .await;
+    let (s1, c1) = start(&env, "甲").await.unwrap();
+    let (s2, c2) = start(&env, "乙").await.unwrap();
+    gh.grant("ca", 7001, "alpha");
+    gh.grant("cb", 7002, "beta");
+    let q1 = format!("/auth/github/callback?code=ca&state={s1}");
+    let q2 = format!("/auth/github/callback?code=cb&state={s2}");
+    let (k1, k2) = ([c1.as_str()], [c2.as_str()]);
+    let (a, b) = tokio::join!(navigate(&env.app, &q1, &k1), navigate(&env.app, &q2, &k2),);
+    let mut results = [a.location().to_owned(), b.location().to_owned()];
+    results.sort();
+    assert_eq!(results[0], "/?auth=SIGNUP_FULL", "{results:?}");
+    assert!(results[1].ends_with("?auth=github_join_ok"), "{results:?}");
+    assert_eq!(rows(&env).await, (1, 1, 1));
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
 async fn signup_closed_or_bad_nickname_never_reaches_github() {
     let gh = FakeGithub::start().await;
     let env = setup_signup(&gh, None).await;

@@ -568,17 +568,35 @@ async fn settle_and_sign_in(
     Ok((Some(cookie), with_auth(&target, "github_join_ok")))
 }
 
-/// GitHub 给的注册时间，形如 `2011-01-25T18:44:36Z`。
+/// GitHub 给的注册时间，形如 `2011-01-25T18:44:36Z`，且是真实存在的日期时间（数据库转换时不会出错）。
 fn valid_github_time(t: &str) -> bool {
     let b = t.as_bytes();
-    b.len() == 20
+    let shape = b.len() == 20
         && b.iter().enumerate().all(|(i, c)| match i {
             4 | 7 => *c == b'-',
             10 => *c == b'T',
             13 | 16 => *c == b':',
             19 => *c == b'Z',
             _ => c.is_ascii_digit(),
-        })
+        });
+    if !shape {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| t[r].parse::<u32>().unwrap_or(u32::MAX);
+    let (year, month, day) = (num(0..4), num(5..7), num(8..10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    year >= 1970
+        && (1..=days_in_month).contains(&day)
+        && num(11..13) < 24
+        && num(14..16) < 60
+        && num(17..19) < 60
 }
 
 /// 开放注册。已绑定的 GitHub 直接登录；否则检查开关、GitHub 账号年龄与当日名额，在一个事务里
@@ -850,6 +868,20 @@ mod tests {
     #[test]
     fn github_time_format() {
         assert!(valid_github_time("2011-01-25T18:44:36Z"));
+        assert!(valid_github_time("2012-02-29T23:59:59Z"));
+        for bad in [
+            "2011-02-30T00:00:00Z",
+            "2011-02-29T00:00:00Z",
+            "2011-13-01T00:00:00Z",
+            "2011-00-10T00:00:00Z",
+            "2011-04-31T00:00:00Z",
+            "0000-01-01T00:00:00Z",
+            "2011-01-25T24:00:00Z",
+            "2011-01-25T18:60:00Z",
+            "2011-01-25T18:44:60Z",
+        ] {
+            assert!(!valid_github_time(bad), "{bad}");
+        }
         for bad in [
             "",
             "yesterday",
