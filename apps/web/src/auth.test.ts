@@ -16,6 +16,9 @@ const SERVER_CODES = [
   'INVITE_INVALID',
   'INVALID_TEXT',
   'LOGIN_LINK_INVALID',
+  'GITHUB_TOO_NEW',
+  'SIGNUP_FULL',
+  'SIGNUP_CLOSED',
 ]
 const FALLBACK = authMessage('SOMETHING_NEW')
 
@@ -143,5 +146,13 @@ describe('githubStartUrl', () => {
     expect(q.get('intent')).toBe('join')
     expect(q.get('code')).toBe('ab12')
     expect(q.get('nickname')).toBe('小 岛&主')
+  })
+
+  it('开放注册只带昵称', () => {
+    const url = githubStartUrl('signup', { nickname: ' 阿木 ' })
+    const q = new URL(url, 'https://t.example').searchParams
+    expect(q.get('intent')).toBe('signup')
+    expect(q.get('nickname')).toBe('阿木')
+    expect(q.has('code')).toBe(false)
   })
 })

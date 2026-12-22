@@ -28,6 +28,8 @@ export interface Me {
 /** 本服启用的登录方式。 */
 export interface Providers {
   github: boolean
+  /** 可以不要邀请码、直接用 GitHub 入驻。 */
+  openSignup?: boolean
 }
 
 export interface Island {
