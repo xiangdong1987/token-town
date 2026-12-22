@@ -119,7 +119,8 @@ async fn redeem(
 
 /// 本服启用的登录方式；未登录也可查询，网页据此决定是否显示 GitHub 入口。
 async fn providers(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({ "github": state.github.is_some() }))
+    let github = state.github.is_some();
+    Json(json!({ "github": github, "openSignup": github && state.open_signup.is_some() }))
 }
 
 #[derive(Deserialize)]

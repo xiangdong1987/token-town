@@ -76,11 +76,48 @@ pub struct AppState {
     pub events: broadcast::Sender<Notice>,
     /// GitHub 登录配置；None 表示未启用，所有 GitHub 入口隐藏。由 main 从环境变量设置。
     pub github: Option<GithubConfig>,
+    /// 用 GitHub 开放注册（不要邀请码）；None 表示关闭。只在 `github` 也启用时生效。由 main 从环境变量设置。
+    pub open_signup: Option<OpenSignup>,
     /// 对外地址（`TOWN_PUBLIC_URL`，不带末尾 `/`）：OAuth 元数据、`/mcp` 的资源标识都由它推出。
     pub public_url: String,
     /// 远程 MCP 回调本机用的地址（`/mcp` 把工具调用转回自己的 `/api/v1`）。由 `main` 按实际监听端口设为
     /// `http://127.0.0.1:<端口>`；None（只在测试里不监听端口时）则 `/mcp` 返回 503。
     pub self_url: Option<String>,
+}
+
+/// 开放注册的限制：GitHub 账号至少注册满 `min_github_days` 天，全服每个 UTC 自然日最多
+/// `daily_limit` 人这样入驻（邀请码入驻不计）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenSignup {
+    pub daily_limit: i64,
+    pub min_github_days: i64,
+}
+
+impl OpenSignup {
+    pub const DEFAULT_DAILY_LIMIT: i64 = 20;
+    pub const DEFAULT_MIN_GITHUB_DAYS: i64 = 30;
+
+    /// `TOWN_OPEN_SIGNUP=1` 才开放；`TOWN_SIGNUP_DAILY_LIMIT`、`TOWN_SIGNUP_MIN_GITHUB_DAYS`
+    /// 缺失或不是非负整数时用默认值。
+    pub fn from_env() -> Option<Self> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        if lookup("TOWN_OPEN_SIGNUP").as_deref().map(str::trim) != Some("1") {
+            return None;
+        }
+        let num = |name: &str, default: i64| {
+            lookup(name)
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .filter(|n| *n >= 0)
+                .unwrap_or(default)
+        };
+        Some(OpenSignup {
+            daily_limit: num("TOWN_SIGNUP_DAILY_LIMIT", Self::DEFAULT_DAILY_LIMIT),
+            min_github_days: num("TOWN_SIGNUP_MIN_GITHUB_DAYS", Self::DEFAULT_MIN_GITHUB_DAYS),
+        })
+    }
 }
 
 /// 清掉已处理或已过期的作品提案里的正文，返回清理的行数。`main` 定期调用；提交新提案时也会顺带清理。
@@ -113,6 +150,7 @@ pub async fn prepare(pool: PgPool, map_seed: i64) -> Result<AppState, sqlx::Erro
         map_seed,
         events: broadcast::channel(EVENTS_CAPACITY).0,
         github: None,
+        open_signup: None,
         public_url: DEFAULT_PUBLIC_URL.to_owned(),
         self_url: None,
     })
@@ -216,6 +254,42 @@ async fn admin_not_deployed() -> axum::http::StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn signup(vars: &[(&str, &str)]) -> Option<OpenSignup> {
+        let map: std::collections::HashMap<&str, &str> = vars.iter().copied().collect();
+        OpenSignup::from_lookup(|n| map.get(n).map(|v| (*v).to_owned()))
+    }
+
+    #[test]
+    fn open_signup_from_env() {
+        assert_eq!(signup(&[]), None);
+        assert_eq!(signup(&[("TOWN_OPEN_SIGNUP", "0")]), None);
+        assert_eq!(signup(&[("TOWN_OPEN_SIGNUP", "true")]), None);
+        let defaults = OpenSignup {
+            daily_limit: 20,
+            min_github_days: 30,
+        };
+        assert_eq!(signup(&[("TOWN_OPEN_SIGNUP", "1")]), Some(defaults));
+        assert_eq!(
+            signup(&[
+                ("TOWN_OPEN_SIGNUP", " 1 "),
+                ("TOWN_SIGNUP_DAILY_LIMIT", "5"),
+                ("TOWN_SIGNUP_MIN_GITHUB_DAYS", "90"),
+            ]),
+            Some(OpenSignup {
+                daily_limit: 5,
+                min_github_days: 90
+            })
+        );
+        assert_eq!(
+            signup(&[
+                ("TOWN_OPEN_SIGNUP", "1"),
+                ("TOWN_SIGNUP_DAILY_LIMIT", "-3"),
+                ("TOWN_SIGNUP_MIN_GITHUB_DAYS", "abc"),
+            ]),
+            Some(defaults)
+        );
+    }
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
@@ -232,6 +306,7 @@ mod tests {
             map_seed: 1,
             events: broadcast::channel(1).0,
             github: None,
+            open_signup: None,
             public_url: DEFAULT_PUBLIC_URL.to_owned(),
             self_url: None,
         };
@@ -272,6 +347,7 @@ mod tests {
             map_seed: 1,
             events: broadcast::channel(1).0,
             github: None,
+            open_signup: None,
             public_url: DEFAULT_PUBLIC_URL.to_owned(),
             self_url: None,
         }
