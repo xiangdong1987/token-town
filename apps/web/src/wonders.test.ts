@@ -30,11 +30,13 @@ describe('奇观数据', () => {
     expect(builtWonders(island())).toEqual([])
   })
 
-  it('占格算上被隐藏的，不算已拆除的和半透明预览', () => {
+  it('占格不看状态（回放里已拆除的当时也立在那儿），只有半透明预览不占', () => {
+    for (const state of ['live', 'hidden', 'removed'] as const) {
+      expect(blockedTiles(builtWonders(island([wonder({ state })])))).toHaveLength(2)
+    }
     const [built] = builtWonders(island([wonder()]))
-    expect(blockedTiles([{ ...built, state: 'hidden' }])).toHaveLength(2)
-    expect(blockedTiles([{ ...built, state: 'removed' }, { ...built, ghost: true }])).toEqual([])
-    expect(blockedTiles([wonder()])).toHaveLength(2)
+    expect(blockedTiles([{ ...built, ghost: true }])).toEqual([])
+    expect(blockedTiles([wonder({ state: 'removed' })])).toHaveLength(2)
   })
 
   it('wonderLayoutKey 只在格子、状态或岛变了时变化', () => {

@@ -50,7 +50,7 @@ it('move onto a wonder tile and river under a wonder are refused', () => {
   const dug = previewDesign({ ...before, paving: { '0,0': 'stone' } }, { type: 'river', tiles: [[0, 0], [1, 0]] })
   expect(dug.terrain).toEqual(island.terrain)
   expect(dug.paving).toEqual({ '0,0': 'stone' })
-  // 回放里已拆除的奇观不占格
-  const gone = previewDesign({ ...island, wonders: [{ ...wonder, state: 'removed' as const }] }, { type: 'river', tiles: [[1, 0]] })
-  expect(gone.terrain).toEqual(['....'])
+  // 回放里已拆除的奇观当时也占着格
+  const past = previewDesign({ ...island, wonders: [{ ...wonder, state: 'removed' as const }] }, { type: 'river', tiles: [[1, 0]] })
+  expect(past.terrain).toEqual(island.terrain)
 })

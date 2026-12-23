@@ -16,9 +16,12 @@ export function wonderTiles(wonders: { cells: WonderCell[] }[]): { x: number; y:
   return wonders.flatMap((w) => w.cells.map(([x, y]) => ({ x, y })))
 }
 
-/** 被奇观占住、别的东西不能用的格子：被隐藏的照样占，已拆除的（只在回放里出现）和预览不占。 */
-export function blockedTiles(wonders: { cells: WonderCell[]; state: Wonder['state']; ghost?: boolean }[]) {
-  return wonderTiles(wonders.filter((w) => !w.ghost && w.state !== 'removed'))
+/**
+ * 被奇观占住、别的东西不能用的格子：除了预览都占，不看状态。
+ * removed 只出现在回放里，表示那一刻它还立在岛上。
+ */
+export function blockedTiles(wonders: { cells: WonderCell[]; ghost?: boolean }[]) {
+  return wonderTiles(wonders.filter((w) => !w.ghost))
 }
 
 export function wonderAt<T extends { cells: WonderCell[] }>(wonders: T[], x: number, y: number): T | undefined {
