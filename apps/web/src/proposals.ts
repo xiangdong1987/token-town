@@ -99,7 +99,11 @@ export function proposalLines(p: Proposal, ctx: NoteContext = {}): ProposalLine[
     }
     case 'wonder': {
       const v = p.preview
-      const texts = [t('proposals.wonderSize', { pieces: v.pieces, cells: v.cells }), t('proposals.wonderFree')]
+      const texts = [t('proposals.wonderSize', { pieces: v.pieces, cells: v.cells })]
+      // 标题和简介确认后会公开，岛主确认前都要看得到
+      const description = p.payload.description.trim()
+      if (description) texts.push(description)
+      texts.push(t('proposals.wonderFree'))
       if (p.payload.model) texts.push(t('proposals.wonderModel', { model: p.payload.model }))
       if (v.replacesTitle) texts.push(t('proposals.wonderReplaces', { replacesTitle: v.replacesTitle }))
       return texts.map((text) => ({ text, cost: null }))

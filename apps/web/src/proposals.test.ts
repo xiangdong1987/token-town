@@ -166,7 +166,7 @@ describe('proposal 展示', () => {
   })
 })
 
-const wonder = (over: { model?: string; replacesTitle?: string | null } = {}): Proposal => ({
+const wonder = (over: { description?: string; model?: string; replacesTitle?: string | null } = {}): Proposal => ({
   ...base,
   id: 5,
   kind: 'wonder',
@@ -174,7 +174,7 @@ const wonder = (over: { model?: string; replacesTitle?: string | null } = {}): P
     kind: 'wonder',
     islandId: 7,
     title: '长城',
-    description: '',
+    description: over.description ?? '',
     model: over.model ?? '',
     pieces: 6,
     pieceHeight: 64,
@@ -186,15 +186,18 @@ const wonder = (over: { model?: string; replacesTitle?: string | null } = {}): P
 
 describe('奇观提案', () => {
   it('wonder proposal title and lines', () => {
-    const full = wonder({ model: '<b>某模型</b>', replacesTitle: '灯塔' })
+    const full = wonder({ description: '  <i>绕岛一圈</i>\n第二行 ', model: '<b>某模型</b>', replacesTitle: '灯塔' })
     expect(proposalTitle(full)).toBe('奇观《长城》')
     expect(proposalLines(full)).toEqual([
       { text: '6 种块 · 占 41 格', cost: null },
+      { text: '<i>绕岛一圈</i>\n第二行', cost: null },
       { text: '免费', cost: null },
       { text: 'AI 自报：<b>某模型</b>', cost: null },
       { text: '替换《灯塔》', cost: null },
     ])
     expect(proposalLines(wonder()).map((l) => l.text)).toEqual(['6 种块 · 占 41 格', '免费'])
+    // 只有空白的简介不占一行
+    expect(proposalLines(wonder({ description: ' \n ' }))).toHaveLength(2)
   })
 
   it('proposalTotal is 0 for a wonder', () => {
