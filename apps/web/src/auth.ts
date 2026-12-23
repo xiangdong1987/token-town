@@ -16,6 +16,9 @@ const AUTH_MESSAGE_KEYS = {
   INVITE_INVALID: 'auth.INVITE_INVALID',
   INVALID_TEXT: 'auth.INVALID_TEXT',
   LOGIN_LINK_INVALID: 'auth.LOGIN_LINK_INVALID',
+  GITHUB_TOO_NEW: 'auth.GITHUB_TOO_NEW',
+  SIGNUP_FULL: 'auth.SIGNUP_FULL',
+  SIGNUP_CLOSED: 'auth.SIGNUP_CLOSED',
 } satisfies Record<string, MessageKey>
 
 /** 全部已知结果码（测试用）。 */
@@ -71,13 +74,13 @@ export function redeemFromAddress<T>(
   return token ? redeem(token) : null
 }
 
-export type GithubIntent = 'login' | 'bind' | 'join'
+export type GithubIntent = 'login' | 'bind' | 'join' | 'signup'
 
 /** 发起 GitHub 授权的站内地址（整页跳转，不是 fetch）。 */
-export function githubStartUrl(intent: GithubIntent, join?: { code: string; nickname: string }): string {
+export function githubStartUrl(intent: GithubIntent, join?: { code?: string; nickname: string }): string {
   const q = new URLSearchParams({ intent })
-  if (intent === 'join' && join) {
-    q.set('code', join.code)
+  if ((intent === 'join' || intent === 'signup') && join) {
+    if (intent === 'join') q.set('code', join.code ?? '')
     q.set('nickname', join.nickname.trim())
   }
   return `/auth/github/start?${q}`

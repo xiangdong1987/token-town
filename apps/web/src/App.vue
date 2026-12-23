@@ -21,6 +21,7 @@ const status = ref<'loading' | 'guest' | 'ready' | 'error'>('loading')
 const error = ref('')
 /** 本服是否启用 GitHub 登录；查询失败按未启用处理（不显示任何 GitHub 入口）。 */
 const github = ref(false)
+const openSignup = ref(false)
 
 function go(to: string, replace = false) {
   if (replace) history.replaceState(null, '', to)
@@ -68,9 +69,12 @@ async function loggedIn(next: Me) {
 
 async function loadProviders() {
   try {
-    github.value = (await api.providers()).github === true
+    const p = await api.providers()
+    github.value = p.github === true
+    openSignup.value = p.openSignup === true
   } catch {
     github.value = false
+    openSignup.value = false
   }
 }
 
@@ -95,6 +99,7 @@ onMounted(() => {
     v-else-if="status === 'guest'"
     :island-id="islandFromPath()"
     :github="github"
+    :open-signup="openSignup"
     :flash="flash"
     @navigate="(id) => go(`/island/${id}`)"
   />

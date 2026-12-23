@@ -25,6 +25,10 @@ services:
       # 两个都非空才启用 GitHub 登录
       TOWN_GITHUB_CLIENT_ID: ${TOWN_GITHUB_CLIENT_ID:-}
       TOWN_GITHUB_CLIENT_SECRET: ${TOWN_GITHUB_CLIENT_SECRET:-}
+      # 设为 1 才开放 GitHub 注册（不要邀请码）；后两项是每日名额与 GitHub 账号最少注册天数
+      TOWN_OPEN_SIGNUP: ${TOWN_OPEN_SIGNUP:-}
+      TOWN_SIGNUP_DAILY_LIMIT: ${TOWN_SIGNUP_DAILY_LIMIT:-20}
+      TOWN_SIGNUP_MIN_GITHUB_DAYS: ${TOWN_SIGNUP_MIN_GITHUB_DAYS:-30}
       # 运营后台页面：设为 /app/admin 才在 /admin/ 提供（/admin/v1 接口始终存在，需运营账号登录）
       TOWN_ADMIN_DIR: ${TOWN_ADMIN_DIR:-}
     networks:
