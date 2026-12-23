@@ -12,6 +12,7 @@ import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
 import { rocketOffset, rocketPose } from './rocket'
 import { SceneryLayer } from './SceneryLayer'
+import { WonderLayer } from './WonderLayer'
 import { GroundWeatherLayer } from './GroundWeatherLayer'
 import type { Weather } from './weather'
 import { PRELOAD_KINDS, anchorOf, spriteKeyFor, spriteUrl } from './sprites'
@@ -60,6 +61,7 @@ interface SignHit {
 export class IslandScene extends Phaser.Scene {
   private residents = new ResidentLayer(this)
   private scenery = new SceneryLayer(this)
+  private wonderLayer = new WonderLayer(this)
   private groundWeather = new GroundWeatherLayer(this)
   /** 场景建好之前就收到的天气，建好后补上。 */
   private sky: Weather = 'sun'
@@ -301,6 +303,8 @@ export class IslandScene extends Phaser.Scene {
     this.animKey = ''
     drawTerrain(this.ground, this.view.terrain, this.time.now, this.view.paving)
     this.drawObjects()
+    // 奇观单独一层，不跟着 drawObjects 整体重画
+    this.wonderLayer.sync(this.view)
     this.drawHover()
   }
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Island, Wonder } from './api'
-import { blockedTiles, builtWonders, pieceOriginY, wonderAt, wonderLayoutKey, wonderTiles } from './wonders'
+import {
+  blockedTiles, builtWonders, pieceOriginY, pieceSprites, texturesToDrop, usesPlaceholder, wonderAt,
+  wonderLayoutKey, wonderTiles,
+} from './wonders'
 
 const wonder = (over: Partial<Wonder> = {}): Wonder => ({
   id: 7, title: '长城', description: '', model: '', pieces: 2, pieceHeight: 64,
@@ -50,5 +53,31 @@ describe('奇观数据', () => {
 
   it('pieceOriginY 让 (16, pieceHeight - 8) 对准格中心', () => {
     expect(pieceOriginY(96)).toBe(88 / 96)
+  })
+
+  it('pieceSprites sorts back to front and carries the piece index as frame', () => {
+    const [w] = builtWonders(island([wonder({ pieces: 3, cells: [[4, 5, 2], [1, 2, 0], [3, 2, 1]] })]))
+    expect(pieceSprites(w)).toEqual([
+      { x: 1, y: 2, frame: 0, depth: 13 },
+      { x: 3, y: 2, frame: 1, depth: 15 },
+      { x: 4, y: 5, frame: 2, depth: 19 },
+    ])
+  })
+
+  it('texturesToDrop keeps wanted keys and never touches non-wonder textures', () => {
+    const loaded = ['scenery', 'sprite-shop', 'wonder-1', 'wonder-2', 'rocket']
+    expect(texturesToDrop(loaded, ['wonder-2', 'wonder-3'])).toEqual(['wonder-1'])
+    expect(texturesToDrop(loaded, [])).toEqual(['wonder-1', 'wonder-2'])
+  })
+
+  it('usesPlaceholder is true while loading, after a failed load, and for hidden or removed wonders', () => {
+    const [w] = builtWonders(island([wonder()]))
+    const ready = new Set([w.key])
+    // 贴图还没到和加载失败一样：键不在 ready 里
+    expect(usesPlaceholder(w, new Set())).toBe(true)
+    expect(usesPlaceholder(w, ready)).toBe(false)
+    expect(usesPlaceholder({ ...w, state: 'hidden' }, ready)).toBe(true)
+    expect(usesPlaceholder({ ...w, state: 'removed' }, ready)).toBe(true)
+    expect(usesPlaceholder({ ...w, atlas: '' }, ready)).toBe(true)
   })
 })

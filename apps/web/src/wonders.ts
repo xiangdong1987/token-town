@@ -43,3 +43,28 @@ export function wonderLayoutKey(islandId: number | null, wonders: SceneWonder[])
 export function pieceOriginY(pieceHeight: number): number {
   return (pieceHeight - 8) / pieceHeight
 }
+
+/** 一块贴图：x、y 是所在的格子，frame 是图集里第几块。 */
+export interface PieceSprite {
+  x: number
+  y: number
+  frame: number
+  depth: number
+}
+
+/** 从后往前排；深度和建筑一样按「列 + 行」。 */
+export function pieceSprites(w: SceneWonder): PieceSprite[] {
+  return w.cells
+    .map(([x, y, frame]) => ({ x, y, frame, depth: 10 + x + y }))
+    .sort((a, b) => a.depth - b.depth)
+}
+
+/** 已经载入、但现在用不着的奇观贴图；别的贴图一概不动。 */
+export function texturesToDrop(loaded: string[], wanted: string[]): string[] {
+  return loaded.filter((key) => key.startsWith('wonder-') && !wanted.includes(key))
+}
+
+/** 这件奇观现在该画占位块：贴图还没到或加载失败、state 不是 live、或 atlas 为空。 */
+export function usesPlaceholder(w: SceneWonder, ready: ReadonlySet<string>): boolean {
+  return !ready.has(w.key) || w.state !== 'live' || !w.atlas
+}
