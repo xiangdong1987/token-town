@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { ApiError, type Island, api } from '../api'
 import { type AuthNotice, githubStartUrl } from '../auth'
 import { previewDesign } from '../design'
-import { builtWonders } from '../wonders'
+import { builtWonders, wonderAt } from '../wonders'
 import { bylineOf } from '../contrib'
 import { bylineText, infoSignFor } from '../labels'
 import { ICON_URL } from '../sprites'
@@ -12,6 +12,7 @@ import { t } from '../i18n'
 import BuildingInfoSign from './BuildingInfoSign.vue'
 import IslandMap from './IslandMap.vue'
 import LocaleSwitch from './LocaleSwitch.vue'
+import WonderCard from './WonderCard.vue'
 import WorldMapOverlay from './WorldMapOverlay.vue'
 
 const props = defineProps<{
@@ -59,10 +60,15 @@ async function load() {
 }
 watch(() => props.islandId, load, { immediate: true })
 
-/** 点中的贡献装饰：显示信息牌（内置建筑与未收录的不弹）。 */
+/** 点中的奇观或贡献装饰：显示信息牌（内置建筑与未收录的不弹）。 */
 const inspectedAt = ref<{ x: number; y: number } | null>(null)
-const inspected = computed(() => {
+/** 点中格子上的奇观；它的信息牌优先于建筑的。 */
+const inspectedWonder = computed(() => {
   const at = inspectedAt.value
+  return (at && wonderAt(island.value?.wonders ?? [], at.x, at.y)) || null
+})
+const inspected = computed(() => {
+  const at = inspectedWonder.value ? null : inspectedAt.value
   const b = at && island.value?.buildings.find((b) => b.x === at.x && b.y === at.y)
   return b && infoSignFor(b.kind) ? b : null
 })
@@ -118,6 +124,16 @@ function useInvite() {
     </section>
 
     <BuildingInfoSign v-if="inspected" :building="inspected" @close="inspectedAt = null" />
+    <WonderCard
+      v-if="inspectedWonder && island"
+      :key="inspectedWonder.id"
+      :wonder="inspectedWonder"
+      :owner-name="island.owner.nickname"
+      :is-owner="false"
+      :logged-in="false"
+      :replaying="false"
+      @close="inspectedAt = null"
+    />
 
     <div class="hud-top">
       <div class="pixel-box hud-title">

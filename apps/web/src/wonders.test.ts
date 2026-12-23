@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Island, Proposal, Wonder } from './api'
 import {
   blockedTiles, builtWonders, ghostWonders, pieceOriginY, pieceSprites, texturesToDrop, usesPlaceholder, wonderAt,
-  wonderLayoutKey, wonderTiles,
+  wonderCardActions, wonderLayoutKey, wonderTiles,
 } from './wonders'
 
 const wonder = (over: Partial<Wonder> = {}): Wonder => ({
@@ -103,5 +103,26 @@ describe('奇观数据', () => {
     expect(usesPlaceholder({ ...w, state: 'hidden' }, ready)).toBe(true)
     expect(usesPlaceholder({ ...w, state: 'removed' }, ready)).toBe(true)
     expect(usesPlaceholder({ ...w, atlas: '' }, ready)).toBe(true)
+  })
+})
+
+describe('信息牌按钮', () => {
+  const owner = { isOwner: true, loggedIn: true, replaying: false }
+  const other = { isOwner: false, loggedIn: true, replaying: false }
+
+  it('岛主可以拆除展示中和被隐藏的奇观', () => {
+    expect(wonderCardActions(wonder(), owner)).toEqual(['remove'])
+    expect(wonderCardActions(wonder({ state: 'hidden' }), owner)).toEqual(['remove'])
+  })
+
+  it('登录的别人只能举报展示中的奇观', () => {
+    expect(wonderCardActions(wonder(), other)).toEqual(['report'])
+    expect(wonderCardActions(wonder({ state: 'hidden' }), other)).toEqual([])
+  })
+
+  it('访客和回放中没有按钮', () => {
+    expect(wonderCardActions(wonder(), { isOwner: false, loggedIn: false, replaying: false })).toEqual([])
+    expect(wonderCardActions(wonder(), { ...owner, replaying: true })).toEqual([])
+    expect(wonderCardActions(wonder(), { ...other, replaying: true })).toEqual([])
   })
 })

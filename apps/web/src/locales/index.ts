@@ -17,8 +17,9 @@ import guestbook from './guestbook'
 import island from './island'
 import artifacts from './artifacts'
 import world from './world'
+import wonders from './wonders'
 
-const areas = { common, errors, app, kinds, history, design, economy, scene, panels, proposals, auth, agent, account, shop, guestbook, island, world, artifacts }
+const areas = { common, errors, app, kinds, history, design, economy, scene, panels, proposals, auth, agent, account, shop, guestbook, island, world, artifacts, wonders }
 
 type Areas = typeof areas
 export type MessageKey = { [A in keyof Areas]: `${A & string}.${keyof Areas[A]['zh'] & string}` }[keyof Areas]

@@ -71,6 +71,34 @@ describe('describeEvent', () => {
   })
 })
 
+describe('奇观事件', () => {
+  // title 由服务端在岛史里附带，生成的类型里没有
+  const placed = (title?: string) => ({ type: 'wonder_placed', title }) as unknown as EventPayload
+  const removed = (title?: string) => ({ type: 'wonder_removed', title }) as unknown as EventPayload
+
+  afterEach(() => setLocale('zh', false))
+
+  it('有标题时带上标题，没有时用无标题文案', () => {
+    expect(describeEvent(placed('长城'))).toBe('建成奇观《长城》')
+    expect(describeEvent(removed('长城'))).toBe('拆除奇观《长城》')
+    expect(describeEvent(placed())).toBe('建成了一件奇观')
+    expect(describeEvent(removed())).toBe('拆除了一件奇观')
+    setLocale('en', false)
+    expect(describeEvent(placed('长城'))).toBe('Built the wonder “长城”')
+    expect(describeEvent(removed('长城'))).toBe('Removed the wonder “长城”')
+    expect(describeEvent(placed())).toBe('Built a wonder')
+    expect(describeEvent(removed())).toBe('Removed a wonder')
+  })
+
+  it('建成和拆除都是回放节点', () => {
+    expect(replayNodes([ev(3, placed('长城')), ev(5, removed('长城')), ev(6, placed())])).toEqual([
+      { seq: 3, label: '建成奇观《长城》后' },
+      { seq: 5, label: '拆除奇观《长城》后' },
+      { seq: 6, label: '建成了一件奇观后' },
+    ])
+  })
+})
+
 describe('英文', () => {
   afterEach(() => setLocale('zh', false))
 

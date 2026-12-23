@@ -28,6 +28,16 @@ export function wonderAt<T extends { cells: WonderCell[] }>(wonders: T[], x: num
   return wonders.find((w) => w.cells.some(([u, v]) => u === x && v === y))
 }
 
+/** 信息牌上给这位访问者的按钮：岛主拆除，登录的别人举报展示中的；访客和回放中没有。 */
+export function wonderCardActions(
+  w: Wonder,
+  viewer: { isOwner: boolean; loggedIn: boolean; replaying: boolean },
+): ('remove' | 'report')[] {
+  if (viewer.replaying || w.state === 'removed') return []
+  if (viewer.isOwner) return ['remove']
+  return viewer.loggedIn && w.state === 'live' ? ['report'] : []
+}
+
 export function builtWonders(island: Pick<Island, 'wonders'>): SceneWonder[] {
   return (island.wonders ?? []).map(({ id, pieces, pieceHeight, cells, state }) => ({
     key: `wonder-${id}`, pieces, pieceHeight, cells, state, ghost: false, atlas: wonderAtlasUrl(id),
