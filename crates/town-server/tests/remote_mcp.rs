@@ -270,13 +270,16 @@ async fn mcp_tools_match_local_and_work() {
             "get_island_history",
             "get_me",
             "get_proposal",
+            "get_wonder_guide",
             "list_islands",
             "propose_actions",
             "propose_artifact",
             "propose_buy",
             "propose_note",
             "propose_redesign",
+            "propose_wonder",
             "validate_asset",
+            "validate_wonder",
         ]
     );
     assert!(
