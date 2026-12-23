@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer};
 use crate::Kind;
 use crate::island::{Building, EventPayload, Icon, IslandState, Listing};
 use crate::terrain::Terrain;
+use crate::wonder::Wonder;
 
 /// 从库里读回的一条岛史事件，只用于回放。
 ///
@@ -168,6 +169,13 @@ pub fn replay(terrain: Terrain, events: &[EventPayload]) -> IslandState {
                 if let Some(l) = state.listing.as_mut() {
                     l.stock = l.stock.saturating_sub(1);
                 }
+            }
+            EventPayload::WonderPlaced { wonder_id, cells } => state.wonders.push(Wonder {
+                id: *wonder_id,
+                cells: cells.clone(),
+            }),
+            EventPayload::WonderRemoved { wonder_id } => {
+                state.wonders.retain(|w| w.id != *wonder_id)
             }
             EventPayload::Settled { .. }
             | EventPayload::ShopOpened { .. }
@@ -387,6 +395,39 @@ mod tests {
             })
             .unwrap(),
             r#"{"type":"note_written","content_id":3,"about_seq":9}"#
+        );
+    }
+
+    #[test]
+    fn replay_folds_wonder_events() {
+        let placed = |wonder_id, x| EventPayload::WonderPlaced {
+            wonder_id,
+            cells: vec![(x, 9, 0)],
+        };
+        let removed = |wonder_id| EventPayload::WonderRemoved { wonder_id };
+        let ids = |ev: &[EventPayload]| -> Vec<i64> {
+            replay(t(), ev).wonders.iter().map(|w| w.id).collect()
+        };
+        assert_eq!(ids(&[placed(1, 6)]), [1]);
+        assert_eq!(replay(t(), &[placed(1, 6)]).wonders[0].cells, [(6, 9, 0)]);
+        assert!(ids(&[placed(1, 6), removed(1)]).is_empty());
+        assert_eq!(ids(&[placed(1, 6), removed(1), placed(2, 6)]), [2]);
+        assert_eq!(placed(1, 6).kind(), "wonder_placed");
+        assert_eq!(removed(1).kind(), "wonder_removed");
+    }
+
+    #[test]
+    fn stored_event_reads_wonder_events() {
+        assert_eq!(
+            stored(r#"{"type":"wonder_placed","wonder_id":7,"cells":[[3,10,0]]}"#).payload,
+            EventPayload::WonderPlaced {
+                wonder_id: 7,
+                cells: vec![(3, 10, 0)]
+            }
+        );
+        assert_eq!(
+            stored(r#"{"type":"wonder_removed","wonder_id":7}"#).payload,
+            EventPayload::WonderRemoved { wonder_id: 7 }
         );
     }
 }

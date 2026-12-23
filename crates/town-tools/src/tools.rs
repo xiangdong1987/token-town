@@ -959,8 +959,13 @@ mod tests {
                 price: 5,
                 stock: 2,
             },
+            E::WonderPlaced {
+                wonder_id: 1,
+                cells: vec![(1, 2, 0)],
+            },
+            E::WonderRemoved { wonder_id: 1 },
         ];
-        let mut seen = [false; 12];
+        let mut seen = [false; 14];
         for e in &all {
             let i = match e {
                 E::Settled { .. } => 0,
@@ -975,6 +980,8 @@ mod tests {
                 E::MessageLeft { .. } => 9,
                 E::NpcSale { .. } => 10,
                 E::Redesigned { .. } => 11,
+                E::WonderPlaced { .. } => 12,
+                E::WonderRemoved { .. } => 13,
             };
             seen[i] = true;
         }

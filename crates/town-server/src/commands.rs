@@ -480,6 +480,7 @@ pub async fn load_island(
             design,
             terrain,
             buildings,
+            wonders: Vec::new(),
             listing,
         },
         listing_row,

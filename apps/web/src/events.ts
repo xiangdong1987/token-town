@@ -33,6 +33,10 @@ export function describeEvent(e: EventPayload): string {
       return t('history.noteWritten', { seq: e.about_seq })
     case 'message_left':
       return t('history.messageLeft')
+    case 'wonder_placed':
+      return t('history.wonderPlaced')
+    case 'wonder_removed':
+      return t('history.wonderRemoved')
   }
 }
 

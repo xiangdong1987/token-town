@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 use crate::contrib::{CONTRIB_DECOR_TOTAL_LIMIT, IconRef};
 use crate::terrain::{Terrain, Tile};
+use crate::wonder::{Cell, Wonder};
 use crate::{Kind, RESTOCK_RANGE, RuleError, STOCK_CAP, Spend, apply_spends};
 
 /// 每批动作上限。
@@ -193,6 +194,7 @@ pub struct IslandState {
     pub design: crate::design::Design,
     pub terrain: Terrain,
     pub buildings: Vec<Building>,
+    pub wonders: Vec<Wonder>,
     pub listing: Option<Listing>,
 }
 
@@ -202,6 +204,7 @@ impl IslandState {
             design: Default::default(),
             terrain,
             buildings: Vec::new(),
+            wonders: Vec::new(),
             listing: None,
         }
     }
@@ -214,7 +217,7 @@ impl IslandState {
         self.shop().and_then(|b| b.name.as_deref())
     }
 
-    fn building_at(&self, x: u8, y: u8) -> Option<&Building> {
+    pub(crate) fn building_at(&self, x: u8, y: u8) -> Option<&Building> {
         self.buildings.iter().find(|b| b.x == x && b.y == y)
     }
 
@@ -336,6 +339,17 @@ pub enum EventPayload {
         #[ts(type = "number")]
         content_id: i64,
     },
+    /// 建成一件奇观。
+    WonderPlaced {
+        #[ts(type = "number")]
+        wonder_id: i64,
+        cells: Vec<Cell>,
+    },
+    /// 拆除一件奇观。
+    WonderRemoved {
+        #[ts(type = "number")]
+        wonder_id: i64,
+    },
 }
 
 impl EventPayload {
@@ -353,6 +367,8 @@ impl EventPayload {
             EventPayload::Bought { .. } => "bought",
             EventPayload::NoteWritten { .. } => "note_written",
             EventPayload::MessageLeft { .. } => "message_left",
+            EventPayload::WonderPlaced { .. } => "wonder_placed",
+            EventPayload::WonderRemoved { .. } => "wonder_removed",
         }
     }
 }
@@ -485,7 +501,7 @@ fn apply_one<'a>(
                 Some(Tile::Grass) => {}
                 Some(_) => return Err(RuleError::NotBuildable { x, y }),
             }
-            if st.building_at(x, y).is_some() {
+            if st.occupied(x, y) {
                 return Err(RuleError::Occupied { x, y });
             }
             if st.count(kind) >= kind.limit() {
