@@ -17,11 +17,11 @@ const HOME_ANCHOR: i32 = 33;
 const TREE_ANCHOR: i32 = 38;
 
 // 地块主色，取自 `apps/web/src/terrainArt.ts`。
-const GRASS_A: [u8; 3] = [0x86, 0xc3, 0x5a];
-const GRASS_B: [u8; 3] = [0x7b, 0xb8, 0x51];
+pub(crate) const GRASS_A: [u8; 3] = [0x86, 0xc3, 0x5a];
+pub(crate) const GRASS_B: [u8; 3] = [0x7b, 0xb8, 0x51];
 const SAND_A: [u8; 3] = [0xe3, 0xbd, 0x80];
 const SAND_B: [u8; 3] = [0xee, 0xd4, 0xa1];
-const BACKDROP: [u8; 3] = [0xcf, 0xe8, 0xef];
+pub(crate) const BACKDROP: [u8; 3] = [0xcf, 0xe8, 0xef];
 
 // 图标预览的木色面板。
 const PANEL: [u8; 3] = [0xb5, 0x83, 0x52];
@@ -36,14 +36,14 @@ const SCENE_SCALE: u32 = 4;
 const ICON_SCALE: u32 = 3;
 
 /// 右下角可画的 RGBA 画布。
-struct Canvas {
+pub(crate) struct Canvas {
     w: u32,
     h: u32,
     rgba: Vec<u8>,
 }
 
 impl Canvas {
-    fn new(w: u32, h: u32, bg: [u8; 3]) -> Self {
+    pub(crate) fn new(w: u32, h: u32, bg: [u8; 3]) -> Self {
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
         for _ in 0..w * h {
             rgba.extend_from_slice(&[bg[0], bg[1], bg[2], 255]);
@@ -74,7 +74,7 @@ impl Canvas {
     }
 
     /// 32×16 等距菱形，`(x, y)` 为外框左上角。
-    fn diamond(&mut self, x: i32, y: i32, c: [u8; 3]) {
+    pub(crate) fn diamond(&mut self, x: i32, y: i32, c: [u8; 3]) {
         for dy in 0..16 {
             let half = 2 * (if dy < 8 { dy + 1 } else { 16 - dy });
             for dx in (16 - half)..(16 + half) {
@@ -84,7 +84,7 @@ impl Canvas {
     }
 
     /// 把素材按 `scale` 倍最近邻放大后叠到 `(x, y)`，做标准 alpha 混合。
-    fn blit(&mut self, img: &Image, x: i32, y: i32, scale: u32) {
+    pub(crate) fn blit(&mut self, img: &Image, x: i32, y: i32, scale: u32) {
         for sy in 0..img.height {
             for sx in 0..img.width {
                 let i = ((sy * img.width + sx) * 4) as usize;
@@ -119,7 +119,7 @@ impl Canvas {
     }
 
     /// 最近邻放大整幅画布。
-    fn upscale(&self, n: u32) -> Canvas {
+    pub(crate) fn upscale(&self, n: u32) -> Canvas {
         let mut out = Canvas::new(self.w * n, self.h * n, [0, 0, 0]);
         for y in 0..out.h {
             for x in 0..out.w {
@@ -131,7 +131,7 @@ impl Canvas {
         out
     }
 
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         let mut enc = png::Encoder::new(&mut out, self.w, self.h);
         enc.set_color(png::ColorType::Rgba);

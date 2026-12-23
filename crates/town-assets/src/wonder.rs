@@ -28,7 +28,7 @@ pub const WONDER_MAX_FILE_BYTES: usize = 64 * 1024;
 const MAX_ATLAS_W: u32 = WONDER_PIECE_W * WONDER_MAX_PIECES;
 const MAX_ATLAS_H: u32 = WONDER_HEIGHTS[WONDER_HEIGHTS.len() - 1];
 /// 岛的边长（格）。
-const GRID: u8 = 32;
+pub(crate) const GRID: u8 = 32;
 const MIN_OPAQUE_PIECE: usize = 8;
 
 /// 奇观图集的校验报告。
