@@ -5,6 +5,7 @@ import { FADE, type GroundTile, type Puddle, approach, groundTiles, puddles, rip
 import { TILE_H } from './iso'
 import { rowWidth, tileHash, tileTop } from './terrainArt'
 import type { Weather } from './weather'
+import { blockedTiles } from './wonders'
 
 /**
  * 盖在地形和贴地点缀（0.5）之上，在船、代码画的建筑（1）和一切立着的东西之下：
@@ -68,10 +69,10 @@ export class GroundWeatherLayer {
     }
   }
 
-  /** 地形、铺装或建筑变了才重画；其余刷新不动。 */
+  /** 地形、铺装或占地变了才重画；其余刷新不动。 */
   sync(view: SceneView) {
     if (!this.snow) return
-    const occupied = [...view.buildings, ...view.draft]
+    const occupied = [...view.buildings, ...view.draft, ...blockedTiles(view.wonders ?? [])]
     const layout = JSON.stringify([view.terrain, view.paving ?? null, occupied.map((b) => [b.x, b.y])])
     if (layout === this.layout) return
     this.layout = layout

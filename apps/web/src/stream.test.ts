@@ -66,15 +66,22 @@ describe('VersionTracker', () => {
     expect(t.accept(1, 5)).toBe(true)
     expect(t.accept(1, 7)).toBe(true)
     expect(t.accept(1, 6)).toBe(false)
-    expect(t.accept(1, 7)).toBe(false)
     expect(t.accept(2, 1)).toBe(true)
   })
 
-  it('已读到的快照版本挡住相同或更旧的通知', () => {
+  it('a notice with the current version reloads, an older one does not', () => {
+    const t = new VersionTracker()
+    t.hold(1, 7)
+    expect(t.accept(1, 7)).toBe(true)
+    expect(t.accept(1, 7)).toBe(true)
+    expect(t.accept(1, 6)).toBe(false)
+  })
+
+  it('已读到的快照版本挡住更旧的通知', () => {
     const t = new VersionTracker()
     t.hold(1, 9)
     t.hold(1, 4) // 只增不减
-    expect(t.accept(1, 9)).toBe(false)
+    expect(t.accept(1, 8)).toBe(false)
     expect(t.accept(1, 10)).toBe(true)
   })
 })

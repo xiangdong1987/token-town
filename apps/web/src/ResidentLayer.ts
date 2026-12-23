@@ -3,6 +3,7 @@ import type { SceneView } from './IslandScene'
 import { drawVisit } from './visitArt'
 import { walkTexture } from './residentArt'
 import { greet, Walks, type Walker } from './walking'
+import { blockedTiles } from './wonders'
 
 type Actor = {
   w: Walker
@@ -27,7 +28,8 @@ export class ResidentLayer {
     const { terrain, buildings, draft, islandId, replaying } = view
     this.paused = replaying
     // 刷新价格、库存或选中工具时保留居民位置。
-    const layout = JSON.stringify([islandId, replaying, terrain, ...[buildings, draft].map(
+    const blocked = blockedTiles(view.wonders ?? [])
+    const layout = JSON.stringify([islandId, replaying, terrain, blocked, ...[buildings, draft].map(
       list => list.map(b => [b.kind, b.x, b.y]))])
     if (this.walks && layout === this.layout) {
       // 正式游戏只为服务端确认的成交播放一次取货，演示岛保留模拟购物。
@@ -46,7 +48,7 @@ export class ResidentLayer {
       a.image.destroy()
       a.shadow.destroy()
     }
-    this.walks = new Walks(terrain, buildings, draft)
+    this.walks = new Walks(terrain, buildings, draft, blocked)
     this.lastSale = view.npcSaleSeq
     this.walks.inStock = view.npcSaleSeq == null && view.inStock
     this.actors = []

@@ -123,7 +123,7 @@ impl IslandState {
                         return Err("外海不能改造");
                     }
                     if self.occupied(x, y) {
-                        return Err("请先移走建筑");
+                        return Err("请先移走建筑或奇观");
                     }
                 }
                 for &(x, y) in tiles {

@@ -54,11 +54,32 @@ export interface Island {
     listingVersion: number | null
   } | null
   prices: Record<Kind | 'restockUnit', number>
+  /** 岛上的奇观（不含图片）；滚动更新期间的旧服务端不给。 */
+  wonders?: Wonder[]
   /** 回放快照才有：第几条事件之后的状态。 */
   replayAtSeq?: number
   /** 回放快照才有，恒为 true：不能据此下任何命令。 */
   readOnly?: boolean
 }
+
+/** 奇观的一格：x、y、用图集里第几块。 */
+export type WonderCell = [number, number, number]
+
+/** 占多格的作品。removed 只会出现在回放里。 */
+export interface Wonder {
+  id: number
+  title: string
+  description: string
+  model: string
+  pieces: number
+  pieceHeight: number
+  cells: WonderCell[]
+  state: 'live' | 'hidden' | 'removed'
+  /** 被下架时的原因，只给岛主。 */
+  hiddenReason?: string
+}
+
+export const wonderAtlasUrl = (id: number) => `/api/v1/wonders/${id}/atlas.png`
 
 export interface IslandSummary {
   townName?: string | null
@@ -366,6 +387,12 @@ export const api = {
     request<{ contentId: number; hidden: true }>('POST', '/commands', { type: 'hide_message', contentId }, key),
   report: (key: string, contentId: number) =>
     request<{ contentId: number; reported: true }>('POST', '/commands', { type: 'report', contentId }, key),
+  /** 岛主拆除自己的奇观。 */
+  removeWonder: (islandId: number, wonderId: number) =>
+    request<unknown>('POST', '/commands', { type: 'remove_wonder', islandId, wonderId }, newKey()),
+  /** 举报别人的奇观；重复举报不重复计数。 */
+  reportWonder: (wonderId: number) =>
+    request<unknown>('POST', '/commands', { type: 'report_wonder', wonderId }, newKey()),
   /** 创建 AI 凭据；返回值里的 token 只此一次。 */
   createGrant: (scope: GrantScope, label: string, ttlHours: number) =>
     request<NewAgentGrant>('POST', '/agent-grants', { scope, label, ttlHours }),

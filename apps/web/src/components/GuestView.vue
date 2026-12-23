@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { ApiError, type Island, api } from '../api'
 import { type AuthNotice, githubStartUrl } from '../auth'
 import { previewDesign } from '../design'
+import { builtWonders } from '../wonders'
 import { bylineOf } from '../contrib'
 import { bylineText, infoSignFor } from '../labels'
 import { ICON_URL } from '../sprites'
@@ -74,6 +75,7 @@ const sceneView = computed(() => ({
   replaying: false,
   inStock: (island.value?.shop?.listing?.stock ?? 0) > 0,
   ...(island.value ? previewDesign(island.value) : { buildings: [], terrain: [] }),
+  wonders: island.value ? builtWonders(island.value) : [],
   draft: [],
   tool: null,
   errorTile: null,

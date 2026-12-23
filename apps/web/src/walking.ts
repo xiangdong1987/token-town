@@ -41,11 +41,11 @@ export class Walks {
   inStock = false
   pickup = false
 
-  constructor(private terrain: string[], buildings: Building[], draft: Building[]) {
+  constructor(private terrain: string[], buildings: Building[], draft: Building[], blocked: Point[] = []) {
     this.venues = buildings.filter((b): b is Venue =>
       b.kind === 'shop' || b.kind === 'bench' || b.kind === 'planter' || b.kind === 'desk' || b.kind === 'fishstall')
-    this.blocked = [...buildings, ...draft]
-    this.people = Array.from(placeResidents(terrain, buildings, draft),
+    this.blocked = [...buildings, ...draft, ...blocked]
+    this.people = Array.from(placeResidents(terrain, buildings, draft, blocked),
       ([role, start], i) => walker(role, start, 250 + i * 170))
   }
 

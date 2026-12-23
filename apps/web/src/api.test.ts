@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { EVENTS_PAGE, type IslandEvent, pageEvents } from './api'
+import { describe, expect, it, vi } from 'vitest'
+import { EVENTS_PAGE, type IslandEvent, api, pageEvents } from './api'
 
 function fakeHistory(total: number) {
   const calls: number[] = []
@@ -42,5 +42,22 @@ describe('pageEvents', () => {
     const r = await pageEvents(h.fetchPage, 0, 2)
     expect(r.truncated).toBe(true)
     expect(r.events).toHaveLength(100)
+  })
+})
+
+describe('奇观命令', () => {
+  it('拆除和举报都走 /api/v1/commands，各带自己的请求键', async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'))
+    vi.stubGlobal('fetch', fetch)
+    await api.removeWonder(3, 7)
+    await api.reportWonder(7)
+    expect(fetch.mock.calls.map(([url, init]) => [url, JSON.parse(init.body as string)])).toEqual([
+      ['/api/v1/commands', { type: 'remove_wonder', islandId: 3, wonderId: 7 }],
+      ['/api/v1/commands', { type: 'report_wonder', wonderId: 7 }],
+    ])
+    const keys = fetch.mock.calls.map(([, init]) => (init.headers as Record<string, string>)['Idempotency-Key'])
+    expect(new Set(keys).size).toBe(2)
+    expect(keys.every(Boolean)).toBe(true)
+    vi.unstubAllGlobals()
   })
 })

@@ -138,3 +138,20 @@ it('一笔已结算的居民购买只展示一次取货，即使刚好售罄', (
   expect(town.people[0].bag).toBeGreaterThan(0)
   expect(town.pickup).toBe(false)
 })
+
+it('residents never step onto wonder tiles', () => {
+  const terrain = Array(5).fill('.....')
+  const wonder = [{ x: 2, y: 0 }, { x: 2, y: 1 }, { x: 2, y: 3 }, { x: 1, y: 2 }, { x: 3, y: 2 }, { x: 1, y: 0 }]
+  const town = new Walks(terrain, [at('home', 0, 0), at('shop', 4, 4)], [], wonder)
+  const taken = new Set(wonder.map(p => `${p.x},${p.y}`))
+  let seed = 5
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
+  expect(town.people.length).toBeGreaterThan(0)
+  for (let i = 0; i < 200; i++) {
+    town.update(100, random)
+    for (const w of town.people) {
+      expect(taken.has(`${w.from.x},${w.from.y}`)).toBe(false)
+      expect(taken.has(`${w.to.x},${w.to.y}`)).toBe(false)
+    }
+  }
+})

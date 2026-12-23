@@ -18,6 +18,7 @@ import {
   flutter,
   scatter,
 } from './scenery'
+import { blockedTiles } from './wonders'
 
 const KEY = 'scenery'
 /**
@@ -60,11 +61,12 @@ export class SceneryLayer {
     if (view.replaying && !this.paused) this.endJump()
     this.paused = view.replaying
     const built = [...view.buildings, ...view.draft]
-    const occupied = [...built, ...(view.sceneryFree ?? [])]
+    const blocked = blockedTiles(view.wonders ?? [])
+    const occupied = [...built, ...blocked, ...(view.sceneryFree ?? [])]
     const seed = view.scenerySeed ?? view.islandId ?? 0
     // 只有地形、铺装或占地变了才重排；价格、库存、选中工具之类的刷新不动点缀。
     // 建筑种类也算进去：船停在哪取决于港口建筑是哪一种。
-    const layout = JSON.stringify([seed, view.terrain, view.paving ?? null, built.map((b) => [b.kind, b.x, b.y]), view.sceneryFree ?? null])
+    const layout = JSON.stringify([seed, view.terrain, view.paving ?? null, built.map((b) => [b.kind, b.x, b.y]), blocked, view.sceneryFree ?? null])
     if (layout === this.layout) return
     this.layout = layout
     this.clear()

@@ -33,6 +33,7 @@ import type { AuthNotice } from '../auth'
 import AccountPanel from './AccountPanel.vue'
 import DesignPanel from './DesignPanel.vue'
 import { previewDesign } from '../design'
+import { builtWonders } from '../wonders'
 import EconomyPanel from './EconomyPanel.vue'
 import { useEconomy } from '../economy'
 import AgentPanel from './AgentPanel.vue'
@@ -452,6 +453,7 @@ const sceneView = computed(() => {
     npcSaleSeq: replaying.value ? 0 : events.value.reduce((seq, e) => e.payload.type === 'npc_sale' ? e.seq : seq, 0),
     inStock: (view.value?.shop?.listing?.stock ?? 0) > 0,
     ...design,
+    wonders: view.value ? builtWonders(view.value) : [],
     // 作品牌：回放中不显示；跟随（改造预览中的）当前展位
     artifacts: artifactSigns({
       buildings: design.buildings,

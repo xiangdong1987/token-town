@@ -79,8 +79,9 @@ function parseProposalData(data: string): { proposalId: number; status: string }
 }
 
 /**
- * 每座岛已持有的版本。并发提交时通知可能乱序到达：版本不新于已持有的通知直接忽略。
- * 读到岛屿快照（非回放）后也记一笔，避免自己刚写完又被自己的通知触发重读。
+ * 每座岛已持有的版本。并发提交时通知可能乱序到达：版本低于已持有的通知直接忽略。
+ * 版本相同的通知要重读：举报触发的自动隐藏和运营下架都不改版本号。
+ * 读到岛屿快照（非回放）后也记一笔。
  */
 export class VersionTracker {
   private held = new Map<number, number>()
@@ -90,9 +91,9 @@ export class VersionTracker {
     if (version > (this.held.get(islandId) ?? -1)) this.held.set(islandId, version)
   }
 
-  /** 通知是否比已持有的新；是则记下。 */
+  /** 通知是否不旧于已持有的；是则记下。 */
   accept(islandId: number, version: number): boolean {
-    if (version <= (this.held.get(islandId) ?? -1)) return false
+    if (version < (this.held.get(islandId) ?? -1)) return false
     this.held.set(islandId, version)
     return true
   }
@@ -120,7 +121,7 @@ const browserDeps = (): StreamDeps => ({
 })
 
 export interface StreamHandlers {
-  /** 某岛有新版本。 */
+  /** 某岛有变化。 */
   onIsland: (islandId: number, version: number) => void
   /** 断线重连后或服务端要求时：全量刷新。 */
   onResync: () => void

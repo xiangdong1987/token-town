@@ -320,7 +320,7 @@ mod tests {
             st.redesign(&Edit::River {
                 tiles: vec![(u, v)]
             }),
-            Err("请先移走建筑")
+            Err("请先移走建筑或奇观")
         );
         assert_eq!(st, before);
     }

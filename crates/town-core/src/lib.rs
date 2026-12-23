@@ -339,7 +339,7 @@ impl std::fmt::Display for RuleError {
             RuleError::InvalidRestock(q) => write!(f, "备货数量 {q} 不在 1–10 之间"),
             RuleError::OutOfBounds { x, y } => write!(f, "({x},{y}) 超出岛屿范围"),
             RuleError::NotBuildable { x, y } => write!(f, "({x},{y}) 不是草地，不能建造"),
-            RuleError::Occupied { x, y } => write!(f, "({x},{y}) 已有建筑"),
+            RuleError::Occupied { x, y } => write!(f, "({x},{y}) 已有建筑或奇观"),
             RuleError::LimitReached(Kind::Contrib(d)) => {
                 write!(
                     f,
