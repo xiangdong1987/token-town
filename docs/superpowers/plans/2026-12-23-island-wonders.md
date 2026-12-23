@@ -23,7 +23,7 @@
 - 被举报过或被下架过的奇观，拆除后图集保留 7 天，只有运营能看；其余立刻删除。
 - 开关：环境变量 `TOWN_WONDERS` 去掉首尾空白后恰为 `1` 才允许提交，默认关闭。
 - 错误码：`OCCUPIED`、`NOT_BUILDABLE`、`OUT_OF_BOUNDS`（沿用），`WONDER_LIMIT`、`INVALID_WONDER`、`WONDER_NOT_FOUND`、`WONDERS_CLOSED`（新增）。
-- 服务器不调用任何模型；`town-core` 不读图片；`get_island` 的返回和任何工具返回都不含图片数据。
+- 服务器不调用任何模型；`town-core` 不读图片；`get_island` 的返回不含图片数据；任何工具返回都不回显上传的图集（`validate_wonder` 返回的拼合效果图是规格 §8 要求的，不在此限）。
 - 迁移只加表、放宽约束。玩家和 AI 写的文字在网页上只用文本插值，不用 `v-html`。所有新增网页文字有中文和英文（`apps/admin` 沿用它现有的只写中文）。
 - 本机环境：cargo 不在 PATH，命令前加 `export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:$PATH"`。需要数据库的测试用 `TOWN_TEST_DATABASE_URL=postgres://town:town@127.0.0.1:55432/postgres`，不要碰 `town` 库；Docker 没开时停下来告诉作者，不要自己启动 Docker Desktop。
 - 端口 8080 是作者自己的开发端口；临时起的服务用完要停掉并释放端口。临时脚本和模拟接口放草稿目录，不进仓库。
