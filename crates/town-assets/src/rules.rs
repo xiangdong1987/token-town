@@ -85,15 +85,25 @@ impl Report {
         json!({
             "kind": self.kind.as_str(),
             "passed": self.passed(),
-            "findings": self.findings.iter().map(|f| json!({
+            "findings": findings_json(&self.findings),
+        })
+    }
+}
+
+/// 报告 JSON 里的 `findings` 数组。
+pub(crate) fn findings_json(findings: &[Finding]) -> Value {
+    findings
+        .iter()
+        .map(|f| {
+            json!({
                 "rule": f.rule,
                 "ok": f.ok,
                 "message": f.message,
                 "details": f.details,
                 "total": f.total,
-            })).collect::<Vec<_>>(),
+            })
         })
-    }
+        .collect()
 }
 
 /// 解码后的 8 位 RGBA 图像。
@@ -105,7 +115,7 @@ pub struct Image {
 }
 
 impl Image {
-    fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+    pub(crate) fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * self.width + x) * 4) as usize;
         [
             self.rgba[i],
@@ -122,14 +132,23 @@ impl Image {
 
 /// 解码 PNG：先读 IHDR 拒绝过大尺寸，只接受 8 位 RGBA、非动画。
 pub fn decode(png_bytes: &[u8]) -> Result<Image, String> {
+    decode_within(png_bytes, (MAX_DECODE_SIDE, MAX_DECODE_SIDE), 64 * 64 * 8)
+}
+
+/// 同 [`decode`]，声称尺寸的上限（宽, 高）与解码缓冲上限由调用方给出。
+pub(crate) fn decode_within(
+    png_bytes: &[u8],
+    (max_width, max_height): (u32, u32),
+    max_bytes: usize,
+) -> Result<Image, String> {
     let mut decoder = png::Decoder::new(Cursor::new(png_bytes));
     // 解码缓冲不会超过合法尺寸所需的量。
-    decoder.set_limits(png::Limits { bytes: 64 * 64 * 8 });
+    decoder.set_limits(png::Limits { bytes: max_bytes });
     let mut reader = decoder
         .read_info()
         .map_err(|e| format!("不是有效的 PNG 文件（{e}）"))?;
     let info = reader.info();
-    if info.width > MAX_DECODE_SIDE || info.height > MAX_DECODE_SIDE {
+    if info.width > max_width || info.height > max_height {
         return Err(format!(
             "图片尺寸 {} × {} 远超允许范围，已拒绝解码",
             info.width, info.height
@@ -212,7 +231,7 @@ pub fn validate(kind: AssetKind, png_bytes: &[u8], anchor_y: Option<u8>) -> Repo
     report(findings)
 }
 
-fn check_alpha(image: &Image) -> Finding {
+pub(crate) fn check_alpha(image: &Image) -> Finding {
     let bad: Vec<String> = image
         .pixels()
         .filter(|(_, _, p)| p[3] != 0 && p[3] != 255)
@@ -254,7 +273,7 @@ fn nearest(c: [u8; 3]) -> [u8; 3] {
     *PALETTE.iter().min_by_key(|p| dist(p)).expect("调色板非空")
 }
 
-fn check_palette(image: &Image) -> Finding {
+pub(crate) fn check_palette(image: &Image) -> Finding {
     let bad: Vec<String> = image
         .pixels()
         .filter(|(_, _, p)| p[3] == 255)
