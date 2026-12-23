@@ -6,8 +6,11 @@ import {
   adjustError,
   api,
   authNotice,
+  canRestore,
+  canTakedown,
   reasonLabel,
   signed,
+  wonderPreviewUrl,
 } from './api'
 
 describe('adjustError', () => {
@@ -72,6 +75,54 @@ describe('request', () => {
     expect(err).toBeInstanceOf(ApiError)
     expect(err.status).toBe(401)
     expect(err.code).toBe('ADMIN_UNAUTHORIZED')
+  })
+})
+
+describe('wonders', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function stubFetch(body: string) {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(body, { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('列表带筛选与翻页游标', async () => {
+    const fetchMock = stubFetch('{"wonders":[],"nextBefore":null}')
+    await api.wonders('reported', 42)
+    expect(fetchMock.mock.calls[0][0]).toBe('/admin/v1/wonders?filter=reported&before=42')
+    expect(fetchMock.mock.calls[0][1].method).toBe('GET')
+    await api.wonders('all')
+    expect(fetchMock.mock.calls[1][0]).toBe('/admin/v1/wonders?filter=all')
+  })
+
+  it('下架带幂等键与奇观编号', async () => {
+    const fetchMock = stubFetch('{"id":1}')
+    await api.act({ type: 'takedown', wonderId: 7, reason: 'x' }, 'k-2')
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/admin/v1/actions')
+    expect(init.method).toBe('POST')
+    expect(init.headers['Idempotency-Key']).toBe('k-2')
+    expect(JSON.parse(init.body)).toEqual({ type: 'takedown', wonderId: 7, reason: 'x' })
+  })
+
+  it('效果图地址与动作名', () => {
+    expect(wonderPreviewUrl(7)).toBe('/admin/v1/wonders/7/preview.png')
+    expect(actionLabel('takedown')).toBe('撤下作品')
+    expect(actionLabel('restore')).toBe('恢复作品')
+  })
+
+  it('能下架和能恢复的状态：自动隐藏未复核的两样都行，已拆除的都不行', () => {
+    const can = (state: 'live' | 'hidden' | 'removed', reviewed: boolean) => {
+      const wonder = { state, reviewed }
+      return [canTakedown(wonder), canRestore(wonder)]
+    }
+    expect(can('live', false)).toEqual([true, false])
+    expect(can('live', true)).toEqual([true, false])
+    expect(can('hidden', false)).toEqual([true, true])
+    expect(can('hidden', true)).toEqual([false, true])
+    expect(can('removed', false)).toEqual([false, false])
+    expect(can('removed', true)).toEqual([false, false])
   })
 })
 

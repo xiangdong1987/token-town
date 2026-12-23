@@ -62,6 +62,29 @@ export interface AdminAction {
 export type ActionRequest =
   | { type: 'freeze' | 'unfreeze'; playerId: number; reason: string }
   | { type: 'adjust'; playerId: number; amount: number; reason: string }
+  | { type: 'takedown' | 'restore'; wonderId: number; reason: string }
+
+export type WonderFilter = 'all' | 'reported' | 'hidden'
+
+export interface Wonder {
+  id: number
+  islandId: number
+  owner: { id: number; nickname: string }
+  title: string
+  description: string
+  model: string
+  pieces: number
+  cells: number
+  /** 举报过它的不同玩家数。 */
+  reports: number
+  state: 'live' | 'hidden' | 'removed'
+  hiddenReason: string | null
+  reviewed: boolean
+  createdAt: string
+  removedAt: string | null
+  /** 已拆除的奇观：效果图在这个时间删除。 */
+  purgeAfter: string | null
+}
 
 export class ApiError extends Error {
   constructor(
@@ -120,7 +143,26 @@ export const api = {
       `/actions${s ? `?${s}` : ''}`,
     )
   },
+  wonders: (filter: WonderFilter, before?: number) =>
+    request<{ wonders: Wonder[]; nextBefore: number | null }>(
+      'GET',
+      `/wonders?filter=${filter}${before ? `&before=${before}` : ''}`,
+    ),
   act: (body: ActionRequest, key: string) => request<AdminAction>('POST', '/actions', body, key),
+}
+
+/** 奇观拼好的效果图；图片删除后这个地址返回 404。 */
+export function wonderPreviewUrl(id: number): string {
+  return `${BASE}/wonders/${id}/preview.png`
+}
+
+/** 能下架：还在岛上且运营没下过架。被举报自动隐藏（未复核）的也算，下架即确认。 */
+export function canTakedown(w: Pick<Wonder, 'state' | 'reviewed'>): boolean {
+  return w.state === 'live' || (w.state === 'hidden' && !w.reviewed)
+}
+
+export function canRestore(w: Pick<Wonder, 'state'>): boolean {
+  return w.state === 'hidden'
 }
 
 /** 发起 GitHub 登录的地址（回调后回到 /admin/?auth=…）。 */
@@ -161,6 +203,7 @@ const ACTIONS: Record<string, string> = {
   unfreeze: '解冻',
   adjust: '调整单',
   takedown: '撤下作品',
+  restore: '恢复作品',
   set_param: '参数配置',
   award: '贡献奖励',
 }
