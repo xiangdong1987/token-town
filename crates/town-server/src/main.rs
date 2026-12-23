@@ -17,6 +17,8 @@
 //!
 //! GitHub 登录：同时设置 TOWN_GITHUB_CLIENT_ID 与 TOWN_GITHUB_CLIENT_SECRET 才启用；
 //! 回调地址为 `<TOWN_PUBLIC_URL>/auth/github/callback`。
+//! 设置 TOWN_OPEN_SIGNUP=1 后可以不要邀请码、直接用 GitHub 入驻（TOWN_SIGNUP_DAILY_LIMIT 默认 20、
+//! TOWN_SIGNUP_MIN_GITHUB_DAYS 默认 30）。
 
 use std::path::PathBuf;
 
@@ -40,6 +42,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let base = base.trim_end_matches('/');
     state.public_url = base.to_owned();
     state.github = town_server::GithubConfig::from_env(base);
+    state.open_signup = town_server::OpenSignup::from_env();
+    if let Some(o) = state.open_signup {
+        if state.github.is_some() {
+            eprintln!(
+                "已开放 GitHub 注册：每天最多 {} 人，GitHub 账号至少注册 {} 天",
+                o.daily_limit, o.min_github_days
+            );
+        } else {
+            eprintln!("TOWN_OPEN_SIGNUP=1 但没有配置 GitHub 登录，开放注册不生效");
+        }
+    }
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("invite") {

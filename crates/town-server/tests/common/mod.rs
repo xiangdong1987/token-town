@@ -72,6 +72,17 @@ pub async fn setup_with(github: Option<town_server::GithubConfig>) -> Env {
     setup_full(github, None).await
 }
 
+/// 启用假 GitHub 并按 `signup` 设置开放注册。
+pub async fn setup_signup(github: &FakeGithub, signup: Option<town_server::OpenSignup>) -> Env {
+    let db_url = create_db().await;
+    let pool = town_server::connect(&db_url).await.unwrap();
+    let mut state = town_server::prepare(pool.clone(), 20261218).await.unwrap();
+    state.github = Some(github.config());
+    state.open_signup = signup;
+    let app = town_server::app(state, None);
+    Env { db_url, pool, app }
+}
+
 /// 新建临时库并启动服务，对外地址设为 `public_url`。
 pub async fn setup_public(public_url: &str) -> Env {
     setup_full(None, Some(public_url)).await
@@ -597,7 +608,12 @@ struct FakeState {
     exchanges: usize,
     /// 公开资料 `GET /users/{login}`：login → id。
     profiles: std::collections::HashMap<String, i64>,
+    /// `GET /user` 返回的 created_at：login → 值（None 表示不返回这个字段）。没登记的用默认的老账号时间。
+    created: std::collections::HashMap<String, Option<String>>,
 }
+
+/// 假 GitHub 用户默认的注册时间：足够老，不受开放注册的年龄限制。
+pub const FAKE_CREATED_AT: &str = "2015-01-01T00:00:00Z";
 
 /// 本地假 GitHub：`POST /login/oauth/access_token` 按授权码返回令牌或错误，`GET /user` 按令牌返回用户。
 #[derive(Clone)]
@@ -655,7 +671,15 @@ impl FakeGithub {
                 .unwrap_or_default();
             assert!(headers.contains_key("user-agent"));
             match s.tokens.get(token) {
-                Some((id, login)) => axum::Json(json!({"id": id, "login": login})).into_response(),
+                Some((id, login)) => {
+                    let mut body = json!({"id": id, "login": login});
+                    match s.created.get(login) {
+                        Some(Some(v)) => body["created_at"] = json!(v),
+                        Some(None) => {}
+                        None => body["created_at"] = json!(FAKE_CREATED_AT),
+                    }
+                    axum::Json(body).into_response()
+                }
                 None => (
                     StatusCode::UNAUTHORIZED,
                     axum::Json(json!({"message": "Bad credentials"})),
@@ -713,6 +737,15 @@ impl FakeGithub {
             .unwrap()
             .profiles
             .insert(login.to_owned(), id);
+    }
+
+    /// 设定某个用户 `GET /user` 返回的 created_at；None 表示不返回这个字段。
+    pub fn created_at(&self, login: &str, value: Option<&str>) {
+        self.state
+            .lock()
+            .unwrap()
+            .created
+            .insert(login.to_owned(), value.map(str::to_owned));
     }
 
     pub fn fail_exchange(&self, fail: bool) {

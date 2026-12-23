@@ -100,20 +100,22 @@ pub async fn redeem_in(
     .fetch_optional(&mut *conn)
     .await?;
     let invite_id = invite.ok_or_else(invite_invalid)?;
-    let player_id: i64 =
-        sqlx::query_scalar("INSERT INTO players (nickname) VALUES ($1) RETURNING id")
-            .bind(&nickname)
-            .fetch_one(&mut *conn)
-            .await?;
+    let player = create_player_in(&mut *conn, nickname).await?;
     sqlx::query("UPDATE invites SET redeemed_by = $1 WHERE id = $2")
-        .bind(player_id)
+        .bind(player.id)
         .bind(invite_id)
         .execute(&mut *conn)
         .await?;
-    Ok(Player {
-        id: player_id,
-        nickname,
-    })
+    Ok(player)
+}
+
+/// 在调用方事务里建玩家（昵称须已经过 [`clean_nickname`]）。邀请码入驻与开放注册共用。
+pub async fn create_player_in(conn: &mut PgConnection, nickname: String) -> ApiResult<Player> {
+    let id: i64 = sqlx::query_scalar("INSERT INTO players (nickname) VALUES ($1) RETURNING id")
+        .bind(&nickname)
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(Player { id, nickname })
 }
 
 /// 只检查邀请码当前是否可用，不消耗。用于 GitHub 入驻发起前提早报错。

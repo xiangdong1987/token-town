@@ -1,5 +1,5 @@
 //! GitHub OAuth 网页流程：`/auth/github/start` 发起（302 到 GitHub 授权页），
-//! `/auth/github/callback` 回调（换令牌、读用户，再按意图登录 / 绑定 / 入驻，或给运营签发后台登录票）。
+//! `/auth/github/callback` 回调（换令牌、读用户，再按意图登录 / 绑定 / 入驻 / 开放注册，或给运营签发后台登录票）。
 //!
 //! - state 随机 32 字节，只把摘要和意图放进短期 cookie `town_oauth`（10 分钟、HttpOnly、
 //!   SameSite=Lax、Path=/auth/github）；回调里无论成败都删除这个 cookie，并在库里记下用过的
@@ -49,6 +49,8 @@ enum Intent {
     Login,
     Bind,
     Join,
+    /// 开放注册：不要邀请码，受 GitHub 账号年龄与每日名额限制（见 [`crate::OpenSignup`]）。
+    Signup,
     /// 运营后台：只签发一张登录票，还要验证码才能换成后台会话（见 `admin::auth`）。
     Admin,
 }
@@ -59,6 +61,7 @@ impl Intent {
             "login" => Some(Intent::Login),
             "bind" => Some(Intent::Bind),
             "join" => Some(Intent::Join),
+            "signup" => Some(Intent::Signup),
             "admin" => Some(Intent::Admin),
             _ => None,
         }
@@ -69,6 +72,7 @@ impl Intent {
             Intent::Login => "login",
             Intent::Bind => "bind",
             Intent::Join => "join",
+            Intent::Signup => "signup",
             Intent::Admin => "admin",
         }
     }
@@ -152,6 +156,11 @@ impl Pending {
                 Intent::Login => pending.player_id.is_none() && pending.code.is_none(),
                 Intent::Bind => pending.player_id.is_some() && pending.code.is_none(),
                 Intent::Join => pending.player_id.is_none() && pending.code.is_some(),
+                Intent::Signup => {
+                    pending.player_id.is_none()
+                        && pending.code.is_none()
+                        && pending.nickname.is_some()
+                }
                 Intent::Admin => pending.player_id.is_none() && pending.code.is_none(),
             };
         consistent.then_some(pending)
@@ -228,7 +237,7 @@ pub struct StartQuery {
     return_to: Option<String>,
 }
 
-/// `GET /auth/github/start?intent=login|bind|join|admin[&code&nickname][&return_to]`。未启用 GitHub 时 404。
+/// `GET /auth/github/start?intent=login|bind|join|signup|admin[&code&nickname][&return_to]`。未启用 GitHub 时 404。
 pub async fn start(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -262,11 +271,10 @@ async fn begin(
     jar: &CookieJar,
     q: StartQuery,
 ) -> ApiResult<Begin> {
-    let intent = q
-        .intent
-        .as_deref()
-        .and_then(Intent::parse)
-        .ok_or_else(|| ApiError::bad_request("intent 只能是 login、bind、join 或 admin"))?;
+    let intent =
+        q.intent.as_deref().and_then(Intent::parse).ok_or_else(|| {
+            ApiError::bad_request("intent 只能是 login、bind、join、signup 或 admin")
+        })?;
     let mut pending = Pending {
         state_hash: Vec::new(),
         intent,
@@ -297,6 +305,16 @@ async fn begin(
                 return redirect_on_client_error(e, &home).map(Begin::Back);
             }
             pending.code = Some(code);
+            pending.nickname = Some(nickname);
+        }
+        Intent::Signup => {
+            if state.open_signup.is_none() {
+                return Ok(Begin::Back(with_auth("/", "SIGNUP_CLOSED")));
+            }
+            let nickname = match auth::clean_nickname(q.nickname.as_deref().unwrap_or_default()) {
+                Ok(n) => n,
+                Err(e) => return redirect_on_client_error(e, "/").map(Begin::Back),
+            };
             pending.nickname = Some(nickname);
         }
         Intent::Admin => {}
@@ -393,6 +411,7 @@ async fn finish(
             None => "/".to_owned(),
         },
         Intent::Join => join_path(pending.code.as_deref().unwrap_or_default()),
+        Intent::Signup => "/".to_owned(),
         Intent::Admin => ADMIN_HOME.to_owned(),
     };
     let back = |result: &str| Ok((None, with_auth(&home, result)));
@@ -420,6 +439,7 @@ async fn finish(
             Ok((None, bind(state, player_id, &user, &home).await?))
         }
         Intent::Join => join(state, &pending, &user, &home).await,
+        Intent::Signup => signup(state, &pending, &user).await,
         Intent::Admin => admin_ticket(state, &user).await,
     }
 }
@@ -521,10 +541,19 @@ async fn join(
     if let Err(e) = accounts::bind(&mut tx, player.id, GITHUB, &user.subject(), &user.login).await {
         return back(redirect_on_client_error(e, home));
     }
+    settle_and_sign_in(tx, state, &player).await
+}
+
+/// 入驻的后半段（邀请码入驻与开放注册共用）：settle 建岛、签发会话、提交事务，跳到自己的岛。
+async fn settle_and_sign_in(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    state: &AppState,
+    player: &auth::Player,
+) -> ApiResult<Outcome> {
     let (settled, changed) = commands::run(
         &mut tx,
         state,
-        &player,
+        player,
         JOIN_SETTLE_KEY,
         json!({ "type": "settle" }),
     )
@@ -539,6 +568,94 @@ async fn join(
     Ok((Some(cookie), with_auth(&target, "github_join_ok")))
 }
 
+/// GitHub 给的注册时间，形如 `2011-01-25T18:44:36Z`，且是真实存在的日期时间（数据库转换时不会出错）。
+fn valid_github_time(t: &str) -> bool {
+    let b = t.as_bytes();
+    let shape = b.len() == 20
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'T',
+            13 | 16 => *c == b':',
+            19 => *c == b'Z',
+            _ => c.is_ascii_digit(),
+        });
+    if !shape {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| t[r].parse::<u32>().unwrap_or(u32::MAX);
+    let (year, month, day) = (num(0..4), num(5..7), num(8..10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    year >= 1970
+        && (1..=days_in_month).contains(&day)
+        && num(11..13) < 24
+        && num(14..16) < 60
+        && num(17..19) < 60
+}
+
+/// 开放注册。已绑定的 GitHub 直接登录；否则检查开关、GitHub 账号年龄与当日名额，在一个事务里
+/// 建玩家、写绑定、记 `open_signups`、入驻并签发会话。任一步失败整体回滚。
+async fn signup(state: &AppState, pending: &Pending, user: &GithubUser) -> ApiResult<Outcome> {
+    const HOME: &str = "/";
+    let back = |code: &str| Ok((None, with_auth(HOME, code)));
+    if accounts::find_player(&state.pool, GITHUB, &user.subject())
+        .await?
+        .is_some()
+    {
+        return login(state, user, None).await;
+    }
+    let Some(limits) = state.open_signup else {
+        return back("SIGNUP_CLOSED");
+    };
+    let nickname = match auth::clean_nickname(pending.nickname.as_deref().unwrap_or_default()) {
+        Ok(n) => n,
+        Err(e) => return redirect_on_client_error(e, HOME).map(|l| (None, l)),
+    };
+    // 没给注册时间或格式不对，一律当作太新。
+    let Some(created) = user.created_at.as_deref().filter(|t| valid_github_time(t)) else {
+        return back("GITHUB_TOO_NEW");
+    };
+    let mut tx = state.pool.begin().await?;
+    let old_enough: bool =
+        sqlx::query_scalar("SELECT $1::timestamptz <= now() - make_interval(days => $2)")
+            .bind(created)
+            .bind(limits.min_github_days.clamp(0, i32::MAX as i64) as i32)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !old_enough {
+        return back("GITHUB_TOO_NEW");
+    }
+    // 名额计数串行化：同一时刻只有一个开放注册在数名额。
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('town_open_signup'))")
+        .execute(&mut *tx)
+        .await?;
+    let today: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM open_signups
+         WHERE created_at >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if today >= limits.daily_limit {
+        return back("SIGNUP_FULL");
+    }
+    let player = auth::create_player_in(&mut tx, nickname).await?;
+    if let Err(e) = accounts::bind(&mut tx, player.id, GITHUB, &user.subject(), &user.login).await {
+        return redirect_on_client_error(e, HOME).map(|l| (None, l));
+    }
+    sqlx::query("INSERT INTO open_signups (player_id, github_id) VALUES ($1, $2)")
+        .bind(player.id)
+        .bind(i64::try_from(user.id).unwrap_or(-1))
+        .execute(&mut *tx)
+        .await?;
+    settle_and_sign_in(tx, state, &player).await
+}
+
 // ---------- 对 GitHub 的 HTTP 请求 ----------
 
 /// GitHub 用户：数字 id 不可变，作为绑定的 subject；login 只用于展示。
@@ -546,6 +663,9 @@ async fn join(
 struct GithubUser {
     id: u64,
     login: String,
+    /// GitHub 账号的注册时间，开放注册用来判断账号年龄。
+    #[serde(default)]
+    created_at: Option<String>,
 }
 
 impl GithubUser {
@@ -686,7 +806,7 @@ mod tests {
             expires_at: 1_000,
             player_id: (intent == Intent::Bind).then_some(7),
             code: (intent == Intent::Join).then(|| "abc123".to_owned()),
-            nickname: (intent == Intent::Join).then(|| "阿木.x".to_owned()),
+            nickname: matches!(intent, Intent::Join | Intent::Signup).then(|| "阿木.x".to_owned()),
             return_to: None,
         }
     }
@@ -735,6 +855,45 @@ mod tests {
     }
 
     #[test]
+    fn signup_intent_needs_nickname_and_nothing_else() {
+        assert!(Pending::decode(&sample(Intent::Signup).encode()).is_some());
+        let mut no_name = sample(Intent::Signup);
+        no_name.nickname = None;
+        assert!(Pending::decode(&no_name.encode()).is_none());
+        let mut with_code = sample(Intent::Signup);
+        with_code.code = Some("abc".to_owned());
+        assert!(Pending::decode(&with_code.encode()).is_none());
+    }
+
+    #[test]
+    fn github_time_format() {
+        assert!(valid_github_time("2011-01-25T18:44:36Z"));
+        assert!(valid_github_time("2012-02-29T23:59:59Z"));
+        for bad in [
+            "2011-02-30T00:00:00Z",
+            "2011-02-29T00:00:00Z",
+            "2011-13-01T00:00:00Z",
+            "2011-00-10T00:00:00Z",
+            "2011-04-31T00:00:00Z",
+            "0000-01-01T00:00:00Z",
+            "2011-01-25T24:00:00Z",
+            "2011-01-25T18:60:00Z",
+            "2011-01-25T18:44:60Z",
+        ] {
+            assert!(!valid_github_time(bad), "{bad}");
+        }
+        for bad in [
+            "",
+            "yesterday",
+            "2011-01-25",
+            "2011-01-25T18:44:36+08:00",
+            "2011-01-25 18:44:36Z",
+        ] {
+            assert!(!valid_github_time(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn admin_intent_carries_nothing_else() {
         let p = sample(Intent::Admin);
         assert_eq!(Pending::decode(&p.encode()).unwrap().intent, Intent::Admin);
@@ -751,7 +910,13 @@ mod tests {
 
     #[test]
     fn pending_cookie_round_trips_without_plain_state() {
-        for intent in [Intent::Login, Intent::Bind, Intent::Join, Intent::Admin] {
+        for intent in [
+            Intent::Login,
+            Intent::Bind,
+            Intent::Join,
+            Intent::Signup,
+            Intent::Admin,
+        ] {
             let p = sample(intent);
             let raw = p.encode();
             assert!(!raw.contains("s3cret-state"), "{raw}");
