@@ -1,5 +1,5 @@
 // 岛上奇观（占多格的作品）在网页上的数据与占格。纯函数，不依赖 Phaser。
-import { type Island, type Wonder, type WonderCell, wonderAtlasUrl } from './api'
+import { type Island, type Proposal, type Wonder, type WonderCell, wonderAtlasUrl } from './api'
 
 /** 地图要画的一件奇观；ghost 是待确认提案的半透明预览，不占格。 */
 export interface SceneWonder {
@@ -32,6 +32,17 @@ export function builtWonders(island: Pick<Island, 'wonders'>): SceneWonder[] {
   return (island.wonders ?? []).map(({ id, pieces, pieceHeight, cells, state }) => ({
     key: `wonder-${id}`, pieces, pieceHeight, cells, state, ghost: false, atlas: wonderAtlasUrl(id),
   }))
+}
+
+/** 这座岛上待确认的奇观提案，画成半透明预览；按提案号排序，列表顺序变了图层也不重建。 */
+export function ghostWonders(pending: Proposal[], islandId: number | null): SceneWonder[] {
+  return pending
+    .filter((p): p is Extract<Proposal, { kind: 'wonder' }> => p.kind === 'wonder' && p.payload.islandId === islandId)
+    .sort((a, b) => a.id - b.id)
+    .map(({ id, payload: { pieces, pieceHeight, cells, content } }) => ({
+      key: `wonder-ghost-${id}`, pieces, pieceHeight, cells, state: 'live', ghost: true,
+      atlas: `data:image/png;base64,${content}`,
+    }))
 }
 
 /** 内容没变时字符串不变：岛页每秒刷新一次，图层据此决定要不要重建。 */

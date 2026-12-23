@@ -166,6 +166,71 @@ describe('proposal 展示', () => {
   })
 })
 
+const wonder = (over: { model?: string; replacesTitle?: string | null } = {}): Proposal => ({
+  ...base,
+  id: 5,
+  kind: 'wonder',
+  payload: {
+    kind: 'wonder',
+    islandId: 7,
+    title: '长城',
+    description: '',
+    model: over.model ?? '',
+    pieces: 6,
+    pieceHeight: 64,
+    content: 'iVBORw0KGgo=',
+    cells: [[1, 2, 0]],
+  },
+  preview: { cells: 41, pieces: 6, bytes: 900, replacesTitle: over.replacesTitle ?? null },
+})
+
+describe('奇观提案', () => {
+  it('wonder proposal title and lines', () => {
+    const full = wonder({ model: '<b>某模型</b>', replacesTitle: '灯塔' })
+    expect(proposalTitle(full)).toBe('奇观《长城》')
+    expect(proposalLines(full)).toEqual([
+      { text: '6 种块 · 占 41 格', cost: null },
+      { text: '免费', cost: null },
+      { text: 'AI 自报：<b>某模型</b>', cost: null },
+      { text: '替换《灯塔》', cost: null },
+    ])
+    expect(proposalLines(wonder()).map((l) => l.text)).toEqual(['6 种块 · 占 41 格', '免费'])
+  })
+
+  it('proposalTotal is 0 for a wonder', () => {
+    expect(proposalTotal(wonder())).toBe(0)
+    expect(proposalBalanceAfter(wonder(), 12)).toBe(12)
+  })
+
+  it('proposalErrorText covers the four wonder codes', () => {
+    const codes = ['OCCUPIED', 'WONDER_LIMIT', 'WONDERS_CLOSED', 'INVALID_WONDER']
+    expect(codes.map((c) => proposalErrorText(c, 'server'))).toEqual([
+      '有格子已经被占了，请让 AI 重新提交',
+      '这座岛已经有 5 件奇观，先拆掉一件',
+      '奇观暂时没有开放',
+      '图片不合规，请让 AI 用 validate_wonder 自查后重新提交',
+    ])
+    setLocale('en', false)
+    try {
+      expect(codes.map((c) => proposalErrorText(c, 'server'))).toEqual([
+        'Some tiles are already taken. Ask the AI to submit again.',
+        'This island already has 5 wonders. Remove one first.',
+        "Wonders aren't open yet.",
+        "The image doesn't meet the rules. Ask the AI to check it with validate_wonder and submit again.",
+      ])
+      expect(proposalTitle(wonder())).toBe('Wonder "长城"')
+      expect(proposalLines(wonder({ model: 'M', replacesTitle: '灯塔' })).map((l) => l.text)).toEqual([
+        'Piece types: 6 · Tiles: 41',
+        'Free',
+        'Model reported by the AI: M',
+        'Replaces "灯塔"',
+      ])
+    } finally {
+      setLocale('zh', false)
+    }
+  })
+})
+
 describe('countdown', () => {
   const at = Date.parse('2026-12-19T10:00:00Z')
   it('显示 m:ss，向上取整', () => {

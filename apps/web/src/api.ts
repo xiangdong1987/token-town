@@ -277,6 +277,28 @@ export interface ArtifactProposalPayload {
   content: string
 }
 
+/** 奇观提案的预览：占格数、块数、图集字节数、将被替换的旧标题（不替换为 null）。 */
+export interface WonderProposalPreview {
+  cells: number
+  pieces: number
+  bytes: number
+  replacesTitle: string | null
+}
+
+/** content 是图集 PNG 的纯 base64。 */
+export interface WonderProposalPayload {
+  kind: 'wonder'
+  islandId: number
+  title: string
+  description: string
+  model: string
+  pieces: number
+  pieceHeight: number
+  content: string
+  cells: WonderCell[]
+  replaces?: number | null
+}
+
 interface ProposalBase {
   id: number
   status: ProposalStatus
@@ -305,6 +327,7 @@ export type Proposal = ProposalBase &
         preview: RedesignProposalPreview
       }
     | { kind: 'artifact'; payload: ArtifactProposalPayload; preview: ArtifactProposalPreview }
+    | { kind: 'wonder'; payload: WonderProposalPayload; preview: WonderProposalPreview }
   )
 
 export class ApiError extends Error {

@@ -115,11 +115,18 @@ async function reject() {
     </template>
 
     <button v-if="targetIsland !== islandId" class="link" @click="emit('visit', targetIsland)">
-      {{ proposal.kind === 'buy' ? t('proposals.visitShop') : proposal.kind === 'apply' ? t('proposals.backPreview') : t('proposals.backHome') }}
+      {{
+        proposal.kind === 'buy'
+          ? t('proposals.visitShop')
+          : proposal.kind === 'apply' || proposal.kind === 'wonder'
+            ? t('proposals.backPreview')
+            : t('proposals.backHome')
+      }}
     </button>
     <p v-else-if="proposal.kind === 'apply' && proposal.payload.actions.some((a) => a.type === 'build')" class="muted">
       {{ t('proposals.previewHint') }}
     </p>
+    <p v-else-if="proposal.kind === 'wonder' && canWrite" class="muted">{{ t('proposals.wonderPreviewHint') }}</p>
 
     <div v-if="canWrite" class="actions">
       <button v-if="proposal.kind !== 'artifact'" class="btn" :disabled="busy || done || !left" data-testid="proposal-confirm" @click="confirm">

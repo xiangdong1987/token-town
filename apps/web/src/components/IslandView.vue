@@ -33,7 +33,7 @@ import type { AuthNotice } from '../auth'
 import AccountPanel from './AccountPanel.vue'
 import DesignPanel from './DesignPanel.vue'
 import { previewDesign } from '../design'
-import { builtWonders } from '../wonders'
+import { builtWonders, ghostWonders } from '../wonders'
 import EconomyPanel from './EconomyPanel.vue'
 import { useEconomy } from '../economy'
 import AgentPanel from './AgentPanel.vue'
@@ -428,9 +428,14 @@ watch(cardDraft, (d) => {
 /** 展位所在的工作室（按 y、x 升序第一栋）。 */
 const studioSite = computed(() => (island.value ? exhibitSite(island.value.buildings) : null))
 
-/** 打开「AI 提的方案」面板时，本岛建造提案的建筑在地图上半透明预览。 */
+/** 打开「AI 提的方案」面板时，本岛提案要建的建筑和奇观在地图上半透明预览。 */
+const previewing = computed(() => drawerOpen.value && panel.value === 'ai')
 const proposalPreview = computed<Building[]>(() =>
-  drawerOpen.value && panel.value === 'ai' ? proposalBuildings(pending.value, island.value?.id ?? null) : [],
+  previewing.value ? proposalBuildings(pending.value, island.value?.id ?? null) : [],
+)
+/** 奇观不走 draft（那会让居民重新出生）；回放里不画。 */
+const wonderPreview = computed(() =>
+  previewing.value && !replaying.value ? ghostWonders(pending.value, island.value?.id ?? null) : [],
 )
 
 const errorTile = computed(() => {
@@ -453,7 +458,7 @@ const sceneView = computed(() => {
     npcSaleSeq: replaying.value ? 0 : events.value.reduce((seq, e) => e.payload.type === 'npc_sale' ? e.seq : seq, 0),
     inStock: (view.value?.shop?.listing?.stock ?? 0) > 0,
     ...design,
-    wonders: view.value ? builtWonders(view.value) : [],
+    wonders: view.value ? [...builtWonders(view.value), ...wonderPreview.value] : [],
     // 作品牌：回放中不显示；跟随（改造预览中的）当前展位
     artifacts: artifactSigns({
       buildings: design.buildings,

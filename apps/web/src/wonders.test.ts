@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { Island, Wonder } from './api'
+import type { Island, Proposal, Wonder } from './api'
 import {
-  blockedTiles, builtWonders, pieceOriginY, pieceSprites, texturesToDrop, usesPlaceholder, wonderAt,
+  blockedTiles, builtWonders, ghostWonders, pieceOriginY, pieceSprites, texturesToDrop, usesPlaceholder, wonderAt,
   wonderLayoutKey, wonderTiles,
 } from './wonders'
 
@@ -49,6 +49,30 @@ describe('奇观数据', () => {
     expect(key(1, wonder({ cells: [[1, 2, 0], [3, 2, 1]] }))).not.toBe(before)
     expect(key(1, wonder({ state: 'hidden' }))).not.toBe(before)
     expect(key(2, wonder())).not.toBe(before)
+  })
+
+  it("ghostWonders keeps only this island's pending wonder proposals", () => {
+    const proposal = (id: number, islandId: number) =>
+      ({
+        id,
+        kind: 'wonder',
+        payload: {
+          kind: 'wonder', islandId, title: '长城', description: '', model: '', pieces: 2, pieceHeight: 64,
+          content: 'QUJD', cells: [[1, 2, 0], [2, 2, 1]],
+        },
+      }) as Proposal
+    const note = { id: 3, kind: 'note', payload: { kind: 'note', islandId: 1, aboutSeq: 1, text: '' } } as Proposal
+    const pending = [proposal(9, 1), note, proposal(4, 2), proposal(5, 1)]
+    const ghosts = ghostWonders(pending, 1)
+    expect(ghosts.map((w) => w.key)).toEqual(['wonder-ghost-5', 'wonder-ghost-9'])
+    expect(ghosts[0]).toEqual({
+      key: 'wonder-ghost-5', pieces: 2, pieceHeight: 64, cells: [[1, 2, 0], [2, 2, 1]],
+      state: 'live', ghost: true, atlas: 'data:image/png;base64,QUJD',
+    })
+    // 岛页每秒重算一次：列表顺序变了，图层的键也不能变
+    expect(wonderLayoutKey(1, ghostWonders([...pending].reverse(), 1))).toBe(wonderLayoutKey(1, ghosts))
+    expect(blockedTiles(ghosts)).toEqual([])
+    expect(ghostWonders(pending, null)).toEqual([])
   })
 
   it('pieceOriginY 让 (16, pieceHeight - 8) 对准格中心', () => {
