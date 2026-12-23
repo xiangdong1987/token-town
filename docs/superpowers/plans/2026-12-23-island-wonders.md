@@ -64,6 +64,8 @@ impl WonderReport {
 pub fn validate_wonder(png: &[u8], pieces: u32, piece_height: u32, cells: &[Cell]) -> WonderReport;
 /// 校验通过后返回服务器自己重新编码的 PNG（8 位 RGBA，无任何附加数据块）。
 pub fn clean_atlas(png: &[u8], pieces: u32, piece_height: u32, cells: &[Cell]) -> Result<Vec<u8>, WonderReport>;
+/// 解码图集（Task 2 的效果图也用它）：只接受 8 位 RGBA、非动画，声称尺寸宽超过 768 或高超过 96 时拒绝。
+pub(crate) fn decode_atlas(png: &[u8]) -> Result<Image, String>;
 ```
 
 规则名和顺序固定为 `file_size`、`decode`、`canvas`、`alpha`、`palette`、`coverage`、`corners`、`cells`，内容照规格 §5 的表。前三条任一失败即返回，后面的不跑。`decode` 在解码前看声称的尺寸，宽超过 768 或高超过 96 直接失败。
@@ -90,7 +92,7 @@ pub fn clean_atlas(png: &[u8], pieces: u32, piece_height: u32, cells: &[Cell]) -
 - Modify: `crates/town-assets/src/lib.rs`
 
 **Interfaces:**
-- Consumes: Task 1 的 `Cell`、解码函数；`preview.rs` 里的草地颜色常量 `GRASS_A`、`GRASS_B`、`BACKDROP`（改成 `pub(crate)`）。
+- Consumes: Task 1 的 `Cell`、`decode_atlas`；`preview.rs` 里的草地颜色常量 `GRASS_A`、`GRASS_B`、`BACKDROP`（改成 `pub(crate)`）。
 - Produces: `pub fn render_wonder(png: &[u8], pieces: u32, piece_height: u32, cells: &[Cell]) -> Option<Vec<u8>>`。图集不能解码或画布不符时返回 `None`。
 
 画法：格 (列, 行) 的中心在 ((列 − 行) × 16, (列 + 行) × 8)；每个被占的格先画一块 32 × 16 的草地菱形；块按「列 + 行」从小到大、相同时按列从小到大叠上去，块的 (16, `piece_height` − 8) 对准格中心；四周留 8 像素边；整张图按整数倍最近邻放大，倍数取「最长边不超过 1024」的最大值，最多 4 倍。
@@ -229,6 +231,7 @@ pub async fn preview(conn: &mut PgConnection, world_id: i64, player: &Player, dr
 - 文字不合规沿用现有的 `INVALID_TEXT`。开关关闭返回 403 `WONDERS_CLOSED`。岛不是自己的沿用 `ApiError::not_owner()`。账号被冻结沿用 `ensure_not_frozen`。
 - 提案格式错误的提示照 `ARTIFACT_FORMAT_HINT` 的做法另写一条固定文字，不回显内容。
 - 四处清正文的地方（`strip_content`、`set_status`、`revoke_connection`、`purge_drafts`）都把 `kind = 'artifact'` 扩成两种。
+- `Body::command()` 是穷尽匹配，本任务就要给奇观加上分支：返回 `{"type":"place_wonder","islandId","title","description","model","pieces","pieceHeight","content","cells","replaces"}`。执行这条命令的代码在 Task 5，所以本任务结束时确认一个奇观提案还会失败，本任务的测试不做确认。
 - `load_island` 读 `SELECT id, cells FROM wonders WHERE island_id = $1 AND removed_at IS NULL ORDER BY id` 填进 `state.wonders`。
 
 - [ ] **Step 1: 写失败的测试**（`tests/wonders.rs`，每个测试 `#[ignore = "需要 PostgreSQL"]`，辅助函数照 `tests/artifacts.rs` 的 `token`、`propose`、`propose_ok`、`confirm`；另写 `fn atlas_b64(pieces: u32, h: u32) -> String` 生成一张合规图集，`fn wonder(island: &Value, cells: Value) -> Value` 生成提案体）
@@ -247,7 +250,7 @@ pub async fn preview(conn: &mut PgConnection, world_id: i64, player: &Player, dr
 ### Task 5: 服务端：确认建成与读取
 
 **Files:**
-- Modify: `crates/town-server/src/commands/wonder.rs`（加 `place`）、`crates/town-server/src/commands.rs`（`Command::PlaceWonder`、`run` 里的分派）、`crates/town-server/src/proposals.rs`（`Body::command()` 的奇观分支）、`crates/town-server/src/wonders.rs`（读取函数、图集接口）、`crates/town-server/src/api.rs`（路由、`island_json` 加 `wonders`、`atSeq` 分支、岛史接口带标题）、`crates/town-server/tests/wonders.rs`
+- Modify: `crates/town-server/src/commands/wonder.rs`（加 `place`）、`crates/town-server/src/commands.rs`（`Command::PlaceWonder`、`run` 里的分派）、`crates/town-server/src/wonders.rs`（读取函数、图集接口）、`crates/town-server/src/api.rs`（路由、`island_json` 加 `wonders`、`atSeq` 分支、岛史接口带标题）、`crates/town-server/tests/wonders.rs`
 
 **Interfaces:**
 - Consumes: Task 4 的 `Draft`、`sanitize`、表结构；Task 3 的规则。
@@ -390,7 +393,7 @@ export interface SceneView { /* … */ wonders?: SceneWonder[] }
 
 要点：
 - 占格只算已建成的奇观（`ghost` 为假）的格子。下面每一处都要把它们当成被占：`Walks` 的 `blocked`、`placeResidents` 的 `occupied`、`ResidentLayer` 的 `layout` 键、`IslandScene.occupied()`、`SceneryLayer.sync`、`GroundWeatherLayer.sync`、`previewDesign`（`move` 的目标格和 `river`）。`Walks` 构造函数和 `placeResidents` 各加一个末位参数 `blocked: { x: number; y: number }[] = []`。
-- `iso.ts`：`ORIGIN_Y` 从 16 改成 64，`WORLD_H` 改成 `MAP_SIZE * TILE_H + 96`。
+- `iso.ts`：`ORIGIN_Y` 从 16 改成 80（格 (0,0) 的中心在 `ORIGIN_Y + 8`，96 高的块从中心往上占 88 像素），`WORLD_H` 改成 `MAP_SIZE * TILE_H + 96`。
 - 现在 `VersionTracker.accept` 只认更高的版本号。改成：版本号等于当前版本的 `island` 通知也要重新读岛，更低的照旧忽略。（举报触发的自动隐藏和运营下架都不改变版本号。）
 - `IslandView.vue` 和 `GuestView.vue` 的 `sceneView` 带上 `wonders: builtWonders(view)`。
 
