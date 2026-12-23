@@ -18,6 +18,8 @@ const props = defineProps<{
   islandId: number | null
   /** 本服是否启用 GitHub 登录。 */
   github: boolean
+  /** 可以不要邀请码、直接用 GitHub 入驻。 */
+  openSignup: boolean
   flash: AuthNotice | null
 }>()
 const emit = defineEmits<{ navigate: [islandId: number] }>()
@@ -30,6 +32,8 @@ const worldOpen = ref(false)
 const drawerOpen = ref(!window.matchMedia('(max-width: 860px)').matches)
 const inviteOpen = ref(false)
 const invite = ref('')
+const signupOpen = ref(false)
+const nickname = ref('')
 
 let gen = 0
 async function load() {
@@ -83,6 +87,10 @@ const listing = computed(() => island.value?.shop?.listing ?? null)
 function navigate(id: number) {
   emit('navigate', id)
 }
+function signup() {
+  const name = nickname.value.trim()
+  if (name) location.assign(githubStartUrl('signup', { nickname: name }))
+}
 function useInvite() {
   const code = invite.value.trim()
   if (code) location.assign(`/join?code=${encodeURIComponent(code)}`)
@@ -93,8 +101,13 @@ function useInvite() {
   <main v-if="empty" class="center">
     <div class="pixel-box card">
       <h1>Token Town</h1>
-      <p>{{ t('world.noIslands') }} {{ t('app.inviteOnly') }}</p>
-      <a v-if="github" class="btn" :href="githubLogin" data-testid="login-github">{{ t('app.loginGithub') }}</a>
+      <p>{{ t('world.noIslands') }} {{ openSignup ? '' : t('app.inviteOnly') }}</p>
+      <p v-if="flash" :class="flash.ok ? 'notice' : 'error'" role="status">{{ flash.text }}</p>
+      <form v-if="openSignup" class="invite" data-testid="signup-github" @submit.prevent="signup">
+        <input v-model="nickname" maxlength="16" :placeholder="t('auth.nickname')" :aria-label="t('auth.nickname')" required />
+        <button class="btn" :disabled="!nickname.trim()">{{ t('auth.joinGithub') }}</button>
+      </form>
+      <a v-if="github" class="btn" :class="{ ghost: openSignup }" :href="githubLogin" data-testid="login-github">{{ t('app.loginGithub') }}</a>
     </div>
   </main>
   <div v-else class="game" data-testid="guest-view">
@@ -116,9 +129,20 @@ function useInvite() {
         </div>
         <div class="banner-actions">
           <a v-if="github" class="btn" :href="githubLogin" data-testid="login-github">{{ t('app.loginGithub') }}</a>
-          <button class="btn ghost" :class="{ on: inviteOpen }" @click="inviteOpen = !inviteOpen">{{ t('world.haveInvite') }}</button>
+          <button
+            v-if="openSignup"
+            class="btn ghost"
+            :class="{ on: signupOpen }"
+            data-testid="open-signup"
+            @click="(signupOpen = !signupOpen), (inviteOpen = false)"
+          >{{ t('auth.joinGithub') }}</button>
+          <button class="btn ghost" :class="{ on: inviteOpen }" @click="(inviteOpen = !inviteOpen), (signupOpen = false)">{{ t('world.haveInvite') }}</button>
           <LocaleSwitch />
         </div>
+        <form v-if="signupOpen" class="invite" data-testid="signup-github" @submit.prevent="signup">
+          <input v-model="nickname" maxlength="16" :placeholder="t('auth.nickname')" :aria-label="t('auth.nickname')" required />
+          <button class="btn" :disabled="!nickname.trim()">{{ t('auth.joinGithub') }}</button>
+        </form>
         <form v-if="inviteOpen" class="invite" @submit.prevent="useInvite">
           <input v-model="invite" :placeholder="t('world.invitePlaceholder')" :aria-label="t('world.invitePlaceholder')" required />
           <button class="btn" :disabled="!invite.trim()">{{ t('world.enter') }}</button>

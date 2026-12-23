@@ -53,7 +53,7 @@ async fn providers_report_github_disabled_and_me_has_no_github() {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body, json!({ "github": false }));
+    assert_eq!(r.body, json!({ "github": false, "openSignup": false }));
 
     let cookie = join(&env, "阿木").await;
     assert_eq!(me(&env, &cookie).await["github"], Value::Null);
@@ -299,7 +299,7 @@ async fn start_redirects_to_github_without_scope() {
         None,
     )
     .await;
-    assert_eq!(r.body, json!({ "github": true }));
+    assert_eq!(r.body, json!({ "github": true, "openSignup": false }));
 
     let nav = navigate(&env.app, "/auth/github/start?intent=login", &[]).await;
     assert_eq!(nav.status, StatusCode::FOUND);

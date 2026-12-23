@@ -70,6 +70,7 @@ chmod 600 deploy/.env
 | `TOWN_DOMAIN` | 站点域名，如 `town.example.com` |
 | `TOWN_DATABASE_URL` | 见上 |
 | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选，见「GitHub 登录」 |
+| `TOWN_OPEN_SIGNUP` 等 | 可选，见「开放注册」 |
 | `TOWN_ADMIN_DIR` | 可选，设为 `/app/admin` 启用运营后台页面，见「运营后台」 |
 
 ```bash
@@ -145,6 +146,7 @@ Stacks → Add stack，名字 **`token-town`**，选 Repository：
   | `TOWN_DATABASE_URL` | `postgres://town:<密码>@town-db:5432/town` |
   | `TOWN_PUBLIC_URL` | `https://<你的域名>` |
   | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选 |
+  | `TOWN_OPEN_SIGNUP` 等 | 可选，见「开放注册」 |
   | `TOWN_ADMIN_DIR` | 可选，`/app/admin` 启用运营后台页面 |
 
 ### 4. 入口容器
@@ -214,6 +216,21 @@ certbot 会补上 443 和 HTTP→HTTPS 跳转，并由 `certbot.timer` 自动续
 3. 方式 A：把 Client ID 和 secret 填进 `deploy/.env`，再 `up -d`。方式 B：填进 Portainer 栈的环境变量，Update the stack。
 
 细节与运营处理见 [github-login.md](github-login.md)。
+
+### 开放注册（可选）
+
+默认只能用邀请码入驻。配好 GitHub 登录后，可以让没有邀请码的人直接用 GitHub 入驻：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `TOWN_OPEN_SIGNUP` | 不开放 | 设为 `1` 才开放 |
+| `TOWN_SIGNUP_DAILY_LIMIT` | `20` | 全服每个 UTC 自然日最多这么多人这样入驻，满了提示明天再来 |
+| `TOWN_SIGNUP_MIN_GITHUB_DAYS` | `30` | GitHub 账号注册不满这么多天的不能入驻 |
+
+- 一个 GitHub 账号只能对应一位玩家。已经入驻过的 GitHub 走这条路会直接登录。
+- 邀请码入驻照常可用，不占每日名额。
+- 每个这样入驻的玩家在 `open_signups` 表里记一行（玩家、GitHub 数字 ID、时间），查小号时可以用。
+- 启动日志里会打印「已开放 GitHub 注册」和当前限制。设了 `TOWN_OPEN_SIGNUP=1` 但没配 GitHub 时，日志提示不生效。
 
 ## 运营
 
