@@ -70,6 +70,10 @@ export default defineMessages({
     TOO_MANY_ACTIONS: '每批最多 8 项',
     TOO_MANY_PROPOSALS: '待确认的提案已有 3 个，请先处理',
     UNAUTHORIZED: '请先用邀请链接登录',
+    WONDER_NOT_FOUND: '没有这件奇观，可能已经被拆除',
+    WONDERS_CLOSED: '奇观暂时没有开放',
+    WONDER_LIMIT: '这座岛已经有 5 件奇观，先拆掉一件',
+    INVALID_WONDER: '奇观的图片或格子不合规',
   },
   en: {
     ACCOUNT_FROZEN: 'This account has been frozen by the operators; trading is unavailable for now',
@@ -138,5 +142,9 @@ export default defineMessages({
     TOO_MANY_ACTIONS: 'At most 8 actions per batch',
     TOO_MANY_PROPOSALS: 'You already have 3 proposals waiting, please handle them first',
     UNAUTHORIZED: 'Please sign in with an invite link first',
+    WONDER_NOT_FOUND: 'This wonder no longer exists',
+    WONDERS_CLOSED: 'Wonders are not open right now',
+    WONDER_LIMIT: 'This island already has 5 wonders, remove one first',
+    INVALID_WONDER: "The wonder's image or cells are not valid",
   },
 })
