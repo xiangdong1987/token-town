@@ -331,7 +331,7 @@ async fn start_redirects_to_github_without_scope() {
     }
 
     // 意图不合法 → 400，不跳转。
-    let bad = navigate(&env.app, "/auth/github/start?intent=admin", &[]).await;
+    let bad = navigate(&env.app, "/auth/github/start?intent=nonsense", &[]).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     cleanup(env).await;
 }

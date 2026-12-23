@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, actionAmount, actionLabel, adjustError, api, reasonLabel, signed } from './api'
+import {
+  ApiError,
+  actionAmount,
+  actionLabel,
+  adjustError,
+  api,
+  authNotice,
+  reasonLabel,
+  signed,
+} from './api'
 
 describe('adjustError', () => {
   it('接受补发与不会让余额为负的扣回', () => {
@@ -63,5 +72,16 @@ describe('request', () => {
     expect(err).toBeInstanceOf(ApiError)
     expect(err.status).toBe(401)
     expect(err.code).toBe('ADMIN_UNAUTHORIZED')
+  })
+})
+
+describe('authNotice', () => {
+  it('把 GitHub 回调的结果码换成提示', () => {
+    expect(authNotice('ADMIN_GITHUB_NOT_LINKED')).toBe('这个 GitHub 账号没有绑定运营账号')
+    expect(authNotice('AUTH_STATE_INVALID')).toBe('GitHub 登录已过期，请重新点一次')
+    expect(authNotice('GITHUB_FAILED')).toBe('GitHub 授权没有完成')
+    expect(authNotice('github_totp')).toBeNull()
+    expect(authNotice('whatever')).toBeNull()
+    expect(authNotice(null)).toBeNull()
   })
 })

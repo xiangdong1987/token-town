@@ -7,6 +7,8 @@
 //! - `town-server admin create <用户名> [viewer|operator]`：新建运营后台账号，打印密码与 TOTP 链接
 //! - `town-server admin reset <用户名>`：重置运营账号的密码与 TOTP，撤销其会话
 //! - `town-server admin disable <用户名>`：停用运营账号，撤销其会话
+//! - `town-server admin link-github <用户名> <GitHub 用户名>`：允许这个 GitHub 账号登录运营后台（仍要验证码）
+//! - `town-server admin unlink-github <用户名>`：解除 GitHub 绑定
 //! - `town-server award <PR 编号> <金额> --admin <运营用户名> [--reason <说明>]`：给合并 PR 的作者发奖
 //!   （仓库 TOWN_CONTRIB_REPO，默认 xiangdong1987/token-town；可选 TOWN_GITHUB_TOKEN 提高限额；
 //!   API 基址 TOWN_GITHUB_API_BASE）。同一 PR 只发一次
@@ -132,14 +134,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-const ADMIN_USAGE: &str = "用法：town-server admin create <用户名> [viewer|operator] | admin reset <用户名> | admin disable <用户名>";
+const ADMIN_USAGE: &str = "用法：town-server admin create <用户名> [viewer|operator] | admin reset <用户名> | admin disable <用户名> | admin link-github <用户名> <GitHub 用户名> | admin unlink-github <用户名>";
 
 /// 运营账号管理。密码与 TOTP 密钥只在这里显示一次，库里只存密码摘要。
 async fn admin_command(
     pool: &sqlx::PgPool,
     args: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use town_server::admin::{Role, create_admin, disable_admin, reset_admin};
+    use town_server::admin::{
+        Role, create_admin, disable_admin, link_github, reset_admin, unlink_github,
+    };
     let name = args.get(1).ok_or(ADMIN_USAGE)?;
     let creds = match args.first().map(String::as_str) {
         Some("create") => {
@@ -159,6 +163,22 @@ async fn admin_command(
         Some("disable") => {
             disable_admin(pool, name).await?;
             println!("已停用运营账号 {name}，所有会话已作废；用 admin reset 可重新启用");
+            return Ok(());
+        }
+        Some("link-github") => {
+            let login = args.get(2).ok_or(ADMIN_USAGE)?;
+            let api_base = std::env::var("TOWN_GITHUB_API_BASE")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| "https://api.github.com".to_owned());
+            let (id, login) = town_server::lookup_github_user(&api_base, login).await?;
+            link_github(pool, name, id, &login).await?;
+            println!("已把运营账号 {name} 绑到 GitHub @{login}（ID {id}）；登录时仍要填验证码");
+            return Ok(());
+        }
+        Some("unlink-github") => {
+            unlink_github(pool, name).await?;
+            println!("已解除运营账号 {name} 的 GitHub 绑定");
             return Ok(());
         }
         _ => return Err(ADMIN_USAGE.into()),

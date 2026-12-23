@@ -1,5 +1,5 @@
 //! GitHub OAuth 网页流程：`/auth/github/start` 发起（302 到 GitHub 授权页），
-//! `/auth/github/callback` 回调（换令牌、读用户，再按意图登录 / 绑定 / 入驻）。
+//! `/auth/github/callback` 回调（换令牌、读用户，再按意图登录 / 绑定 / 入驻，或给运营签发后台登录票）。
 //!
 //! - state 随机 32 字节，只把摘要和意图放进短期 cookie `town_oauth`（10 分钟、HttpOnly、
 //!   SameSite=Lax、Path=/auth/github）；回调里无论成败都删除这个 cookie，并在库里记下用过的
@@ -49,6 +49,8 @@ enum Intent {
     Login,
     Bind,
     Join,
+    /// 运营后台：只签发一张登录票，还要验证码才能换成后台会话（见 `admin::auth`）。
+    Admin,
 }
 
 impl Intent {
@@ -57,6 +59,7 @@ impl Intent {
             "login" => Some(Intent::Login),
             "bind" => Some(Intent::Bind),
             "join" => Some(Intent::Join),
+            "admin" => Some(Intent::Admin),
             _ => None,
         }
     }
@@ -66,6 +69,7 @@ impl Intent {
             Intent::Login => "login",
             Intent::Bind => "bind",
             Intent::Join => "join",
+            Intent::Admin => "admin",
         }
     }
 }
@@ -148,6 +152,7 @@ impl Pending {
                 Intent::Login => pending.player_id.is_none() && pending.code.is_none(),
                 Intent::Bind => pending.player_id.is_some() && pending.code.is_none(),
                 Intent::Join => pending.player_id.is_none() && pending.code.is_some(),
+                Intent::Admin => pending.player_id.is_none() && pending.code.is_none(),
             };
         consistent.then_some(pending)
     }
@@ -223,7 +228,7 @@ pub struct StartQuery {
     return_to: Option<String>,
 }
 
-/// `GET /auth/github/start?intent=login|bind|join[&code&nickname][&return_to]`。未启用 GitHub 时 404。
+/// `GET /auth/github/start?intent=login|bind|join|admin[&code&nickname][&return_to]`。未启用 GitHub 时 404。
 pub async fn start(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -261,7 +266,7 @@ async fn begin(
         .intent
         .as_deref()
         .and_then(Intent::parse)
-        .ok_or_else(|| ApiError::bad_request("intent 只能是 login、bind 或 join"))?;
+        .ok_or_else(|| ApiError::bad_request("intent 只能是 login、bind、join 或 admin"))?;
     let mut pending = Pending {
         state_hash: Vec::new(),
         intent,
@@ -294,6 +299,7 @@ async fn begin(
             pending.code = Some(code);
             pending.nickname = Some(nickname);
         }
+        Intent::Admin => {}
     }
     let secret = random_token();
     pending.state_hash = digest(&secret);
@@ -387,6 +393,7 @@ async fn finish(
             None => "/".to_owned(),
         },
         Intent::Join => join_path(pending.code.as_deref().unwrap_or_default()),
+        Intent::Admin => ADMIN_HOME.to_owned(),
     };
     let back = |result: &str| Ok((None, with_auth(&home, result)));
 
@@ -413,6 +420,20 @@ async fn finish(
             Ok((None, bind(state, player_id, &user, &home).await?))
         }
         Intent::Join => join(state, &pending, &user, &home).await,
+        Intent::Admin => admin_ticket(state, &user).await,
+    }
+}
+
+/// 运营后台的登录页。
+const ADMIN_HOME: &str = "/admin/";
+
+/// 运营：按 GitHub 数字 ID 找到未停用的运营账号，签发登录票并让后台页面要验证码；
+/// 没绑定或已停用的一律只回 `ADMIN_GITHUB_NOT_LINKED`，不签发任何东西。
+async fn admin_ticket(state: &AppState, user: &GithubUser) -> ApiResult<Outcome> {
+    let id = i64::try_from(user.id).unwrap_or(-1);
+    match crate::admin::auth::issue_ticket(&state.pool, id, &user.login).await? {
+        Some(ticket) => Ok((Some(ticket), with_auth(ADMIN_HOME, "github_totp"))),
+        None => Ok((None, with_auth(ADMIN_HOME, "ADMIN_GITHUB_NOT_LINKED"))),
     }
 }
 
@@ -619,6 +640,41 @@ async fn fetch_user(cfg: &GithubConfig, code: &str) -> Result<GithubUser, ()> {
     res.json().await.map_err(|e| log_http("用户回复解析", e))
 }
 
+/// GitHub 用户名：1–39 位字母、数字和 `-`。
+fn valid_github_login(login: &str) -> bool {
+    (1..=39).contains(&login.len())
+        && login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// 按用户名查 GitHub 公开资料，返回 (数字 id, 用户名)。不带任何令牌（命令行 `admin link-github` 用）。
+/// `api_base` 形如 `https://api.github.com`。
+pub async fn lookup_github_user(api_base: &str, login: &str) -> Result<(i64, String), String> {
+    if !valid_github_login(login) {
+        return Err("GitHub 用户名只能是 1–39 位字母、数字和 -".to_owned());
+    }
+    let client = http().ok_or("HTTP 客户端初始化失败")?;
+    let res = client
+        .get(format!("{}/users/{login}", api_base.trim_end_matches('/')))
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("请求 GitHub 失败：{}", e.without_url()))?;
+    if res.status() == StatusCode::NOT_FOUND {
+        return Err(format!("GitHub 上没有这个用户：{login}"));
+    }
+    if !res.status().is_success() {
+        return Err(format!("GitHub 返回 HTTP {}", res.status().as_u16()));
+    }
+    let user: GithubUser = res
+        .json()
+        .await
+        .map_err(|e| format!("GitHub 回复解析失败：{}", e.without_url()))?;
+    let id = i64::try_from(user.id).map_err(|_| "GitHub 用户 ID 超出范围".to_owned())?;
+    Ok((id, user.login))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -679,8 +735,23 @@ mod tests {
     }
 
     #[test]
+    fn admin_intent_carries_nothing_else() {
+        let p = sample(Intent::Admin);
+        assert_eq!(Pending::decode(&p.encode()).unwrap().intent, Intent::Admin);
+        let mut with_player = sample(Intent::Admin);
+        with_player.player_id = Some(7);
+        assert!(Pending::decode(&with_player.encode()).is_none());
+        let mut with_code = sample(Intent::Admin);
+        with_code.code = Some("abc".to_owned());
+        assert!(Pending::decode(&with_code.encode()).is_none());
+        let mut with_return = sample(Intent::Admin);
+        with_return.return_to = Some("/oauth/authorize?a=b".to_owned());
+        assert!(Pending::decode(&with_return.encode()).is_none());
+    }
+
+    #[test]
     fn pending_cookie_round_trips_without_plain_state() {
-        for intent in [Intent::Login, Intent::Bind, Intent::Join] {
+        for intent in [Intent::Login, Intent::Bind, Intent::Join, Intent::Admin] {
             let p = sample(intent);
             let raw = p.encode();
             assert!(!raw.contains("s3cret-state"), "{raw}");

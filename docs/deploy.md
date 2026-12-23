@@ -299,6 +299,29 @@ town-server admin disable alice         # 停用并踢掉所有会话；处置�
 
 TOTP 密钥必须以原文存在数据库里（验证时要用），所以数据库备份要按敏感数据保管。
 
+#### 用 GitHub 登录（可选）
+
+已经配好玩家的 GitHub 登录（`TOWN_GITHUB_CLIENT_ID` 和 `TOWN_GITHUB_CLIENT_SECRET`）时，运营也可以用 GitHub 代替密码登录，但仍然要填验证码。复用同一个 GitHub OAuth 应用，不用在 GitHub 上改任何配置。
+
+```bash
+town-server admin link-github ops octocat   # 允许 GitHub 用户 octocat 登录运营账号 ops
+town-server admin unlink-github ops         # 解绑，之后只能用密码登录
+```
+
+- 绑定存的是 GitHub 的数字 ID，对方改用户名不影响。
+- 一个 GitHub 账号只能绑一个运营账号。
+- 查用户时会访问 `api.github.com`，可以用 `TOWN_GITHUB_API_BASE` 改成别的地址。
+
+绑定后，登录页会出现「用 GitHub 登录」。在 GitHub 授权后，5 分钟内填上验证器里的 6 位数字即可进入后台。验证码错误的次数和密码登录一起计算，连续 5 次锁 15 分钟。
+
+以下情况一律进不来：
+
+- 没绑定的 GitHub 账号；
+- 已停用的运营账号；
+- 只在游戏里绑定过的 GitHub 账号（玩家账号的绑定不算）。
+
+`admin reset` 不会解除 GitHub 绑定。
+
 给合并的贡献 PR 发奖（作者须已在游戏里绑定 GitHub 并入驻）：
 
 ```bash

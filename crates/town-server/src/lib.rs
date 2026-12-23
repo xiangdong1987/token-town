@@ -24,6 +24,7 @@ use tokio::sync::broadcast;
 
 pub use accounts::GithubConfig;
 pub use auth::create_invites;
+pub use auth_github::lookup_github_user;
 pub use content::moderate;
 
 /// 本地开发默认数据库（compose.yaml 中的 PostgreSQL）。

@@ -595,6 +595,8 @@ struct FakeState {
     fail_exchange: bool,
     /// 收到的换令牌请求数。
     exchanges: usize,
+    /// 公开资料 `GET /users/{login}`：login → id。
+    profiles: std::collections::HashMap<String, i64>,
 }
 
 /// 本地假 GitHub：`POST /login/oauth/access_token` 按授权码返回令牌或错误，`GET /user` 按令牌返回用户。
@@ -662,10 +664,29 @@ impl FakeGithub {
             }
         }
 
+        async fn profile(
+            State(s): State<Shared>,
+            headers: HeaderMap,
+            axum::extract::Path(login): axum::extract::Path<String>,
+        ) -> axum::response::Response {
+            let s = s.lock().unwrap();
+            assert!(headers.contains_key("user-agent"));
+            assert!(!headers.contains_key("authorization"));
+            match s.profiles.get(&login) {
+                Some(id) => axum::Json(json!({"id": id, "login": login})).into_response(),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(json!({"message": "Not Found"})),
+                )
+                    .into_response(),
+            }
+        }
+
         let state: Shared = Default::default();
         let app = axum::Router::new()
             .route("/login/oauth/access_token", post(exchange))
             .route("/user", get(user))
+            .route("/users/{login}", get(profile))
             .with_state(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -683,6 +704,15 @@ impl FakeGithub {
             .unwrap()
             .codes
             .insert(code.to_owned(), (id, login.to_owned()));
+    }
+
+    /// 登记一份公开资料，供 `GET /users/{login}` 返回。
+    pub fn profile(&self, id: i64, login: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .profiles
+            .insert(login.to_owned(), id);
     }
 
     pub fn fail_exchange(&self, fail: bool) {
