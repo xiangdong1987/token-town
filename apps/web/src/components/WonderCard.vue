@@ -19,7 +19,10 @@ const props = defineProps<{
 defineEmits<{ close: []; remove: []; report: [] }>()
 
 const actions = computed(() => wonderCardActions(props.wonder, props))
-/** 拆除要点两次。 */
+/**
+ * 拆除要点两次。牌子底边固定、向上长高，所以确认时把「取消」放在最后一行，
+ * 正好接住原来「拆除」的位置：连点两下只会取消，不会拆掉。
+ */
 const confirming = ref(false)
 </script>
 
@@ -37,11 +40,12 @@ const confirming = ref(false)
     <span v-if="wonder.state === 'hidden' && isOwner && wonder.hiddenReason" class="line muted">
       {{ t('wonders.hiddenReason', { reason: wonder.hiddenReason }) }}
     </span>
-    <div v-if="actions.includes('remove')" class="actions">
+    <div v-if="actions.includes('remove')" class="actions" :class="{ confirming }">
       <button v-if="!confirming" class="btn ghost" data-testid="wonder-remove" @click="confirming = true">{{ t('wonders.remove') }}</button>
       <template v-else>
         <button class="btn" :disabled="busy" data-testid="wonder-remove-confirm" @click="$emit('remove')">{{ t('wonders.removeConfirm') }}</button>
         <span class="warn">{{ t('wonders.removeWarning') }}</span>
+        <button class="btn ghost" :disabled="busy" data-testid="wonder-remove-cancel" @click="confirming = false">{{ t('island.cancel') }}</button>
       </template>
     </div>
     <div v-if="actions.includes('report')" class="actions">
@@ -57,6 +61,7 @@ const confirming = ref(false)
 .line { display: block; margin-top: 2px; font-size: 11px; }
 .actions { display: flex; align-items: center; gap: 12px; margin: 8px 3px 3px; }
 .actions .btn { flex: none; }
+.actions.confirming { flex-direction: column; align-items: flex-start; }
 .warn { font-size: 11px; }
 .close { right: 6px; top: 6px; width: 24px; height: 24px; font-size: 20px; }
 @media (max-width: 860px) {
