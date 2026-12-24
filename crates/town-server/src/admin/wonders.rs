@@ -63,7 +63,7 @@ fn row_json(r: Row) -> Value {
     })
 }
 
-/// 奇观列表，新的在前。已拆除的只在图集还没清掉时出现。
+/// 奇观列表，新的在前。已拆除的也列出（图集可能已清掉）：标题在岛史里仍可读，运营要能处置。
 pub(super) async fn list(
     _: Admin,
     State(state): State<AppState>,
@@ -89,7 +89,7 @@ pub(super) async fn list(
          JOIN players p ON p.id = w.author_id
          CROSS JOIN LATERAL
              (SELECT count(*) AS reports FROM wonder_reports WHERE wonder_id = w.id) r
-         WHERE w.world_id = $1 AND (w.removed_at IS NULL OR w.atlas IS NOT NULL)
+         WHERE w.world_id = $1
            AND ($2 <> 'reported' OR r.reports > 0)
            AND ($2 <> 'hidden' OR w.hidden_at IS NOT NULL)
            AND ($3::BIGINT IS NULL OR w.id < $3)

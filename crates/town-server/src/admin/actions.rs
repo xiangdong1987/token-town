@@ -293,11 +293,11 @@ async fn lock_wonder_island(
     })
 }
 
-/// 锁住还在岛上的奇观行，返回（是否已下架, 是否复核过）。
+/// 锁住奇观行（拆掉的也算：标题在岛史里仍可读），返回（是否已下架, 是否复核过）。
 async fn lock_wonder(tx: &mut PgConnection, wonder_id: i64) -> ApiResult<(bool, bool)> {
     sqlx::query_as(
         "SELECT hidden_at IS NOT NULL, reviewed_at IS NOT NULL
-         FROM wonders WHERE id = $1 AND removed_at IS NULL FOR UPDATE",
+         FROM wonders WHERE id = $1 FOR UPDATE",
     )
     .bind(wonder_id)
     .fetch_optional(&mut *tx)

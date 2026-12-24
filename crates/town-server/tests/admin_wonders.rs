@@ -381,10 +381,8 @@ async fn restore_of_visible_wonder_conflicts() {
     }
     let r = remove(&env, &a, &id, &wonder).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    for kind in ["takedown", "restore"] {
-        let r = act(&env, &ops, &format!("g-{kind}"), kind, &wonder).await;
-        assert_err(&r, StatusCode::NOT_FOUND, "WONDER_NOT_FOUND");
-    }
+    let r = act(&env, &ops, "g-restore", "restore", &wonder).await;
+    assert_err(&r, StatusCode::CONFLICT, "NOT_HIDDEN");
     assert_eq!(action_count(&env).await, 0);
     cleanup(env).await;
 }
@@ -401,7 +399,7 @@ async fn list_filters_and_pages() {
         all.push(insert_wonder(&env, &island, i == 1).await);
     }
     report(&env, &b, &json!(all[2])).await;
-    // 已拆除、图片已清掉的不出现。
+    // 已拆除、图片已清掉的也列出：标题在岛史里仍可读，运营要能处置。
     let gone = insert_wonder(&env, &island, true).await;
     sqlx::query("UPDATE wonders SET removed_at = now() WHERE id = $1")
         .bind(gone)
@@ -409,6 +407,7 @@ async fn list_filters_and_pages() {
         .await
         .unwrap();
 
+    all.push(gone);
     let newest_first: Vec<i64> = all.iter().rev().copied().collect();
     let (first, next) = page(&env, &ops, "").await;
     assert_eq!(first, newest_first[..50]);
@@ -419,7 +418,7 @@ async fn list_filters_and_pages() {
     assert_eq!(end, Value::Null);
 
     assert_eq!(page(&env, &ops, "?filter=reported").await.0, [all[2]]);
-    assert_eq!(page(&env, &ops, "?filter=hidden").await.0, [all[1]]);
+    assert_eq!(page(&env, &ops, "?filter=hidden").await.0, [gone, all[1]]);
     let r = get(&env, &ops, "/admin/v1/wonders?filter=nope").await;
     assert_err(&r, StatusCode::BAD_REQUEST, "BAD_REQUEST");
 
@@ -482,7 +481,93 @@ async fn preview_png_serves_hidden_and_retained_removed_wonders_and_404s_after_p
         let r = get(&env, &ops, &format!("/admin/v1/wonders/{gone}/preview.png")).await;
         assert_err(&r, StatusCode::NOT_FOUND, "WONDER_NOT_FOUND");
     }
-    assert!(page(&env, &ops, "").await.0.is_empty());
+    assert_eq!(page(&env, &ops, "").await.0, [wonder.as_i64().unwrap()]);
+    cleanup(env).await;
+}
+
+/// 岛史事件和回放里这件奇观现在的标题。
+async fn past_titles(env: &Env, cookie: &str, island: &Value, seq: &Value) -> (Value, Value) {
+    let events = get(env, cookie, &format!("/api/v1/islands/{island}/events")).await;
+    assert_eq!(events.status, StatusCode::OK, "{}", events.body);
+    let placed = events.body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["payload"]["type"] == "wonder_placed")
+        .expect("wonder_placed")["payload"]["title"]
+        .clone();
+    let past = get(
+        env,
+        cookie,
+        &format!("/api/v1/islands/{island}?atSeq={seq}"),
+    )
+    .await;
+    assert_eq!(past.status, StatusCode::OK, "{}", past.body);
+    (placed, past.body["wonders"][0]["title"].clone())
+}
+
+/// 拆掉之后标题在岛史和回放里还看得到，运营仍能下架和恢复。
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn operator_can_hide_and_restore_a_removed_wonder() {
+    let env = setup_wonders().await;
+    let (a, id, wonder) = built(&env).await;
+    let (b, _) = resident(&env, "小白").await;
+    let ops = admin(&env, "ops", Role::Operator).await;
+    let seq = island(&env, &a, &id).await["version"].clone();
+    let r = remove(&env, &a, &id, &wonder).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // 没被举报过就拆掉的：图片已删，仍在列表里。
+    let before = get(&env, &ops, "/admin/v1/wonders").await.body["wonders"][0].clone();
+    assert_eq!(before["id"], wonder, "{before}");
+    assert_eq!(before["state"], "removed");
+    assert_eq!(before["hiddenReason"], Value::Null);
+    assert_eq!(before["purgeAfter"], Value::Null);
+    assert_eq!(preview(&env, &ops, &wonder).await.0, StatusCode::NOT_FOUND);
+
+    act_ok(&env, &ops, "t1", "takedown", &wonder).await;
+    let hidden = json!("（内容已隐藏）");
+    assert_eq!(
+        past_titles(&env, &b, &id, &seq).await,
+        (hidden.clone(), hidden)
+    );
+    let listed = get(&env, &ops, "/admin/v1/wonders?filter=hidden")
+        .await
+        .body["wonders"][0]
+        .clone();
+    assert_eq!(listed["state"], "removed", "{listed}");
+    assert_eq!(listed["hiddenReason"], "takedown 原因");
+    assert_eq!(listed["title"], "长城");
+    // 拆除时间和图片保留期不受处置影响。
+    assert_eq!(listed["removedAt"], before["removedAt"]);
+    assert_eq!(listed["purgeAfter"], Value::Null);
+    let r = act(&env, &ops, "t2", "takedown", &wonder).await;
+    assert_err(&r, StatusCode::CONFLICT, "ALREADY_HIDDEN");
+    // 玩家举报已拆除的奇观仍然是 404。
+    let r = call(
+        &env.app,
+        Method::POST,
+        "/api/v1/commands",
+        Some(&b),
+        Some("late-report"),
+        Some(json!({"type": "report_wonder", "wonderId": wonder})),
+    )
+    .await;
+    assert_err(&r, StatusCode::NOT_FOUND, "WONDER_NOT_FOUND");
+
+    act_ok(&env, &ops, "r1", "restore", &wonder).await;
+    assert_eq!(
+        past_titles(&env, &b, &id, &seq).await,
+        (json!("长城"), json!("长城"))
+    );
+    let untouched: bool = sqlx::query_scalar(
+        "SELECT removed_at IS NOT NULL AND atlas IS NULL AND purge_after IS NULL FROM wonders",
+    )
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert!(untouched);
     cleanup(env).await;
 }
 
@@ -525,7 +610,8 @@ async fn lock_waiters(env: &Env, n: i64) {
     panic!("没有等到 {n} 个锁等待");
 }
 
-/// 下架与拆除同时到达：两者在岛锁上排队，不死锁；先下架的图片保留，先拆除的下架落空。
+/// 下架与拆除同时到达：两者在岛锁上排队，不死锁；先下架的图片保留，
+/// 先拆除的图片照常删掉，下架仍然生效（文字隐藏）。
 #[tokio::test]
 #[ignore = "需要 PostgreSQL"]
 async fn takedown_racing_a_removal_is_serialized() {
@@ -562,11 +648,7 @@ async fn takedown_racing_a_removal_is_serialized() {
             .fetch_one(&env.pool)
             .await
             .unwrap();
-        if takedown_first {
-            assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
-        } else {
-            assert_err(&taken, StatusCode::NOT_FOUND, "WONDER_NOT_FOUND");
-        }
+        assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
         assert_eq!(kept, takedown_first);
         cleanup(env).await;
     }
