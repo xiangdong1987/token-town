@@ -1,5 +1,5 @@
-//! 人工处置：冻结、解冻、调整单。每次处置在一个事务里写一条只追加的 admin_actions 记录；
-//! 调整单另写一行 admin_adjust 账本（新行，不改旧行），调整后余额不得为负。
+//! 人工处置：冻结、解冻、调整单，奇观的下架与恢复。每次处置在一个事务里写一条只追加的
+//! admin_actions 记录；调整单另写一行 admin_adjust 账本（新行，不改旧行），调整后余额不得为负。
 
 use axum::http::StatusCode;
 use serde::Deserialize;
@@ -9,7 +9,9 @@ use sqlx::PgConnection;
 use super::auth::Admin;
 use crate::AppState;
 use crate::auth::digest;
+use crate::commands::notify_islands;
 use crate::error::{ApiError, ApiResult};
+use crate::wonders;
 
 const MAX_KEY_LEN: usize = 128;
 const MAX_REASON_CHARS: usize = 500;
@@ -35,6 +37,32 @@ enum ActionBody {
         amount: i64,
         reason: String,
     },
+    Takedown {
+        #[serde(rename = "wonderId")]
+        wonder_id: i64,
+        reason: String,
+    },
+    Restore {
+        #[serde(rename = "wonderId")]
+        wonder_id: i64,
+        reason: String,
+    },
+}
+
+/// 处置请求指向谁。
+enum Target {
+    Player(i64),
+    Wonder(i64),
+}
+
+/// 被处置的奇观。这几项建成后不会变。
+struct TargetWonder {
+    id: i64,
+    island_id: i64,
+    author_id: i64,
+    title: String,
+    /// 所在岛的版本号（已锁住这座岛；处置不改它，只用来通知打开着的页面）。
+    version: i64,
 }
 
 /// 执行一次处置。同一运营、同一键、同一内容返回原结果；换内容返回 IDEMPOTENCY_CONFLICT。
@@ -61,17 +89,28 @@ pub async fn execute(
     }
     let action: ActionBody = serde_json::from_value(body.clone())
         .map_err(|e| ApiError::bad_request(format!("处置格式错误：{e}")))?;
-    let (kind, player_id, reason, amount) = match action {
-        ActionBody::Freeze { player_id, reason } => ("freeze", player_id, reason, None),
-        ActionBody::Unfreeze { player_id, reason } => ("unfreeze", player_id, reason, None),
+    use Target::{Player, Wonder};
+    let (kind, target, reason, amount) = match action {
+        ActionBody::Freeze { player_id, reason } => ("freeze", Player(player_id), reason, None),
+        ActionBody::Unfreeze { player_id, reason } => ("unfreeze", Player(player_id), reason, None),
         ActionBody::Adjust {
             player_id,
             amount,
             reason,
-        } => ("adjust", player_id, reason, Some(amount)),
+        } => ("adjust", Player(player_id), reason, Some(amount)),
+        ActionBody::Takedown { wonder_id, reason } => ("takedown", Wonder(wonder_id), reason, None),
+        ActionBody::Restore { wonder_id, reason } => ("restore", Wonder(wonder_id), reason, None),
     };
     let reason = clean_reason(&reason)?;
 
+    // 奇观的处置以作者为对象。锁顺序与建成、拆除一致：岛 → 成员 → 奇观（举报是岛 → 奇观）。
+    let (player_id, wonder) = match target {
+        Player(id) => (id, None),
+        Wonder(id) => {
+            let wonder = lock_wonder_island(&mut tx, state.world_id, id).await?;
+            (wonder.author_id, Some(wonder))
+        }
+    };
     // 锁成员行：与玩家的经济写入（同样先锁成员行再查冻结）串行。
     let balance: Option<i32> = sqlx::query_scalar(
         "SELECT balance FROM memberships WHERE world_id = $1 AND player_id = $2 FOR UPDATE",
@@ -92,6 +131,12 @@ pub async fn execute(
     .bind(player_id)
     .fetch_one(&mut *tx)
     .await?;
+
+    // 锁住奇观行并读它现在的状态：(是否已下架, 是否复核过)。
+    let flags = match &wonder {
+        Some(w) => Some(lock_wonder(&mut tx, w.id).await?),
+        None => None,
+    };
 
     let payload = match (kind, amount) {
         ("freeze", _) if frozen => return Err(conflict("ALREADY_FROZEN", "该玩家已经被冻结")),
@@ -114,7 +159,17 @@ pub async fn execute(
             }
             json!({ "amount": amount, "balanceBefore": balance, "balanceAfter": after })
         }
-        _ => json!({}),
+        // 多人举报自动隐藏、还没复核的可以下架，即确认。
+        ("takedown", _) if flags == Some((true, true)) => {
+            return Err(conflict("ALREADY_HIDDEN", "这件奇观已经下架了"));
+        }
+        ("restore", _) if flags.is_some_and(|(hidden, _)| !hidden) => {
+            return Err(conflict("NOT_HIDDEN", "这件奇观没有被下架"));
+        }
+        _ => match &wonder {
+            Some(w) => json!({ "wonderId": w.id, "islandId": w.island_id, "title": w.title }),
+            None => json!({}),
+        },
     };
 
     let inserted: Option<i64> = sqlx::query_scalar(
@@ -158,6 +213,27 @@ pub async fn execute(
             .execute(&mut *tx)
             .await?;
         }
+        "takedown" => {
+            sqlx::query(
+                "UPDATE wonders SET hidden_at = COALESCE(hidden_at, now()), hidden_reason = $2,
+                        reviewed_at = now()
+                 WHERE id = $1",
+            )
+            .bind(wonder.as_ref().map(|w| w.id))
+            .bind(&reason)
+            .execute(&mut *tx)
+            .await?;
+        }
+        "restore" => {
+            // reviewed_at：复核过的不再自动下架，拆除后图集也要保留。
+            sqlx::query(
+                "UPDATE wonders SET hidden_at = NULL, hidden_reason = NULL, reviewed_at = now()
+                 WHERE id = $1",
+            )
+            .bind(wonder.as_ref().map(|w| w.id))
+            .execute(&mut *tx)
+            .await?;
+        }
         _ => {
             let amount = payload["amount"].as_i64().unwrap_or_default();
             let after = payload["balanceAfter"].as_i64().unwrap_or_default();
@@ -184,7 +260,49 @@ pub async fn execute(
     }
     let result = action_json(&mut tx, action_id).await?;
     tx.commit().await?;
+    if let Some(w) = wonder {
+        notify_islands(state, &vec![(w.island_id, w.version)]);
+    }
     Ok(result)
+}
+
+/// 查到奇观并锁住它所在的岛。
+async fn lock_wonder_island(
+    tx: &mut PgConnection,
+    world_id: i64,
+    wonder_id: i64,
+) -> ApiResult<TargetWonder> {
+    let (island_id, author_id, title): (i64, i64, String) = sqlx::query_as(
+        "SELECT island_id, author_id, title FROM wonders WHERE id = $1 AND world_id = $2",
+    )
+    .bind(wonder_id)
+    .bind(world_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(wonders::not_found)?;
+    let version = sqlx::query_scalar("SELECT version FROM islands WHERE id = $1 FOR UPDATE")
+        .bind(island_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    Ok(TargetWonder {
+        id: wonder_id,
+        island_id,
+        author_id,
+        title,
+        version,
+    })
+}
+
+/// 锁住还在岛上的奇观行，返回（是否已下架, 是否复核过）。
+async fn lock_wonder(tx: &mut PgConnection, wonder_id: i64) -> ApiResult<(bool, bool)> {
+    sqlx::query_as(
+        "SELECT hidden_at IS NOT NULL, reviewed_at IS NOT NULL
+         FROM wonders WHERE id = $1 AND removed_at IS NULL FOR UPDATE",
+    )
+    .bind(wonder_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(wonders::not_found)
 }
 
 /// 同键已有记录：内容相同返回原结果，不同返回 409。
