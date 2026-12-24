@@ -100,6 +100,20 @@ enum Command {
         cells: Vec<Cell>,
         replaces: Option<i64>,
     },
+    /// 岛主拆除本岛的一件奇观。
+    #[serde(rename = "remove_wonder")]
+    RemoveWonder {
+        #[serde(rename = "islandId")]
+        island_id: i64,
+        #[serde(rename = "wonderId")]
+        wonder_id: i64,
+    },
+    /// 成员举报别人的一件奇观；每人每件只记一次。
+    #[serde(rename = "report_wonder")]
+    ReportWonder {
+        #[serde(rename = "wonderId")]
+        wonder_id: i64,
+    },
 }
 
 /// 执行一条命令。相同主体、相同键、相同内容返回原结果；换内容返回 IDEMPOTENCY_CONFLICT。
@@ -297,6 +311,11 @@ pub async fn run(
             )?;
             wonder::place(tx, state, player, command_id, draft).await?
         }
+        Command::RemoveWonder {
+            island_id,
+            wonder_id,
+        } => wonder::remove(tx, state, player, command_id, island_id, wonder_id).await?,
+        Command::ReportWonder { wonder_id } => wonder::report(tx, state, player, wonder_id).await?,
     };
 
     sqlx::query("UPDATE commands SET result = $1 WHERE id = $2")

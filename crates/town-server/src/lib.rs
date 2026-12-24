@@ -27,6 +27,7 @@ pub use accounts::GithubConfig;
 pub use auth::create_invites;
 pub use auth_github::lookup_github_user;
 pub use content::moderate;
+pub use wonders::purge_wonders;
 
 /// 本地开发默认数据库（compose.yaml 中的 PostgreSQL）。
 pub const DEFAULT_DATABASE_URL: &str = "postgres://town:town@127.0.0.1:55432/town";

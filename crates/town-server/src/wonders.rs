@@ -12,7 +12,7 @@ use base64::alphabet;
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use town_core::wonder::{Cell, Wonder};
 
 use crate::AppState;
@@ -137,13 +137,35 @@ pub fn sanitize(
     })
 }
 
-/// 拆除一件奇观：记下时间，图集立刻删除。
+/// 拆除一件奇观：记下时间。被举报过、被下架过或复核过的，图集保留 7 天供运营查看，否则立刻删除。
+///
+/// 调用方须已锁住所在的岛：举报也先锁这座岛，这里才不会漏看刚提交的举报。
 pub async fn retire(tx: &mut PgConnection, wonder_id: i64) -> ApiResult<()> {
-    sqlx::query("UPDATE wonders SET removed_at = now(), atlas = NULL WHERE id = $1")
+    sqlx::query(
+        "UPDATE wonders SET removed_at = now(), purge_after = CASE
+             WHEN hidden_at IS NOT NULL OR reviewed_at IS NOT NULL
+                  OR EXISTS (SELECT 1 FROM wonder_reports WHERE wonder_id = $1)
+             THEN now() + interval '7 days' END
+         WHERE id = $1",
+    )
+    .bind(wonder_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE wonders SET atlas = NULL WHERE id = $1 AND purge_after IS NULL")
         .bind(wonder_id)
         .execute(&mut *tx)
         .await?;
     Ok(())
+}
+
+/// 删掉保留期已过的图集，返回行数。`main` 定期调用。
+pub async fn purge_wonders(pool: &PgPool) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "UPDATE wonders SET atlas = NULL WHERE removed_at IS NOT NULL AND purge_after <= now() AND atlas IS NOT NULL",
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 /// 编号、标题、简介、model、块数、块高、是否已拆除、是否被下架、下架原因。
@@ -234,7 +256,7 @@ pub async fn load_titles(
     Ok(rows.into_iter().collect())
 }
 
-fn not_found() -> ApiError {
+pub fn not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "WONDER_NOT_FOUND", "找不到这件奇观")
 }
 

@@ -665,11 +665,15 @@ async fn confirm_fails_when_a_cell_was_built_on() {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let version = island(&env, &a, &id).await["version"].clone();
+    let history = count(&env, "SELECT count(*) FROM events").await;
 
     let r = confirm(&env, &a, &p).await;
     assert_err(&r, StatusCode::UNPROCESSABLE_ENTITY, "OCCUPIED");
     assert_eq!(r.body["index"], 1, "{}", r.body);
     assert_eq!(status_of(&env, p.0).await, "failed");
+    assert_eq!(island(&env, &a, &id).await["version"], version);
+    assert_eq!(count(&env, "SELECT count(*) FROM events").await, history);
     // 先插入的行随保存点一起回滚。
     assert_eq!(count(&env, "SELECT count(*) FROM wonders").await, 0);
     assert_eq!(island(&env, &a, &id).await["wonders"], json!([]));
@@ -951,12 +955,24 @@ async fn hidden_wonder_masks_texts_and_gives_reason_to_owner_only() {
     );
     let (status, ..) = fetch_atlas(&env, &wonder_id, Some(&a), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    let tag = format!("\"w{wonder_id}\"");
+    let (status, ..) = fetch_atlas(&env, &wonder_id, None, Some(&tag)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     // 下架过又拆掉的：回放里是 removed，文字仍不公开。
     sqlx::query("UPDATE wonders SET removed_at = now()")
         .execute(&env.pool)
         .await
         .unwrap();
+    // 只是拆除（没下架）的，缓存校验同样 404。
+    for sql in [
+        "UPDATE wonders SET hidden_at = NULL",
+        "UPDATE wonders SET hidden_at = now()",
+    ] {
+        let (status, ..) = fetch_atlas(&env, &wonder_id, None, Some(&tag)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        sqlx::query(sql).execute(&env.pool).await.unwrap();
+    }
     let version = mine["version"].as_i64().unwrap();
     let past = read(&env, Some(&b), None, &format!("{uri}?atSeq={version}")).await;
     assert_eq!(past["wonders"][0]["state"], "removed", "{past}");
@@ -1053,5 +1069,447 @@ async fn island_json_carries_no_image_data() {
     for key in ["content", "atlas"] {
         assert!(!text.contains(&format!("\"{key}\":")), "{text}");
     }
+    cleanup(env).await;
+}
+
+// ---------- 拆除、举报与图片保留 ----------
+
+const AUTO_HIDDEN: &str = "多人举报，等待运营处理";
+
+async fn remove(env: &Env, cookie: &str, key: &str, island: &Value, wonder: &Value) -> Reply {
+    let body = json!({"type": "remove_wonder", "islandId": island, "wonderId": wonder});
+    command(env, cookie, key, body).await
+}
+
+async fn report(env: &Env, cookie: &str, key: &str, wonder: &Value) -> Reply {
+    let body = json!({"type": "report_wonder", "wonderId": wonder});
+    command(env, cookie, key, body).await
+}
+
+async fn report_ok(env: &Env, cookie: &str, key: &str, wonder: &Value) {
+    let r = report(env, cookie, key, wonder).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body, json!({"reported": true}));
+}
+
+/// 岛主建好一件两格奇观，返回（会话, 岛编号, 凭据, 奇观编号）。
+async fn built(env: &Env) -> (String, Value, String, Value) {
+    let (a, id, auth) = owner(env).await;
+    let wonder_id = build(env, &a, &auth, wonder(&id, two_cells())).await["wonderId"].clone();
+    (a, id, auth, wonder_id)
+}
+
+async fn neighbours<const N: usize>(env: &Env) -> [String; N] {
+    let mut cookies = Vec::new();
+    for i in 0..N {
+        cookies.push(resident(env, &format!("邻居{i}")).await.0);
+    }
+    cookies.try_into().unwrap()
+}
+
+/// （图集还在, 已拆除, 距删除图片的秒数, 已下架）。
+async fn stored(env: &Env, wonder: &Value) -> (bool, bool, Option<i64>, bool) {
+    sqlx::query_as(
+        "SELECT atlas IS NOT NULL, removed_at IS NOT NULL,
+                extract(epoch FROM purge_after - now())::BIGINT, hidden_at IS NOT NULL
+         FROM wonders WHERE id = $1",
+    )
+    .bind(wonder.as_i64().unwrap())
+    .fetch_one(&env.pool)
+    .await
+    .unwrap()
+}
+
+fn assert_kept_seven_days(row: (bool, bool, Option<i64>, bool)) {
+    const HOUR: i64 = 3600;
+    assert!(row.0 && row.1, "{row:?}");
+    let left = row.2.expect("应有删除时间");
+    assert!((167 * HOUR..=169 * HOUR).contains(&left), "{row:?}");
+}
+
+async fn report_count(env: &Env) -> i64 {
+    count(env, "SELECT count(*) FROM wonder_reports").await
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn owner_removes_unreported_wonder_and_image_is_deleted_at_once() {
+    let env = setup_wonders().await;
+    let (a, id, _, wonder_id) = built(&env).await;
+    let version = island(&env, &a, &id).await["version"].as_i64().unwrap();
+
+    let r = remove(&env, &a, "rm", &id, &wonder_id).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body, json!({"version": version + 1}));
+    // 同一个键重发返回原结果。
+    assert_eq!(remove(&env, &a, "rm", &id, &wonder_id).await.body, r.body);
+
+    let (status, ..) = fetch_atlas(&env, &wonder_id, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(stored(&env, &wonder_id).await, (false, true, None, false));
+    let now = island(&env, &a, &id).await;
+    assert_eq!(now["version"], version + 1);
+    assert_eq!(now["wonders"], json!([]));
+    let history = events(&env, &a, &id).await;
+    let last = &history.last().unwrap()["payload"];
+    assert_eq!(last["type"], "wonder_removed", "{last}");
+    assert_eq!(last["wonder_id"], wonder_id);
+
+    let uri = format!("/api/v1/islands/{id}?atSeq={version}");
+    let past = read(&env, Some(&a), None, &uri).await;
+    assert_eq!(past["wonders"][0]["id"], wonder_id, "{past}");
+    assert_eq!(past["wonders"][0]["state"], "removed");
+
+    // 已经拆掉的、不存在的。
+    for (key, target) in [("again", wonder_id.clone()), ("none", json!(999_999))] {
+        let r = remove(&env, &a, key, &id, &target).await;
+        assert_err(&r, StatusCode::NOT_FOUND, "WONDER_NOT_FOUND");
+    }
+    let r = apply(
+        &env,
+        &a,
+        "rebuild",
+        &id,
+        version + 1,
+        json!([
+            {"type": "build", "kind": "tree", "x": 6, "y": 9},
+            {"type": "build", "kind": "tree", "x": 7, "y": 9},
+        ]),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn removing_a_reported_wonder_keeps_image_for_seven_days_then_purges() {
+    let env = setup_wonders().await;
+    let (a, id, _, wonder_id) = built(&env).await;
+    let [b] = neighbours(&env).await;
+    report_ok(&env, &b, "r", &wonder_id).await;
+    let r = remove(&env, &a, "rm", &id, &wonder_id).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let (status, ..) = fetch_atlas(&env, &wonder_id, Some(&a), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_kept_seven_days(stored(&env, &wonder_id).await);
+    assert_eq!(town_server::purge_wonders(&env.pool).await.unwrap(), 0);
+
+    sqlx::query("UPDATE wonders SET purge_after = now() - interval '1 second'")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(town_server::purge_wonders(&env.pool).await.unwrap(), 1);
+    assert!(!stored(&env, &wonder_id).await.0);
+    assert_eq!(town_server::purge_wonders(&env.pool).await.unwrap(), 0);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn hidden_or_reviewed_wonder_keeps_image_after_removal() {
+    let env = setup_wonders().await;
+    let (a, id, auth) = owner(&env).await;
+    let cells = grass(&island(&env, &a, &id).await, 2);
+    for (i, sql) in [
+        "UPDATE wonders SET hidden_at = now() WHERE id = $1",
+        "UPDATE wonders SET reviewed_at = now() WHERE id = $1",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let wonder_id = build(&env, &a, &auth, single(&id, cells[i])).await["wonderId"].clone();
+        sqlx::query(sql)
+            .bind(wonder_id.as_i64().unwrap())
+            .execute(&env.pool)
+            .await
+            .unwrap();
+        let r = remove(&env, &a, &format!("rm-{i}"), &id, &wonder_id).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        assert_kept_seven_days(stored(&env, &wonder_id).await);
+    }
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn replacing_a_reported_wonder_keeps_its_image() {
+    let env = setup_wonders().await;
+    let (a, id, auth, old) = built(&env).await;
+    let [b] = neighbours(&env).await;
+    report_ok(&env, &b, "r", &old).await;
+    let mut body = wonder(&id, two_cells());
+    body["replaces"] = old.clone();
+    build(&env, &a, &auth, body).await;
+    assert_kept_seven_days(stored(&env, &old).await);
+    let (status, ..) = fetch_atlas(&env, &old, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn non_owner_cannot_remove() {
+    let env = setup_wonders().await;
+    let (_, id, _, wonder_id) = built(&env).await;
+    let (b, other) = resident(&env, "小白").await;
+    let r = remove(&env, &b, "rm", &id, &wonder_id).await;
+    assert_err(&r, StatusCode::FORBIDDEN, "NOT_OWNER");
+    // 拿自己的岛编号套别人的奇观。
+    let r = remove(&env, &b, "rm-own", &other, &wonder_id).await;
+    assert_err(&r, StatusCode::NOT_FOUND, "WONDER_NOT_FOUND");
+    assert_eq!(standing_wonders(&env).await, 1);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn frozen_owner_cannot_remove() {
+    let env = setup_wonders().await;
+    let (a, id, _, wonder_id) = built(&env).await;
+    freeze(&env, &id).await;
+    let r = remove(&env, &a, "rm", &id, &wonder_id).await;
+    assert_err(&r, StatusCode::FORBIDDEN, "ACCOUNT_FROZEN");
+    assert_eq!(standing_wonders(&env).await, 1);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn third_distinct_report_hides_the_wonder() {
+    let env = setup_wonders().await;
+    let (a, id, _, wonder_id) = built(&env).await;
+    let [b, c, d, e] = neighbours(&env).await;
+    let version = island(&env, &a, &id).await["version"].clone();
+    let mut stream = open_stream(&env, &a).await;
+    let mut buf = String::new();
+    let wait = std::time::Duration::from_millis(300);
+    let uri = format!("/api/v1/islands/{id}");
+
+    report_ok(&env, &b, "b-1", &wonder_id).await;
+    report_ok(&env, &c, "c-1", &wonder_id).await;
+    report_ok(&env, &b, "b-2", &wonder_id).await;
+    assert_eq!(report_count(&env).await, 2);
+    assert_eq!(
+        read(&env, None, None, &uri).await["wonders"][0]["state"],
+        "live"
+    );
+    assert_eq!(next_event(&mut stream, &mut buf, wait).await, None);
+
+    report_ok(&env, &d, "d-1", &wonder_id).await;
+    let (name, data) = next_event(&mut stream, &mut buf, wait).await.unwrap();
+    assert_eq!(name, "island");
+    assert_eq!(data, json!({"islandId": id, "version": version}));
+    let seen = read(&env, None, None, &uri).await;
+    assert_eq!(seen["version"], version);
+    let w = &seen["wonders"][0];
+    assert_eq!(w["state"], "hidden", "{w}");
+    for key in ["title", "description", "model"] {
+        assert_eq!(w[key], "（内容已隐藏）", "{w}");
+    }
+    let (status, ..) = fetch_atlas(&env, &wonder_id, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let mine = read(&env, Some(&a), None, &uri).await;
+    assert_eq!(mine["wonders"][0]["hiddenReason"], AUTO_HIDDEN, "{mine}");
+
+    // 已下架的再被举报：只计数，不再通知。
+    report_ok(&env, &e, "e-1", &wonder_id).await;
+    assert_eq!(report_count(&env).await, 4);
+    assert_eq!(next_event(&mut stream, &mut buf, wait).await, None);
+
+    // 下架过的拆掉后图片保留。
+    let r = remove(&env, &a, "rm", &id, &wonder_id).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_kept_seven_days(stored(&env, &wonder_id).await);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn reviewed_wonder_is_not_hidden_again() {
+    let env = setup_wonders().await;
+    let (_, _, _, wonder_id) = built(&env).await;
+    sqlx::query("UPDATE wonders SET reviewed_at = now()")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let [b, c, d] = neighbours(&env).await;
+    for cookie in [&b, &c, &d] {
+        report_ok(&env, cookie, "r", &wonder_id).await;
+    }
+    assert_eq!(report_count(&env).await, 3);
+    assert!(!stored(&env, &wonder_id).await.3);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn author_cannot_report_own_wonder() {
+    let env = setup_wonders().await;
+    let (a, _, _, wonder_id) = built(&env).await;
+    let r = report(&env, &a, "r", &wonder_id).await;
+    assert_err(&r, StatusCode::BAD_REQUEST, "BAD_REQUEST");
+    assert_eq!(r.body["message"], "不能举报自己的奇观");
+    assert_eq!(report_count(&env).await, 0);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn removed_or_unknown_wonder_cannot_be_reported() {
+    let env = setup_wonders().await;
+    let (a, id, _, wonder_id) = built(&env).await;
+    let [b] = neighbours(&env).await;
+    let r = report(&env, &b, "none", &json!(999_999)).await;
+    assert_err(&r, StatusCode::NOT_FOUND, "WONDER_NOT_FOUND");
+    let r = remove(&env, &a, "rm", &id, &wonder_id).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = report(&env, &b, "gone", &wonder_id).await;
+    assert_err(&r, StatusCode::NOT_FOUND, "WONDER_NOT_FOUND");
+    assert_eq!(report_count(&env).await, 0);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn guest_cannot_report() {
+    let env = setup_wonders().await;
+    let (_, _, _, wonder_id) = built(&env).await;
+    let r = call(
+        &env.app,
+        Method::POST,
+        "/api/v1/commands",
+        None,
+        Some("r"),
+        Some(json!({"type": "report_wonder", "wonderId": wonder_id})),
+    )
+    .await;
+    assert_err(&r, StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
+    assert_eq!(report_count(&env).await, 0);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn agent_token_cannot_remove_or_report() {
+    let env = setup_wonders().await;
+    let (_, id, auth, wonder_id) = built(&env).await;
+    // 别人的凭据：按会话本可以举报。
+    let (b, _) = resident(&env, "小白").await;
+    let (_, other) = token(&env, &b, "propose").await;
+    for (auth, body) in [
+        (
+            &auth,
+            json!({"type": "remove_wonder", "islandId": id, "wonderId": wonder_id}),
+        ),
+        (
+            &other,
+            json!({"type": "report_wonder", "wonderId": wonder_id}),
+        ),
+    ] {
+        let r = call_auth(
+            &env.app,
+            Method::POST,
+            "/api/v1/commands",
+            auth,
+            Some("k"),
+            Some(body),
+        )
+        .await;
+        assert!(
+            matches!(r.status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
+            "{} {}",
+            r.status,
+            r.body
+        );
+    }
+    assert_eq!(standing_wonders(&env).await, 1);
+    assert_eq!(report_count(&env).await, 0);
+    cleanup(env).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn simultaneous_third_and_fourth_reports_hide_once() {
+    let env = setup_wonders().await;
+    let (a, _, _, wonder_id) = built(&env).await;
+    let [b, c, d, e] = neighbours(&env).await;
+    report_ok(&env, &b, "r", &wonder_id).await;
+    let mut stream = open_stream(&env, &a).await;
+    let mut buf = String::new();
+    // 两个并发请求里各自都可能是让人数到 3 的那一个。
+    report_ok(&env, &c, "r", &wonder_id).await;
+    tokio::join!(
+        report_ok(&env, &d, "r", &wonder_id),
+        report_ok(&env, &e, "r", &wonder_id),
+    );
+    assert!(stored(&env, &wonder_id).await.3);
+    let wait = std::time::Duration::from_millis(300);
+    assert!(next_event(&mut stream, &mut buf, wait).await.is_some());
+    assert_eq!(next_event(&mut stream, &mut buf, wait).await, None);
+
+    // 第二、三个同时到：也不能漏掉。
+    sqlx::query("UPDATE wonders SET hidden_at = NULL")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM wonder_reports")
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    report_ok(&env, &b, "again", &wonder_id).await;
+    tokio::join!(
+        report_ok(&env, &c, "again", &wonder_id),
+        report_ok(&env, &d, "again", &wonder_id),
+    );
+    assert!(stored(&env, &wonder_id).await.3);
+    cleanup(env).await;
+}
+
+/// 等到本库里有 n 个会话在等锁。
+async fn lock_waiters(env: &Env, n: i64) {
+    for _ in 0..500 {
+        let waiting = count(
+            env,
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .await;
+        if waiting >= n {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("没有等到 {n} 个锁等待");
+}
+
+/// 举报先排队、拆除后排队：拆除必须看得到这条举报，图片要保留。
+#[tokio::test]
+#[ignore = "需要 PostgreSQL"]
+async fn report_racing_a_removal_keeps_the_image() {
+    let env = setup_wonders().await;
+    let (a, id, _, wonder_id) = built(&env).await;
+    let [b] = neighbours(&env).await;
+    let mut tx = env.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM islands WHERE id = $1 FOR UPDATE")
+        .bind(id.as_i64().unwrap())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let (reported, removed, ()) = tokio::join!(
+        report(&env, &b, "r", &wonder_id),
+        async {
+            lock_waiters(&env, 1).await;
+            remove(&env, &a, "rm", &id, &wonder_id).await
+        },
+        async {
+            lock_waiters(&env, 2).await;
+            tx.commit().await.unwrap();
+        },
+    );
+    assert_eq!(reported.status, StatusCode::OK, "{}", reported.body);
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_kept_seven_days(stored(&env, &wonder_id).await);
     cleanup(env).await;
 }

@@ -137,7 +137,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "http://127.0.0.1:{}",
         listener.local_addr()?.port()
     ));
-    // 定期清掉已处理 / 已过期作品、奇观提案里的正文（提交新的这两种提案时也会顺带清理）。
+    // 定期清掉已处理 / 已过期作品、奇观提案里的正文（提交新的这两种提案时也会顺带清理），
+    // 以及拆除奇观保留期已过的图集。
     let purge_pool = state.pool.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -145,6 +146,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tick.tick().await;
             if let Err(e) = town_server::purge_artifact_drafts(&purge_pool).await {
                 eprintln!("清理提案草稿失败：{e}");
+            }
+            if let Err(e) = town_server::purge_wonders(&purge_pool).await {
+                eprintln!("清除奇观图集失败：{e}");
             }
         }
     });
