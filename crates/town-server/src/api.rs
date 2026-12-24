@@ -31,6 +31,7 @@ use crate::commands::{self, load_island};
 use crate::content::{EventRow, content_text, render_events};
 use crate::error::{ApiError, ApiResult};
 use crate::proposals;
+use crate::wonders;
 use crate::{AppState, Notice};
 
 const PAGE_ISLANDS: i64 = 20;
@@ -73,6 +74,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
             "/api/v1/islands/{id}/artifact/withdraw",
             post(artifacts::withdraw),
         )
+        .route("/api/v1/wonders/{id}/atlas.png", get(wonders::atlas))
         .route("/api/v1/commands", post(command))
         .route("/api/v1/stream", get(stream_events))
         .route(
@@ -315,6 +317,8 @@ async fn get_island(
         {
             shop["listing"]["icon"] = json!(icon);
         }
+        let is_owner = viewer_id == Some(island.owner_id);
+        let wonders = wonders::list_json(&mut conn, &island.state.wonders, is_owner).await?;
         return Ok(Json(island_json(
             &island,
             &owner,
@@ -322,6 +326,7 @@ async fn get_island(
             island.version,
             &island.state,
             shop,
+            wonders,
         )));
     };
     if n <= 0 || n > island.version {
@@ -370,7 +375,9 @@ async fn get_island(
     {
         shop["listing"]["icon"] = json!(icon);
     }
-    let mut body = island_json(&island, &owner, viewer_id, n, &past, shop);
+    let is_owner = viewer_id == Some(island.owner_id);
+    let wonders = wonders::list_json(&mut conn, &past.wonders, is_owner).await?;
+    let mut body = island_json(&island, &owner, viewer_id, n, &past, shop, wonders);
     body["replayAtSeq"] = json!(n);
     body["readOnly"] = json!(true);
     Ok(Json(body))
@@ -397,6 +404,7 @@ fn island_json(
     version: i64,
     state: &IslandState,
     shop: Option<Value>,
+    wonders: Vec<Value>,
 ) -> Value {
     let terrain: Vec<String> = state.terrain.to_text().lines().map(str::to_owned).collect();
     let mut prices = json!({ "restockUnit": town_core::RESTOCK_UNIT_COST });
@@ -417,6 +425,7 @@ fn island_json(
         "buildings": state.buildings,
         "shop": shop,
         "prices": prices,
+        "wonders": wonders,
     })
 }
 

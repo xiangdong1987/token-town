@@ -85,6 +85,21 @@ enum Command {
         #[serde(rename = "contentId")]
         content_id: i64,
     },
+    /// 建一件奇观，只由提案确认发出（见 [`wonder::place`]）。
+    #[serde(rename = "place_wonder")]
+    PlaceWonder {
+        #[serde(rename = "islandId")]
+        island_id: i64,
+        title: String,
+        description: String,
+        model: String,
+        pieces: u32,
+        #[serde(rename = "pieceHeight")]
+        piece_height: u32,
+        content: String,
+        cells: Vec<Cell>,
+        replaces: Option<i64>,
+    },
 }
 
 /// 执行一条命令。相同主体、相同键、相同内容返回原结果；换内容返回 IDEMPOTENCY_CONFLICT。
@@ -252,6 +267,35 @@ pub async fn run(
         ),
         Command::Report { content_id } => {
             (report(tx, state, player, content_id).await?, Vec::new())
+        }
+        Command::PlaceWonder {
+            island_id,
+            title,
+            description,
+            model,
+            pieces,
+            piece_height,
+            content,
+            cells,
+            replaces,
+        } => {
+            // 只有提案确认能用这个前缀（见 execute）。
+            if !key.starts_with(PROPOSAL_KEY_PREFIX) {
+                return Err(ApiError::bad_request("奇观只能通过 AI 提案提交"));
+            }
+            // 不信任库里存的提案内容，确认时重新清洗。
+            let draft = crate::wonders::sanitize(
+                island_id,
+                &title,
+                &description,
+                &model,
+                pieces,
+                piece_height,
+                &content,
+                &cells,
+                replaces,
+            )?;
+            wonder::place(tx, state, player, command_id, draft).await?
         }
     };
 
