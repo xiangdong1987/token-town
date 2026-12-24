@@ -10,6 +10,7 @@ pub mod island;
 pub mod replay;
 pub mod terrain;
 pub mod trade;
+pub mod wonder;
 
 /// 规则版本，写入事件，回放时据此选择规则。
 pub const RULES_VERSION: u32 = 1;
@@ -289,6 +290,12 @@ pub enum RuleError {
     SoldOut,
     DailyNotEligible,
     DailyAlreadyClaimed,
+    /// 每岛奇观已达上限。
+    WonderLimit,
+    /// 奇观的块数或格子不合规。
+    InvalidWonder,
+    /// 岛上没有这件奇观。
+    WonderNotFound,
 }
 
 impl RuleError {
@@ -316,6 +323,9 @@ impl RuleError {
             RuleError::SoldOut => "SOLD_OUT",
             RuleError::DailyNotEligible => "DAILY_NOT_ELIGIBLE",
             RuleError::DailyAlreadyClaimed => "DAILY_ALREADY_CLAIMED",
+            RuleError::WonderLimit => "WONDER_LIMIT",
+            RuleError::InvalidWonder => "INVALID_WONDER",
+            RuleError::WonderNotFound => "WONDER_NOT_FOUND",
         }
     }
 }
@@ -329,7 +339,7 @@ impl std::fmt::Display for RuleError {
             RuleError::InvalidRestock(q) => write!(f, "备货数量 {q} 不在 1–10 之间"),
             RuleError::OutOfBounds { x, y } => write!(f, "({x},{y}) 超出岛屿范围"),
             RuleError::NotBuildable { x, y } => write!(f, "({x},{y}) 不是草地，不能建造"),
-            RuleError::Occupied { x, y } => write!(f, "({x},{y}) 已有建筑"),
+            RuleError::Occupied { x, y } => write!(f, "({x},{y}) 已有建筑或奇观"),
             RuleError::LimitReached(Kind::Contrib(d)) => {
                 write!(
                     f,
@@ -364,6 +374,9 @@ impl std::fmt::Display for RuleError {
                 write!(f, "余额不低于 {DAILY_THRESHOLD}，暂不能领取每日委托")
             }
             RuleError::DailyAlreadyClaimed => write!(f, "今天已经领取过每日委托"),
+            RuleError::WonderLimit => write!(f, "每座岛最多 {} 件奇观", wonder::LIMIT),
+            RuleError::InvalidWonder => write!(f, "奇观的块数或格子不合规"),
+            RuleError::WonderNotFound => write!(f, "岛上没有这件奇观"),
         }
     }
 }

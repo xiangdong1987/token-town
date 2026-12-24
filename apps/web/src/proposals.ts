@@ -33,6 +33,7 @@ export function proposalTitle(p: Proposal): string {
   }
   if (p.kind === 'redesign') return t('proposals.titleRedesign')
   if (p.kind === 'artifact') return t('proposals.titleArtifact')
+  if (p.kind === 'wonder') return t('proposals.titleWonder', { title: p.payload.title })
   return p.kind === 'buy' ? t('proposals.titleBuy') : t('proposals.titleNote')
 }
 
@@ -96,6 +97,17 @@ export function proposalLines(p: Proposal, ctx: NoteContext = {}): ProposalLine[
       })
       return lines
     }
+    case 'wonder': {
+      const v = p.preview
+      const texts = [t('proposals.wonderSize', { pieces: v.pieces, cells: v.cells })]
+      // 标题和简介确认后会公开，岛主确认前都要看得到
+      const description = p.payload.description.trim()
+      if (description) texts.push(description)
+      texts.push(t('proposals.wonderFree'))
+      if (p.payload.model) texts.push(t('proposals.wonderModel', { model: p.payload.model }))
+      if (v.replacesTitle) texts.push(t('proposals.wonderReplaces', { replacesTitle: v.replacesTitle }))
+      return texts.map((text) => ({ text, cost: null }))
+    }
   }
 }
 
@@ -116,6 +128,7 @@ export function artifactDrafts(items: Proposal[], islandId: number | null): Extr
 export function proposalTotal(p: Proposal): number {
   if (p.kind === 'apply') return p.preview.spent
   if (p.kind === 'buy') return p.preview.price
+  // 改造、手记、作品、奇观都不花钱
   return 0
 }
 
@@ -165,6 +178,10 @@ const PROPOSAL_ERRORS: Record<string, MessageKey> = {
   PRICE_CHANGED: 'proposals.errPrice',
   SOLD_OUT: 'proposals.errSoldOut',
   INSUFFICIENT_FUNDS: 'proposals.errFunds',
+  OCCUPIED: 'proposals.errOccupied',
+  WONDER_LIMIT: 'proposals.errWonderLimit',
+  WONDERS_CLOSED: 'proposals.errWondersClosed',
+  INVALID_WONDER: 'proposals.errInvalidWonder',
 }
 
 export function scopeName(scope: GrantScope): string {

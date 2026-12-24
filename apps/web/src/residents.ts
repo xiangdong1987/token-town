@@ -15,8 +15,9 @@ export const RESIDENTS = [...new Set(Object.values(roles))]
 export type Resident = typeof RESIDENTS[number]
 
 /** 每种角色至多一位。优先站在建筑前方，草稿只占位，不提前生成居民。 */
-export function placeResidents(terrain: string[], buildings: Building[], draft: Building[]) {
-  const occupied = new Set([...buildings, ...draft].map(b => `${b.x},${b.y}`))
+export function placeResidents(terrain: string[], buildings: Building[], draft: Building[],
+  blocked: { x: number; y: number }[] = []) {
+  const occupied = new Set([...buildings, ...draft, ...blocked].map(b => `${b.x},${b.y}`))
   const people = new Map<Resident, { x: number; y: number; flip: boolean }>()
   // 有专属工作地点的居民优先在工位旁出现。
   const workplace = (b: Building) => Number(b.kind === 'desk' || b.kind === 'fishstall')

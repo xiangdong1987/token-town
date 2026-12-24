@@ -35,4 +35,17 @@ describe('i18n', () => {
     expect(errorMessage('SOMETHING_NEW', '新错误', 400)).toBe('新错误')
     expect(errorMessage('NETWORK', null, 502)).toBe('Request failed (502)')
   })
+
+  it('奇观的错误码有中英文文案', () => {
+    const codes = ['WONDER_NOT_FOUND', 'WONDERS_CLOSED', 'WONDER_LIMIT', 'INVALID_WONDER']
+    // 服务端没给 message 时中文走词条
+    expect(codes.map((c) => errorMessage(c, null, 422))).toEqual([
+      '没有这件奇观，可能已经被拆除', '奇观暂时没有开放', '这座岛已经有 5 件奇观，先拆掉一件', '奇观的图片或格子不合规',
+    ])
+    setLocale('en', false)
+    expect(codes.map((c) => errorMessage(c, '服务端中文', 422))).toEqual([
+      'This wonder no longer exists', 'Wonders are not open right now',
+      'This island already has 5 wonders, remove one first', "The wonder's image or cells are not valid",
+    ])
+  })
 })

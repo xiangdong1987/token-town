@@ -9,6 +9,8 @@ mod meta;
 mod palette;
 pub mod preview;
 mod rules;
+pub mod wonder;
+mod wonder_preview;
 
 pub use catalog::{
     CheckOptions, CheckResult, Entry, check_all, check_asset, id_finding, load, load_checked,
@@ -17,6 +19,11 @@ pub use catalog::{
 pub use meta::{License, Meta, parse_meta};
 pub use palette::PALETTE;
 pub use rules::{Finding, Image, Report, decode, validate};
+pub use wonder::{
+    Cell, WONDER_HEIGHTS, WONDER_MAX_CELLS, WONDER_MAX_FILE_BYTES, WONDER_MAX_PIECES,
+    WONDER_PIECE_W, WonderReport, clean_atlas, validate_wonder,
+};
+pub use wonder_preview::render_wonder;
 
 use std::str::FromStr;
 

@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod auth;
 pub mod totp;
+mod wonders;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -44,6 +45,8 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/v1/members/{id}", get(member))
         .route("/admin/v1/members/{id}/ledger", get(member_ledger))
         .route("/admin/v1/actions", get(list_actions).post(create_action))
+        .route("/admin/v1/wonders", get(wonders::list))
+        .route("/admin/v1/wonders/{id}/preview.png", get(wonders::preview))
         // /admin/v1 下其他路径一律 JSON 404，不落到前端页面。
         .route("/admin/v1", any(not_found))
         .route("/admin/v1/{*rest}", any(not_found))

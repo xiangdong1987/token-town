@@ -122,8 +122,8 @@ impl IslandState {
                     if !matches!(self.terrain.tile(x, y), Some(Tile::Grass | Tile::River)) {
                         return Err("外海不能改造");
                     }
-                    if self.buildings.iter().any(|b| (b.x, b.y) == (x, y)) {
-                        return Err("请先移走建筑");
+                    if self.occupied(x, y) {
+                        return Err("请先移走建筑或奇观");
                     }
                 }
                 for &(x, y) in tiles {
@@ -156,7 +156,7 @@ impl IslandState {
                 let key = format!("{x},{y}");
                 match edit {
                     Edit::Move { to: (u, v), .. } => {
-                        if !land(*u, *v) || self.buildings.iter().any(|b| (b.x, b.y) == (*u, *v)) {
+                        if !land(*u, *v) || self.occupied(*u, *v) {
                             return Err("请选择空闲陆地");
                         }
                         self.buildings[i].x = *u;

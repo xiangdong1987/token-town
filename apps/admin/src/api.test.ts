@@ -6,8 +6,13 @@ import {
   adjustError,
   api,
   authNotice,
+  canRestore,
+  canTakedown,
+  previewError,
   reasonLabel,
   signed,
+  wonderPreviewUrl,
+  wonderStateLabel,
 } from './api'
 
 describe('adjustError', () => {
@@ -72,6 +77,76 @@ describe('request', () => {
     expect(err).toBeInstanceOf(ApiError)
     expect(err.status).toBe(401)
     expect(err.code).toBe('ADMIN_UNAUTHORIZED')
+  })
+})
+
+describe('wonders', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function stubFetch(body: string) {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(body, { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('列表带筛选与翻页游标', async () => {
+    const fetchMock = stubFetch('{"wonders":[],"nextBefore":null}')
+    await api.wonders('reported', 42)
+    expect(fetchMock.mock.calls[0][0]).toBe('/admin/v1/wonders?filter=reported&before=42')
+    expect(fetchMock.mock.calls[0][1].method).toBe('GET')
+    await api.wonders('all')
+    expect(fetchMock.mock.calls[1][0]).toBe('/admin/v1/wonders?filter=all')
+  })
+
+  it('下架带幂等键与奇观编号', async () => {
+    const fetchMock = stubFetch('{"id":1}')
+    await api.act({ type: 'takedown', wonderId: 7, reason: 'x' }, 'k-2')
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/admin/v1/actions')
+    expect(init.method).toBe('POST')
+    expect(init.headers['Idempotency-Key']).toBe('k-2')
+    expect(JSON.parse(init.body)).toEqual({ type: 'takedown', wonderId: 7, reason: 'x' })
+  })
+
+  it('效果图地址与动作名', () => {
+    expect(wonderPreviewUrl(7)).toBe('/admin/v1/wonders/7/preview.png')
+    expect(actionLabel('takedown')).toBe('撤下作品')
+    expect(actionLabel('restore')).toBe('恢复作品')
+  })
+
+  it('能下架和能恢复看有没有下架原因：自动隐藏未复核的两样都行，已拆除的同样处理', () => {
+    const can = (hiddenReason: string | null, reviewed: boolean) => {
+      const wonder = { hiddenReason, reviewed }
+      return [canTakedown(wonder), canRestore(wonder)]
+    }
+    // 展出中、或拆掉时没下架的。
+    expect(can(null, false)).toEqual([true, false])
+    expect(can(null, true)).toEqual([true, false])
+    // 下架的（不管拆没拆）。
+    expect(can('多人举报，等待运营处理', false)).toEqual([true, true])
+    expect(can('不合适', true)).toEqual([false, true])
+  })
+
+  it('已拆除又下架过的，两件事都显示出来', () => {
+    const label = (state: 'live' | 'hidden' | 'removed', hiddenReason: string | null, reviewed: boolean) =>
+      wonderStateLabel({ state, hiddenReason, reviewed })
+    expect(label('live', null, false)).toBe('展出中')
+    expect(label('hidden', 'x', true)).toBe('已下架')
+    expect(label('hidden', 'x', false)).toBe('自动隐藏，待处理')
+    expect(label('removed', null, false)).toBe('已拆除')
+    expect(label('removed', 'x', true)).toBe('已拆除 · 已下架')
+    expect(label('removed', 'x', false)).toBe('已拆除 · 自动隐藏，待处理')
+  })
+
+  it('效果图加载失败：只有按记录图片应已删除时才说已删除', () => {
+    const now = Date.parse('2026-12-24T00:00:00Z')
+    const error = (state: 'live' | 'hidden' | 'removed', purgeAfter: string | null) =>
+      previewError({ state, purgeAfter }, now)
+    expect(error('removed', null)).toBe('图片已删除')
+    expect(error('removed', '2026-12-23T00:00:00Z')).toBe('图片已删除')
+    expect(error('removed', '2026-12-30T00:00:00Z')).toBe('加载失败')
+    expect(error('live', null)).toBe('加载失败')
+    expect(error('hidden', null)).toBe('加载失败')
   })
 })
 

@@ -4,10 +4,14 @@ export const MAP_SIZE = 32
 export const TILE_W = 32
 export const TILE_H = 16
 export const ORIGIN_X = (MAP_SIZE * TILE_W) / 2
-export const ORIGIN_Y = 16
-/** 世界（画布）尺寸：地图菱形外加底部土坡与建筑余量。 */
+/** 顶部留白：96 像素高的奇观块从格中心往上占 88 像素，放在格 (0,0) 也不能被镜头边界裁掉。 */
+export const ORIGIN_Y = 80
+/** 世界（画布）尺寸：地图菱形外加顶部高图余量与底部土坡。 */
 export const WORLD_W = MAP_SIZE * TILE_W
-export const WORLD_H = MAP_SIZE * TILE_H + 48
+export const WORLD_H = MAP_SIZE * TILE_H + 96
+
+/** 没有可对准的商店时，镜头停在这个高度：地图菱形中心略偏下。 */
+export const FOCUS_Y = ORIGIN_Y + (MAP_SIZE * TILE_H) / 2 + 8
 
 /** 地块中心点的画布坐标。 */
 export function tileToScreen(x: number, y: number): { sx: number; sy: number } {

@@ -7,6 +7,11 @@ export function kindName(kind: Kind): string {
   return kindLabel(kind)
 }
 
+/** 奇观事件的标题由服务端在岛史里附带，生成的事件类型里没有。 */
+function wonderTitle(e: EventPayload): string | undefined {
+  return (e as { title?: string }).title
+}
+
 /** 岛史的一行说明。 */
 export function describeEvent(e: EventPayload): string {
   switch (e.type) {
@@ -33,6 +38,14 @@ export function describeEvent(e: EventPayload): string {
       return t('history.noteWritten', { seq: e.about_seq })
     case 'message_left':
       return t('history.messageLeft')
+    case 'wonder_placed': {
+      const title = wonderTitle(e)
+      return title ? t('history.wonderPlacedTitled', { title }) : t('history.wonderPlaced')
+    }
+    case 'wonder_removed': {
+      const title = wonderTitle(e)
+      return title ? t('history.wonderRemovedTitled', { title }) : t('history.wonderRemoved')
+    }
   }
 }
 
@@ -44,7 +57,7 @@ export interface ReplayNode {
 
 /**
  * 岛史里值得回看的时间点：建造前（第一次建造的前一条）、第一座住宅、开张、上架、每笔成交、
- * 补货、调价之后。按序号从旧到新。
+ * 补货、调价、奇观建成和拆除之后。按序号从旧到新。
  */
 export function replayNodes(events: IslandEvent[]): ReplayNode[] {
   const nodes: ReplayNode[] = []
@@ -79,6 +92,10 @@ export function replayNodes(events: IslandEvent[]): ReplayNode[] {
         break
       case 'price_changed':
         nodes.push({ seq: e.seq, label: t('history.afterPrice', { to: p.to }) })
+        break
+      case 'wonder_placed':
+      case 'wonder_removed':
+        nodes.push({ seq: e.seq, label: t('history.afterEdit', { edit: describeEvent(p) }) })
         break
     }
   }

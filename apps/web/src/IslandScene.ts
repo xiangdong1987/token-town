@@ -4,7 +4,7 @@ import type { Island } from './api'
 import Phaser from 'phaser'
 import type { Building, Kind } from './api'
 import { paintBuilding, type Painter } from './buildingArt'
-import { ORIGIN_X, TILE_H, WORLD_H, WORLD_W, pickZoom, tileToScreen, viewToTile } from './iso'
+import { FOCUS_Y, ORIGIN_X, TILE_H, WORLD_H, WORLD_W, pickZoom, tileToScreen, viewToTile } from './iso'
 import { shouldRefocus } from './focus'
 import { HARBOR_ART, moorings } from './harbor'
 import { ResidentLayer } from './ResidentLayer'
@@ -12,10 +12,12 @@ import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
 import { rocketOffset, rocketPose } from './rocket'
 import { SceneryLayer } from './SceneryLayer'
+import { WonderLayer } from './WonderLayer'
 import { GroundWeatherLayer } from './GroundWeatherLayer'
 import type { Weather } from './weather'
 import { PRELOAD_KINDS, anchorOf, spriteKeyFor, spriteUrl } from './sprites'
 import { drawTerrain, rowWidth, tileTop } from './terrainArt'
+import { type SceneWonder, blockedTiles } from './wonders'
 import { type ArtifactSign, FORMAT_ICON } from './artifacts'
 import { t } from './i18n'
 
@@ -37,6 +39,8 @@ export interface SceneView {
   errorTile: { x: number; y: number } | null
   /** 当前显示的岛；换岛时地图重新对焦 */
   islandId: number | null
+  /** 岛上的奇观（含预览）。 */
+  wonders?: SceneWonder[]
   /** 工作室上的作品牌（回放中为空）。 */
   artifacts?: ArtifactSign[]
   /** 随机点缀的种子；不给就用岛的编号（演示岛每次重播都换编号，所以要单独给一个固定的）。 */
@@ -57,6 +61,7 @@ interface SignHit {
 export class IslandScene extends Phaser.Scene {
   private residents = new ResidentLayer(this)
   private scenery = new SceneryLayer(this)
+  private wonderLayer = new WonderLayer(this)
   private groundWeather = new GroundWeatherLayer(this)
   /** 场景建好之前就收到的天气，建好后补上。 */
   private sky: Weather = 'sun'
@@ -129,7 +134,7 @@ export class IslandScene extends Phaser.Scene {
     cam.roundPixels = true
     cam.setBounds(0, 0, WORLD_W, WORLD_H)
     cam.setZoom(pickZoom(this.scale.width, this.scale.height))
-    cam.centerOn(ORIGIN_X, WORLD_H / 2)
+    cam.centerOn(ORIGIN_X, FOCUS_Y)
     this.scale.on('resize', this.onResize, this)
     this.events.once('shutdown', () => this.scale.off('resize', this.onResize, this))
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
@@ -205,7 +210,7 @@ export class IslandScene extends Phaser.Scene {
       const { sx, sy } = tileToScreen(shop.x, shop.y)
       this.cameras.main.centerOn(sx, sy)
     } else {
-      this.cameras.main.centerOn(ORIGIN_X, WORLD_H / 2)
+      this.cameras.main.centerOn(ORIGIN_X, FOCUS_Y)
     }
   }
 
@@ -289,7 +294,8 @@ export class IslandScene extends Phaser.Scene {
   }
 
   private occupied(x: number, y: number): boolean {
-    return [...this.view.buildings, ...this.view.draft].some((b) => b.x === x && b.y === y)
+    return [...this.view.buildings, ...this.view.draft, ...blockedTiles(this.view.wonders ?? [])]
+      .some((b) => b.x === x && b.y === y)
   }
 
   private redraw() {
@@ -297,6 +303,8 @@ export class IslandScene extends Phaser.Scene {
     this.animKey = ''
     drawTerrain(this.ground, this.view.terrain, this.time.now, this.view.paving)
     this.drawObjects()
+    // 奇观单独一层，不跟着 drawObjects 整体重画
+    this.wonderLayer.sync(this.view)
     this.drawHover()
   }
 
@@ -440,9 +448,11 @@ export class IslandScene extends Phaser.Scene {
     const mode = this.view.designing
     if (!h || (!this.view.tool && (!mode || mode === 'rename'))) return
     const occupied = this.occupied(h.x, h.y)
+    // 奇观脚下只能铺地：不能建造、挖河、搬过去，它本身也不能像建筑那样换色、拆除
+    const wonder = blockedTiles(this.view.wonders ?? []).some((c) => c.x === h.x && c.y === h.y)
     const ok = mode === 'river' ? this.tile(h.x, h.y) !== '~' && !occupied
-      : this.tile(h.x, h.y) === '.' && (mode === 'pave' || (mode === 'move' && this.view.selected)
-      || (mode ? occupied : !occupied))
+      : this.tile(h.x, h.y) === '.' && (mode === 'pave' || (!wonder && ((mode === 'move' && !!this.view.selected)
+      || (mode ? occupied : !occupied))))
     const { cx, top } = tileTop(h.x, h.y)
     g.fillStyle(ok ? 0xffffff : 0x2b2b2b, 1)
     for (let row = 0; row < TILE_H; row++) {

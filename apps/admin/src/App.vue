@@ -6,16 +6,18 @@ import OverviewView from './views/OverviewView.vue'
 import MembersView from './views/MembersView.vue'
 import MemberView from './views/MemberView.vue'
 import ActionsView from './views/ActionsView.vue'
+import WondersView from './views/WondersView.vue'
 
 const me = ref<AdminMe | null>(null)
 const checking = ref(true)
 const hash = ref(location.hash)
 
-// 简单的 hash 路由：#/overview、#/members、#/members/12、#/actions
+// 简单的 hash 路由：#/overview、#/members、#/members/12、#/wonders、#/actions
 const route = computed(() => {
   const m = hash.value.match(/^#\/members\/(\d+)/)
   if (m) return { name: 'member' as const, id: Number(m[1]) }
   if (hash.value.startsWith('#/members')) return { name: 'members' as const }
+  if (hash.value.startsWith('#/wonders')) return { name: 'wonders' as const }
   if (hash.value.startsWith('#/actions')) return { name: 'actions' as const }
   return { name: 'overview' as const }
 })
@@ -56,6 +58,7 @@ function expired() {
       <nav>
         <a href="#/overview" :class="{ on: route.name === 'overview' }">总览</a>
         <a href="#/members" :class="{ on: route.name === 'members' || route.name === 'member' }">玩家</a>
+        <a href="#/wonders" :class="{ on: route.name === 'wonders' }">奇观</a>
         <a href="#/actions" :class="{ on: route.name === 'actions' }">处置记录</a>
       </nav>
       <span class="muted">{{ me.username }}（{{ me.role === 'operator' ? '处置' : '只读' }}）</span>
@@ -67,6 +70,11 @@ function expired() {
       <MemberView
         v-else-if="route.name === 'member'"
         :id="route.id"
+        :can-act="me.role === 'operator'"
+        @expired="expired"
+      />
+      <WondersView
+        v-else-if="route.name === 'wonders'"
         :can-act="me.role === 'operator'"
         @expired="expired"
       />

@@ -5,6 +5,7 @@ import type { Edit } from './generated/Edit'
 import type { Target } from './generated/Target'
 import type { Tone } from './generated/Tone'
 import type { Surface } from './generated/Surface'
+import { blockedTiles } from './wonders'
 
 /** 词条键：显示时用 t() 取，才能跟随语言切换。 */
 export const targets: Record<Target, MessageKey> = { town: 'design.target_town', shop: 'design.target_shop', product: 'design.target_product' }
@@ -25,28 +26,34 @@ export function describeEdit(edit: Edit): string {
   }
 }
 
-export function previewDesign(island: Pick<Island, 'buildings' | 'paving' | 'tones' | 'terrain'>, edit?: Edit) {
+export function previewDesign(island: Pick<Island, 'buildings' | 'paving' | 'tones' | 'terrain' | 'wonders'>, edit?: Edit) {
   const paving = { ...island.paving }
   const colors = { ...island.tones }
   let buildings = island.buildings
   const terrain = [...island.terrain]
-  if (edit?.type === 'river') {
-    for (const [x, y] of edit.tiles) {
+  // 服务端会整条拒绝压到奇观上的挖河和搬迁，预演也整条不动
+  const taken = blockedTiles(island.wonders ?? [])
+  const underWonder = ([x, y]: [number, number]) => taken.some(c => c.x === x && c.y === y)
+  const refused = (edit?.type === 'river' && edit.tiles.some(underWonder)) ||
+    (edit?.type === 'move' && underWonder(edit.to))
+  const change = refused ? undefined : edit
+  if (change?.type === 'river') {
+    for (const [x, y] of change.tiles) {
       const row = terrain[y]
       terrain[y] = row.slice(0, x) + (row[x] === '=' ? '.' : '=') + row.slice(x + 1)
       delete paving[x + ',' + y]
     }
-  } else if (edit?.type === 'pave') {
-    for (const tile of edit.tiles) paving[tile.join(',')] = edit.surface
-  } else if (edit && edit.type !== 'rename') {
-    const key = `${edit.x},${edit.y}`
-    if (edit.type === 'paint') colors[key] = edit.tone
+  } else if (change?.type === 'pave') {
+    for (const tile of change.tiles) paving[tile.join(',')] = change.surface
+  } else if (change && change.type !== 'rename') {
+    const key = `${change.x},${change.y}`
+    if (change.type === 'paint') colors[key] = change.tone
     else {
-      const match = (b: Island['buildings'][number]) => b.x === edit.x && b.y === edit.y
-      if (edit.type === 'move') {
-        const [x, y] = edit.to
+      const match = (b: Island['buildings'][number]) => b.x === change.x && b.y === change.y
+      if (change.type === 'move') {
+        const [x, y] = change.to
         buildings = buildings.map(b => match(b) ? { ...b, x, y } : b)
-        if (colors[key]) colors[edit.to.join(',')] = colors[key]
+        if (colors[key]) colors[change.to.join(',')] = colors[key]
       } else buildings = buildings.filter(b => !match(b))
       delete colors[key]
     }

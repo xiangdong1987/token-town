@@ -33,10 +33,12 @@ import type { AuthNotice } from '../auth'
 import AccountPanel from './AccountPanel.vue'
 import DesignPanel from './DesignPanel.vue'
 import { previewDesign } from '../design'
+import { builtWonders, ghostWonders, wonderAt } from '../wonders'
 import EconomyPanel from './EconomyPanel.vue'
 import { useEconomy } from '../economy'
 import AgentPanel from './AgentPanel.vue'
 import BuildingInfoSign from './BuildingInfoSign.vue'
+import WonderCard from './WonderCard.vue'
 import BuyDialog from './BuyDialog.vue'
 import InventoryPanel from './InventoryPanel.vue'
 import GuestbookPanel from './GuestbookPanel.vue'
@@ -427,9 +429,14 @@ watch(cardDraft, (d) => {
 /** 展位所在的工作室（按 y、x 升序第一栋）。 */
 const studioSite = computed(() => (island.value ? exhibitSite(island.value.buildings) : null))
 
-/** 打开「AI 提的方案」面板时，本岛建造提案的建筑在地图上半透明预览。 */
+/** 打开「AI 提的方案」面板时，本岛提案要建的建筑和奇观在地图上半透明预览。 */
+const previewing = computed(() => drawerOpen.value && panel.value === 'ai')
 const proposalPreview = computed<Building[]>(() =>
-  drawerOpen.value && panel.value === 'ai' ? proposalBuildings(pending.value, island.value?.id ?? null) : [],
+  previewing.value ? proposalBuildings(pending.value, island.value?.id ?? null) : [],
+)
+/** 奇观不走 draft（那会让居民重新出生）；回放里不画。 */
+const wonderPreview = computed(() =>
+  previewing.value && !replaying.value ? ghostWonders(pending.value, island.value?.id ?? null) : [],
 )
 
 const errorTile = computed(() => {
@@ -452,6 +459,7 @@ const sceneView = computed(() => {
     npcSaleSeq: replaying.value ? 0 : events.value.reduce((seq, e) => e.payload.type === 'npc_sale' ? e.seq : seq, 0),
     inStock: (view.value?.shop?.listing?.stock ?? 0) > 0,
     ...design,
+    wonders: view.value ? [...builtWonders(view.value), ...wonderPreview.value] : [],
     // 作品牌：回放中不显示；跟随（改造预览中的）当前展位
     artifacts: artifactSigns({
       buildings: design.buildings,
@@ -498,14 +506,60 @@ async function runPreview() {
   }
 }
 
-/** 点中的贡献装饰：显示信息牌。建造或改造时点地块是放置，内置建筑与未收录的不弹。 */
+/** 点中的奇观或贡献装饰：显示信息牌。建造或改造时点地块是放置，内置建筑与未收录的不弹。 */
 const inspectedAt = ref<{ x: number; y: number } | null>(null)
-const inspected = computed(() => {
+/** 点中格子上的奇观；它的信息牌优先于建筑的。 */
+const inspectedWonder = computed(() => {
   const at = inspectedAt.value
+  return (at && wonderAt(view.value?.wonders ?? [], at.x, at.y)) || null
+})
+const inspected = computed(() => {
+  const at = inspectedWonder.value ? null : inspectedAt.value
   const b = at && view.value?.buildings.find((b) => b.x === at.x && b.y === at.y)
   return b && infoSignFor(b.kind) ? b : null
 })
 watch(() => props.islandId, () => (inspectedAt.value = null))
+
+const wonderBusy = ref(false)
+/** 当前这张牌上举报成功的奇观；牌关掉或换一件就清掉。 */
+const reportedWonder = ref<number | null>(null)
+watch(() => inspectedWonder.value?.id, () => (reportedWonder.value = null))
+
+function wonderFailure(e: unknown, network: string) {
+  notice.value = e instanceof ApiError && e.code !== 'NETWORK' ? e.message : network
+}
+
+async function removeWonder(wonderId: number) {
+  const id = island.value?.id
+  if (id == null || wonderBusy.value) return
+  wonderBusy.value = true
+  notice.value = ''
+  try {
+    await api.removeWonder(id, wonderId)
+  } catch (e) {
+    // 找不到说明已经拆掉了（比如上次其实成功、回包丢了）：按成功处理
+    if (!(e instanceof ApiError && e.code === 'WONDER_NOT_FOUND')) return wonderFailure(e, t('wonders.removeNetwork'))
+  } finally {
+    wonderBusy.value = false
+  }
+  if (id !== props.islandId) return
+  if (inspectedWonder.value?.id === wonderId) inspectedAt.value = null
+  await load()
+}
+
+async function reportWonder(wonderId: number) {
+  if (wonderBusy.value) return
+  wonderBusy.value = true
+  notice.value = ''
+  try {
+    await api.reportWonder(wonderId)
+    if (inspectedWonder.value?.id === wonderId) reportedWonder.value = wonderId
+  } catch (e) {
+    wonderFailure(e, t('wonders.reportNetwork'))
+  } finally {
+    wonderBusy.value = false
+  }
+}
 
 function onTile(x: number, y: number) {
   if (!tool.value && !designer.value) inspectedAt.value = { x, y }
@@ -1210,6 +1264,20 @@ async function copyLink() {
     </aside>
 
     <BuildingInfoSign v-if="inspected" :building="inspected" @close="inspectedAt = null" />
+    <WonderCard
+      v-if="inspectedWonder && view"
+      :key="`${inspectedWonder.id}-${replaying}`"
+      :wonder="inspectedWonder"
+      :owner-name="view.owner.nickname"
+      :is-owner="isOwner"
+      :logged-in="!!me.member"
+      :replaying="replaying"
+      :busy="wonderBusy"
+      :reported="reportedWonder === inspectedWonder.id"
+      @close="inspectedAt = null"
+      @remove="removeWonder(inspectedWonder.id)"
+      @report="reportWonder(inspectedWonder.id)"
+    />
     <div v-if="loadError" class="pixel-box toast error" :class="{ lifted: replaying }">{{ loadError }}</div>
     <div v-else-if="notice" class="pixel-box toast" :class="{ lifted: replaying }">{{ notice }}</div>
     <div v-else-if="isOwner && tool && canWrite" class="pixel-box toast">{{ t('island.placeHint') }}</div>

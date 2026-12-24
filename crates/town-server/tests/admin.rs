@@ -79,6 +79,13 @@ fn admin_endpoints(pid: i64) -> Vec<(Method, String, Option<Value>)> {
         (Method::GET, format!("/admin/v1/members/{pid}"), None),
         (Method::GET, format!("/admin/v1/members/{pid}/ledger"), None),
         (Method::GET, "/admin/v1/actions".into(), None),
+        (Method::GET, "/admin/v1/wonders".into(), None),
+        (Method::GET, "/admin/v1/wonders/1/preview.png".into(), None),
+        (
+            Method::POST,
+            "/admin/v1/actions".into(),
+            Some(json!({"type": "takedown", "wonderId": 1, "reason": "x"})),
+        ),
         (
             Method::POST,
             "/admin/v1/actions".into(),

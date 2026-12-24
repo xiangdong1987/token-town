@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use town_core::island::{Action, Building, EventPayload, Icon, IslandState, Listing, simulate};
 use town_core::terrain::Terrain;
+use town_core::wonder::{Cell, Wonder};
 use town_core::{Kind, RULES_VERSION, RuleError, STARTING_BALANCE};
 
 use crate::auth::{Player, digest};
@@ -14,8 +15,10 @@ use crate::{AppState, IslandChanged, Notice};
 
 mod design;
 mod economy;
+mod wonder;
 
 pub use design::preview_redesign;
+pub use wonder::preview as preview_wonder;
 
 const MAX_KEY_LEN: usize = 128;
 /// 提案确认专用的幂等键前缀（`proposal:<编号>`），玩家自己的请求不能用。
@@ -81,6 +84,35 @@ enum Command {
     Report {
         #[serde(rename = "contentId")]
         content_id: i64,
+    },
+    /// 建一件奇观，只由提案确认发出（见 [`wonder::place`]）。
+    #[serde(rename = "place_wonder")]
+    PlaceWonder {
+        #[serde(rename = "islandId")]
+        island_id: i64,
+        title: String,
+        description: String,
+        model: String,
+        pieces: u32,
+        #[serde(rename = "pieceHeight")]
+        piece_height: u32,
+        content: String,
+        cells: Vec<Cell>,
+        replaces: Option<i64>,
+    },
+    /// 岛主拆除本岛的一件奇观。
+    #[serde(rename = "remove_wonder")]
+    RemoveWonder {
+        #[serde(rename = "islandId")]
+        island_id: i64,
+        #[serde(rename = "wonderId")]
+        wonder_id: i64,
+    },
+    /// 成员举报别人的一件奇观；每人每件只记一次。
+    #[serde(rename = "report_wonder")]
+    ReportWonder {
+        #[serde(rename = "wonderId")]
+        wonder_id: i64,
     },
 }
 
@@ -250,6 +282,40 @@ pub async fn run(
         Command::Report { content_id } => {
             (report(tx, state, player, content_id).await?, Vec::new())
         }
+        Command::PlaceWonder {
+            island_id,
+            title,
+            description,
+            model,
+            pieces,
+            piece_height,
+            content,
+            cells,
+            replaces,
+        } => {
+            // 只有提案确认能用这个前缀（见 execute）。
+            if !key.starts_with(PROPOSAL_KEY_PREFIX) {
+                return Err(ApiError::bad_request("奇观只能通过 AI 提案提交"));
+            }
+            // 不信任库里存的提案内容，确认时重新清洗。
+            let draft = crate::wonders::sanitize(
+                island_id,
+                &title,
+                &description,
+                &model,
+                pieces,
+                piece_height,
+                &content,
+                &cells,
+                replaces,
+            )?;
+            wonder::place(tx, state, player, command_id, draft).await?
+        }
+        Command::RemoveWonder {
+            island_id,
+            wonder_id,
+        } => wonder::remove(tx, state, player, command_id, island_id, wonder_id).await?,
+        Command::ReportWonder { wonder_id } => wonder::report(tx, state, player, wonder_id).await?,
     };
 
     sqlx::query("UPDATE commands SET result = $1 WHERE id = $2")
@@ -357,6 +423,7 @@ async fn claim_daily_command(
             code: e.code(),
             message: e.to_string(),
             index: None,
+            extra: None,
         })?;
     sqlx::query(
         "UPDATE memberships SET balance = $1, last_claim_day = $2 WHERE world_id = $3 AND player_id = $4",
@@ -466,6 +533,17 @@ pub async fn load_island(
         None => None,
     };
 
+    let wonders: Vec<(i64, sqlx::types::Json<Vec<Cell>>)> = sqlx::query_as(
+        "SELECT id, cells FROM wonders WHERE island_id = $1 AND removed_at IS NULL ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let wonders = wonders
+        .into_iter()
+        .map(|(id, sqlx::types::Json(cells))| Wonder { id, cells })
+        .collect();
+
     let original_terrain = terrain.clone();
     let mut terrain = terrain;
     for &(x, y) in &design.river_changes {
@@ -480,6 +558,7 @@ pub async fn load_island(
             design,
             terrain,
             buildings,
+            wonders,
             listing,
         },
         listing_row,
@@ -1257,6 +1336,7 @@ fn purchase_error(e: RuleError) -> ApiError {
         code: e.code(),
         message: e.to_string(),
         index: None,
+        extra: None,
     }
 }
 

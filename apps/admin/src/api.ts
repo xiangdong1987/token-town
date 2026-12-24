@@ -62,6 +62,29 @@ export interface AdminAction {
 export type ActionRequest =
   | { type: 'freeze' | 'unfreeze'; playerId: number; reason: string }
   | { type: 'adjust'; playerId: number; amount: number; reason: string }
+  | { type: 'takedown' | 'restore'; wonderId: number; reason: string }
+
+export type WonderFilter = 'all' | 'reported' | 'hidden'
+
+export interface Wonder {
+  id: number
+  islandId: number
+  owner: { id: number; nickname: string }
+  title: string
+  description: string
+  model: string
+  pieces: number
+  cells: number
+  /** 举报过它的不同玩家数。 */
+  reports: number
+  state: 'live' | 'hidden' | 'removed'
+  hiddenReason: string | null
+  reviewed: boolean
+  createdAt: string
+  removedAt: string | null
+  /** 已拆除的奇观：效果图在这个时间删除。 */
+  purgeAfter: string | null
+}
 
 export class ApiError extends Error {
   constructor(
@@ -120,7 +143,41 @@ export const api = {
       `/actions${s ? `?${s}` : ''}`,
     )
   },
+  wonders: (filter: WonderFilter, before?: number) =>
+    request<{ wonders: Wonder[]; nextBefore: number | null }>(
+      'GET',
+      `/wonders?filter=${filter}${before ? `&before=${before}` : ''}`,
+    ),
   act: (body: ActionRequest, key: string) => request<AdminAction>('POST', '/actions', body, key),
+}
+
+/** 奇观拼好的效果图；图片删除后这个地址返回 404。 */
+export function wonderPreviewUrl(id: number): string {
+  return `${BASE}/wonders/${id}/preview.png`
+}
+
+// 已拆除的行 state 恒为 removed，是否下架看 hiddenReason（下架时且仅下架时非空）。
+
+/** 能下架：运营没下过架（拆掉的也算）。被举报自动隐藏（未复核）的也算，下架即确认。 */
+export function canTakedown(w: Pick<Wonder, 'hiddenReason' | 'reviewed'>): boolean {
+  return w.hiddenReason === null || !w.reviewed
+}
+
+export function canRestore(w: Pick<Wonder, 'hiddenReason'>): boolean {
+  return w.hiddenReason !== null
+}
+
+/** 列表里的状态文字；拆掉又下架过的两样都写。 */
+export function wonderStateLabel(w: Pick<Wonder, 'state' | 'hiddenReason' | 'reviewed'>): string {
+  const hidden = w.hiddenReason === null ? '' : w.reviewed ? '已下架' : '自动隐藏，待处理'
+  if (w.state === 'removed') return hidden ? `已拆除 · ${hidden}` : '已拆除'
+  return hidden || '展出中'
+}
+
+/** 效果图加载失败时显示什么：只有按这行记录图片应已删除时才说已删除。 */
+export function previewError(w: Pick<Wonder, 'state' | 'purgeAfter'>, now = Date.now()): string {
+  const gone = w.state === 'removed' && (!w.purgeAfter || Date.parse(w.purgeAfter) <= now)
+  return gone ? '图片已删除' : '加载失败'
 }
 
 /** 发起 GitHub 登录的地址（回调后回到 /admin/?auth=…）。 */
@@ -161,6 +218,7 @@ const ACTIONS: Record<string, string> = {
   unfreeze: '解冻',
   adjust: '调整单',
   takedown: '撤下作品',
+  restore: '恢复作品',
   set_param: '参数配置',
   award: '贡献奖励',
 }

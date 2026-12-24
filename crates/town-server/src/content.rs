@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use crate::error::ApiResult;
+use crate::wonders;
 
 /// 被岛主隐藏或被运营屏蔽的内容统一显示为这句话。
 pub const HIDDEN_TEXT: &str = "（内容已隐藏）";
@@ -70,7 +71,8 @@ pub async fn load_contents(
 /// 岛史事件行：序号、发生时间、操作者昵称、载荷。
 pub type EventRow = (i64, String, String, Value);
 
-/// 把一页事件转成对外形状；note_written / message_left 附带 `content`（一页只查一次内容表）。
+/// 把一页事件转成对外形状；note_written / message_left 附带 `content`，wonder_placed /
+/// wonder_removed 的载荷附带 `title`（一页内容表、奇观表各只查一次）。
 pub async fn render_events(
     conn: &mut PgConnection,
     world_id: i64,
@@ -81,6 +83,11 @@ pub async fn render_events(
         .filter_map(|(_, _, _, p)| referenced_content(p))
         .collect();
     let contents = load_contents(conn, world_id, &ids).await?;
+    let wonder_ids: Vec<i64> = rows
+        .iter()
+        .filter_map(|(_, _, _, p)| wonders::referenced_wonder(p))
+        .collect();
+    let titles = wonders::load_titles(conn, world_id, &wonder_ids).await?;
     Ok(rows
         .into_iter()
         .map(|(seq, at, actor, payload)| {
@@ -90,6 +97,11 @@ pub async fn render_events(
                 referenced_content(&event["payload"]).and_then(|id| contents.get(&id))
             {
                 event["content"] = content.clone();
+            }
+            if let Some(title) =
+                wonders::referenced_wonder(&event["payload"]).and_then(|id| titles.get(&id))
+            {
+                event["payload"]["title"] = json!(title);
             }
             event
         })

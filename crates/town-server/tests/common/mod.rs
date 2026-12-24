@@ -72,6 +72,16 @@ pub async fn setup_with(github: Option<town_server::GithubConfig>) -> Env {
     setup_full(github, None).await
 }
 
+/// 新建临时库并启动服务，打开奇观提交开关（`TOWN_WONDERS=1`）。
+pub async fn setup_wonders() -> Env {
+    let db_url = create_db().await;
+    let pool = town_server::connect(&db_url).await.unwrap();
+    let mut state = town_server::prepare(pool.clone(), 20261218).await.unwrap();
+    state.wonders_open = true;
+    let app = town_server::app(state, None);
+    Env { db_url, pool, app }
+}
+
 /// 启用假 GitHub 并按 `signup` 设置开放注册。
 pub async fn setup_signup(github: &FakeGithub, signup: Option<town_server::OpenSignup>) -> Env {
     let db_url = create_db().await;

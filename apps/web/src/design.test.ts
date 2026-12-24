@@ -37,3 +37,20 @@ it('一次预览填河与挖河，清除水下铺装且保留原始地形', () =
   expect(view.paving).toEqual({})
   expect(island.terrain).toEqual(['.=..'])
 })
+
+it('move onto a wonder tile and river under a wonder are refused', () => {
+  const wonder = {
+    id: 1, title: '长城', description: '', model: '', pieces: 1, pieceHeight: 48,
+    cells: [[1, 0, 0]] as [number, number, number][], state: 'hidden' as const,
+  }
+  const before = { ...island, wonders: [wonder] }
+  const moved = previewDesign(before, { type: 'move', x: 4, y: 7, to: [1, 0] })
+  expect(moved.buildings).toEqual(island.buildings)
+  expect(moved.tones).toEqual(island.tones)
+  const dug = previewDesign({ ...before, paving: { '0,0': 'stone' } }, { type: 'river', tiles: [[0, 0], [1, 0]] })
+  expect(dug.terrain).toEqual(island.terrain)
+  expect(dug.paving).toEqual({ '0,0': 'stone' })
+  // 回放里已拆除的奇观当时也占着格
+  const past = previewDesign({ ...island, wonders: [{ ...wonder, state: 'removed' as const }] }, { type: 'river', tiles: [[1, 0]] })
+  expect(past.terrain).toEqual(island.terrain)
+})

@@ -46,6 +46,8 @@
 
 4. M4 · 自带 AI：用自己的 AI 客户端（如 Claude Code）读取世界、为你提出建造或购买方案，你在网页上确认后才执行。推荐远程连接：在 Claude Code 里运行 `claude mcp add --transport http town <站点>/mcp`，再在浏览器里点「允许」；也可以用本地适配器 `town-mcp`（`just mcp-build` 构建，凭据存在系统钥匙串）。游戏服务器不调用任何模型。连接、授权与撤销见 [连接你自己的 AI](docs/connect-ai.md)。
 
+   **岛上奇观**（默认关闭，启动服务时设置 `TOWN_WONDERS=1` 才接受新的）：对你的 AI 说「在我的岛上造一座长城」，它会自己画一件占很多格的大作品提交上来，在你的岛上以半透明预览，你确认后建成，没登录的访客也能看到。被举报或被运营下架的奇观会隐藏。画布要求和规则见[设计文档](docs/superpowers/specs/2026-12-23-island-wonders-design.md)，上线步骤见[部署](docs/deploy.md)。
+
 5. 找回登录 / GitHub 登录（可选）：注册 OAuth App、配置环境变量、运营发登录链接见 [GitHub 登录与找回](docs/github-login.md)。
 
    ```bash
@@ -70,6 +72,7 @@ just db && just test-db   # 连真实 PostgreSQL 的测试
 | `TOWN_WEB_DIR` | `apps/web/dist` | 网页构建产物 |
 | `TOWN_MAP_SEED` | `20261218` | 世界地图种子，只在首次建世界时写入 |
 | `TOWN_PUBLIC_URL` | `http://{TOWN_ADDR}` | 生成邀请链接和 GitHub 回调地址用的地址 |
+| `TOWN_WONDERS` | 关闭 | 设为 `1` 才接受新的奇观提案；打开后不要退回没有奇观的旧版本，见 [部署](docs/deploy.md) |
 | `TOWN_GITHUB_CLIENT_ID`、`TOWN_GITHUB_CLIENT_SECRET` | 无 | GitHub 登录，两个都设了才启用，见 [GitHub 登录与找回](docs/github-login.md) |
 
 部署到自己的服务器（数据库与服务两个独立的 Compose 栈，Caddy 自动 HTTPS；邀请、升级、备份恢复）见 [部署](docs/deploy.md)。

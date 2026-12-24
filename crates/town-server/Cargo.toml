@@ -30,6 +30,7 @@ tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["fs"] }
 town-core = { path = "../town-core" }
 town-tools = { path = "../town-tools" }
+town-assets = { path = "../town-assets" }
 rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 hmac = "0.13.0"
 sha1 = "0.11.0"
@@ -40,6 +41,5 @@ http-body-util = "0.1.5"
 png = "0.18.1"
 rmcp = { version = "3.16.0", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
 tokio = { version = "1.54.2", features = ["io-util", "process"] }
-town-assets = { path = "../town-assets" }
 # 测试带上 town-core 的样例贡献素材。
 town-core = { path = "../town-core", features = ["contrib-fixtures"] }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAP_SIZE, pickZoom, screenToTile, tileToScreen, viewToTile } from './iso'
+import { MAP_SIZE, TILE_H, WORLD_H, pickZoom, screenToTile, tileToScreen, viewToTile } from './iso'
 
 describe('等距坐标', () => {
   it('每个地块中心都换算回同一地块', () => {
@@ -9,6 +9,11 @@ describe('等距坐标', () => {
         expect(screenToTile(sx, sy)).toEqual({ x, y })
       }
     }
+  })
+
+  it('a 96px piece on tile (0,0) stays inside the world', () => {
+    expect(tileToScreen(0, 0).sy - 88).toBeGreaterThanOrEqual(0)
+    expect(tileToScreen(MAP_SIZE - 1, MAP_SIZE - 1).sy + TILE_H / 2).toBeLessThanOrEqual(WORLD_H)
   })
 
   it('地图外返回 null', () => {

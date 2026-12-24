@@ -9,6 +9,7 @@ import type { Edit } from '../generated/Edit'
 import type { Target } from '../generated/Target'
 import type { Surface } from '../generated/Surface'
 import type { Tone } from '../generated/Tone'
+import { blockedTiles } from '../wonders'
 
 const props = defineProps<{ island: Island; day: number }>()
 const emit = defineEmits<{ refresh: []; saved: [message: string]; back: [] }>()
@@ -73,9 +74,10 @@ watch(() => props.island.buildings, (_, previous) => {
 function tile(x: number, y: number) {
   if (busy.value || mode.value === 'rename') return
   error.value = ''
+  const wonder = blockedTiles(props.island.wonders ?? []).some(c => c.x === x && c.y === y)
   if (mode.value === 'river') {
     if (props.island.terrain[y]?.[x] === '~') { error.value = t('design.openSea'); return }
-    if (props.island.buildings.some(b => b.x === x && b.y === y)) { error.value = t('design.moveBuildingFirst'); return }
+    if (wonder || props.island.buildings.some(b => b.x === x && b.y === y)) { error.value = t('design.moveBuildingFirst'); return }
   } else if (props.island.terrain[y]?.[x] !== '.') { error.value = t('design.pickLand'); return }
   if (mode.value === 'pave' || mode.value === 'river') {
     const index = tiles.value.findIndex(([u, v]) => x === u && y === v)
@@ -86,7 +88,10 @@ function tile(x: number, y: number) {
   }
   const building = props.island.buildings.find(b => b.x === x && b.y === y)
   if (building) source.value = x + ',' + y
-  else if (mode.value === 'move' && selected.value) to.value = [x, y]
+  else if (mode.value === 'move' && selected.value) {
+    if (wonder) error.value = t('design.moveBuildingFirst')
+    else to.value = [x, y]
+  }
   else error.value = t('design.pickBuilding')
 }
 defineExpose({ tile, edit, source, mode })

@@ -8,3 +8,4 @@ pub mod artifact;
 pub mod client;
 pub mod token;
 pub mod tools;
+pub mod wonder;
