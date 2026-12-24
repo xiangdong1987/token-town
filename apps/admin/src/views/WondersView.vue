@@ -7,7 +7,9 @@ import {
   canTakedown,
   formatTime,
   newKey,
+  previewError,
   wonderPreviewUrl,
+  wonderStateLabel,
   type Wonder,
   type WonderFilter,
 } from '../api'
@@ -39,6 +41,8 @@ async function load(before?: number) {
   try {
     const r = await api.wonders(filter.value, before)
     if (seq !== latest) return
+    // 整页重新加载时，之前加载失败的效果图再试一次。
+    if (!before) noImage.value.clear()
     wonders.value = before ? [...wonders.value, ...r.wonders] : r.wonders
     nextBefore.value = r.nextBefore
   } catch (e) {
@@ -55,15 +59,8 @@ function choose(value: WonderFilter) {
   filter.value = value
   wonders.value = []
   nextBefore.value = null
-  noImage.value.clear()
   target.value = null
   load()
-}
-
-function stateLabel(w: Wonder): string {
-  if (w.state === 'live') return '展出中'
-  if (w.state === 'removed') return '已拆除'
-  return w.reviewed ? '已下架' : '自动隐藏，待处理'
 }
 
 // 处置表单。同一次填写用同一个幂等键，网络重试不会重复执行；重新打开换新键。
@@ -136,12 +133,13 @@ async function submit() {
           <tr>
             <td>{{ w.id }}</td>
             <td>
-              <span v-if="noImage.has(w.id)" class="muted">图片已删除</span>
+              <span v-if="noImage.has(w.id)" class="muted">{{ previewError(w) }}</span>
               <a v-else :href="wonderPreviewUrl(w.id)" target="_blank" rel="noopener">
                 <img
                   class="preview"
                   :src="wonderPreviewUrl(w.id)"
                   :alt="`奇观 #${w.id} 效果图`"
+                  loading="lazy"
                   @error="noImage.add(w.id)"
                 />
               </a>
@@ -158,7 +156,7 @@ async function submit() {
             <td class="num">{{ w.cells }}</td>
             <td class="num" :class="{ neg: w.reports > 0 }">{{ w.reports }}</td>
             <td class="text">
-              <span class="tag" :class="{ frozen: w.state === 'hidden' }">{{ stateLabel(w) }}</span>
+              <span class="tag" :class="{ frozen: w.hiddenReason !== null }">{{ wonderStateLabel(w) }}</span>
               <div class="muted">{{ w.reviewed ? '已复核' : '未复核' }}</div>
               <div v-if="w.hiddenReason" class="muted">下架原因：{{ w.hiddenReason }}</div>
             </td>
@@ -193,9 +191,13 @@ async function submit() {
               <form class="form" @submit.prevent="submit">
                 <p class="muted">
                   {{
-                    target.type === 'takedown'
-                      ? '下架后图片和文字不再公开；奇观仍占着格子，由岛主自己拆除。'
-                      : '恢复后重新公开，并算作已复核：之后的举报只计数，不再自动隐藏。'
+                    w.state === 'removed'
+                      ? target.type === 'takedown'
+                        ? '下架后岛史和回放里的标题不再公开。'
+                        : '恢复后岛史和回放里的标题重新公开。'
+                      : target.type === 'takedown'
+                        ? '下架后图片和文字不再公开；奇观仍占着格子，由岛主自己拆除。'
+                        : '恢复后重新公开，并算作已复核：之后的举报只计数，不再自动隐藏。'
                   }}
                 </p>
                 <label>

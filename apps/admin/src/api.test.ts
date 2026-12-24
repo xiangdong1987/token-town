@@ -8,9 +8,11 @@ import {
   authNotice,
   canRestore,
   canTakedown,
+  previewError,
   reasonLabel,
   signed,
   wonderPreviewUrl,
+  wonderStateLabel,
 } from './api'
 
 describe('adjustError', () => {
@@ -112,17 +114,39 @@ describe('wonders', () => {
     expect(actionLabel('restore')).toBe('恢复作品')
   })
 
-  it('能下架和能恢复的状态：自动隐藏未复核的两样都行，已拆除的都不行', () => {
-    const can = (state: 'live' | 'hidden' | 'removed', reviewed: boolean) => {
-      const wonder = { state, reviewed }
+  it('能下架和能恢复看有没有下架原因：自动隐藏未复核的两样都行，已拆除的同样处理', () => {
+    const can = (hiddenReason: string | null, reviewed: boolean) => {
+      const wonder = { hiddenReason, reviewed }
       return [canTakedown(wonder), canRestore(wonder)]
     }
-    expect(can('live', false)).toEqual([true, false])
-    expect(can('live', true)).toEqual([true, false])
-    expect(can('hidden', false)).toEqual([true, true])
-    expect(can('hidden', true)).toEqual([false, true])
-    expect(can('removed', false)).toEqual([false, false])
-    expect(can('removed', true)).toEqual([false, false])
+    // 展出中、或拆掉时没下架的。
+    expect(can(null, false)).toEqual([true, false])
+    expect(can(null, true)).toEqual([true, false])
+    // 下架的（不管拆没拆）。
+    expect(can('多人举报，等待运营处理', false)).toEqual([true, true])
+    expect(can('不合适', true)).toEqual([false, true])
+  })
+
+  it('已拆除又下架过的，两件事都显示出来', () => {
+    const label = (state: 'live' | 'hidden' | 'removed', hiddenReason: string | null, reviewed: boolean) =>
+      wonderStateLabel({ state, hiddenReason, reviewed })
+    expect(label('live', null, false)).toBe('展出中')
+    expect(label('hidden', 'x', true)).toBe('已下架')
+    expect(label('hidden', 'x', false)).toBe('自动隐藏，待处理')
+    expect(label('removed', null, false)).toBe('已拆除')
+    expect(label('removed', 'x', true)).toBe('已拆除 · 已下架')
+    expect(label('removed', 'x', false)).toBe('已拆除 · 自动隐藏，待处理')
+  })
+
+  it('效果图加载失败：只有按记录图片应已删除时才说已删除', () => {
+    const now = Date.parse('2026-12-24T00:00:00Z')
+    const error = (state: 'live' | 'hidden' | 'removed', purgeAfter: string | null) =>
+      previewError({ state, purgeAfter }, now)
+    expect(error('removed', null)).toBe('图片已删除')
+    expect(error('removed', '2026-12-23T00:00:00Z')).toBe('图片已删除')
+    expect(error('removed', '2026-12-30T00:00:00Z')).toBe('加载失败')
+    expect(error('live', null)).toBe('加载失败')
+    expect(error('hidden', null)).toBe('加载失败')
   })
 })
 

@@ -156,13 +156,28 @@ export function wonderPreviewUrl(id: number): string {
   return `${BASE}/wonders/${id}/preview.png`
 }
 
-/** 能下架：还在岛上且运营没下过架。被举报自动隐藏（未复核）的也算，下架即确认。 */
-export function canTakedown(w: Pick<Wonder, 'state' | 'reviewed'>): boolean {
-  return w.state === 'live' || (w.state === 'hidden' && !w.reviewed)
+// 已拆除的行 state 恒为 removed，是否下架看 hiddenReason（下架时且仅下架时非空）。
+
+/** 能下架：运营没下过架（拆掉的也算）。被举报自动隐藏（未复核）的也算，下架即确认。 */
+export function canTakedown(w: Pick<Wonder, 'hiddenReason' | 'reviewed'>): boolean {
+  return w.hiddenReason === null || !w.reviewed
 }
 
-export function canRestore(w: Pick<Wonder, 'state'>): boolean {
-  return w.state === 'hidden'
+export function canRestore(w: Pick<Wonder, 'hiddenReason'>): boolean {
+  return w.hiddenReason !== null
+}
+
+/** 列表里的状态文字；拆掉又下架过的两样都写。 */
+export function wonderStateLabel(w: Pick<Wonder, 'state' | 'hiddenReason' | 'reviewed'>): string {
+  const hidden = w.hiddenReason === null ? '' : w.reviewed ? '已下架' : '自动隐藏，待处理'
+  if (w.state === 'removed') return hidden ? `已拆除 · ${hidden}` : '已拆除'
+  return hidden || '展出中'
+}
+
+/** 效果图加载失败时显示什么：只有按这行记录图片应已删除时才说已删除。 */
+export function previewError(w: Pick<Wonder, 'state' | 'purgeAfter'>, now = Date.now()): string {
+  const gone = w.state === 'removed' && (!w.purgeAfter || Date.parse(w.purgeAfter) <= now)
+  return gone ? '图片已删除' : '加载失败'
 }
 
 /** 发起 GitHub 登录的地址（回调后回到 /admin/?auth=…）。 */
