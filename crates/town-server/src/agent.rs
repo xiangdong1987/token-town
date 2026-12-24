@@ -379,7 +379,7 @@ pub(crate) async fn revoke_connection(
         .await?;
     sqlx::query_scalar(
         "UPDATE proposals SET status = 'revoked', decided_at = now(),
-                payload = CASE WHEN kind = 'artifact' THEN payload - 'content' ELSE payload END
+                payload = CASE WHEN kind IN ('artifact', 'wonder') THEN payload - 'content' ELSE payload END
          WHERE grant_id = $1 AND status = 'pending' RETURNING id",
     )
     .bind(grant_id)

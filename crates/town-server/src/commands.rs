@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use town_core::island::{Action, Building, EventPayload, Icon, IslandState, Listing, simulate};
 use town_core::terrain::Terrain;
+use town_core::wonder::{Cell, Wonder};
 use town_core::{Kind, RULES_VERSION, RuleError, STARTING_BALANCE};
 
 use crate::auth::{Player, digest};
@@ -14,8 +15,10 @@ use crate::{AppState, IslandChanged, Notice};
 
 mod design;
 mod economy;
+mod wonder;
 
 pub use design::preview_redesign;
+pub use wonder::preview as preview_wonder;
 
 const MAX_KEY_LEN: usize = 128;
 /// 提案确认专用的幂等键前缀（`proposal:<编号>`），玩家自己的请求不能用。
@@ -357,6 +360,7 @@ async fn claim_daily_command(
             code: e.code(),
             message: e.to_string(),
             index: None,
+            extra: None,
         })?;
     sqlx::query(
         "UPDATE memberships SET balance = $1, last_claim_day = $2 WHERE world_id = $3 AND player_id = $4",
@@ -466,6 +470,17 @@ pub async fn load_island(
         None => None,
     };
 
+    let wonders: Vec<(i64, sqlx::types::Json<Vec<Cell>>)> = sqlx::query_as(
+        "SELECT id, cells FROM wonders WHERE island_id = $1 AND removed_at IS NULL ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let wonders = wonders
+        .into_iter()
+        .map(|(id, sqlx::types::Json(cells))| Wonder { id, cells })
+        .collect();
+
     let original_terrain = terrain.clone();
     let mut terrain = terrain;
     for &(x, y) in &design.river_changes {
@@ -480,7 +495,7 @@ pub async fn load_island(
             design,
             terrain,
             buildings,
-            wonders: Vec::new(),
+            wonders,
             listing,
         },
         listing_row,
@@ -1258,6 +1273,7 @@ fn purchase_error(e: RuleError) -> ApiError {
         code: e.code(),
         message: e.to_string(),
         index: None,
+        extra: None,
     }
 }
 

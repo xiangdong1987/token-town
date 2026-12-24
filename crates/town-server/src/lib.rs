@@ -14,6 +14,7 @@ mod error;
 mod mcp;
 mod oauth;
 mod proposals;
+mod wonders;
 
 use std::path::PathBuf;
 
@@ -83,6 +84,13 @@ pub struct AppState {
     /// 远程 MCP 回调本机用的地址（`/mcp` 把工具调用转回自己的 `/api/v1`）。由 `main` 按实际监听端口设为
     /// `http://127.0.0.1:<端口>`；None（只在测试里不监听端口时）则 `/mcp` 返回 503。
     pub self_url: Option<String>,
+    /// 是否接受新的奇观提案（`TOWN_WONDERS=1`）；已有的奇观不受影响。由 main 从环境变量设置。
+    pub wonders_open: bool,
+}
+
+/// 奇观提交开关：只有 `TOWN_WONDERS` 去首尾空白后恰为 `1` 才打开。
+pub fn wonders_open_from(lookup: impl Fn(&str) -> Option<String>) -> bool {
+    lookup("TOWN_WONDERS").as_deref().map(str::trim) == Some("1")
 }
 
 /// 开放注册的限制：GitHub 账号至少注册满 `min_github_days` 天，全服每个 UTC 自然日最多
@@ -120,7 +128,7 @@ impl OpenSignup {
     }
 }
 
-/// 清掉已处理或已过期的作品提案里的正文，返回清理的行数。`main` 定期调用；提交新提案时也会顺带清理。
+/// 清掉已处理或已过期的作品、奇观提案里的正文，返回清理的行数。`main` 定期调用；提交新提案时也会顺带清理。
 pub async fn purge_artifact_drafts(pool: &PgPool) -> Result<u64, sqlx::Error> {
     artifacts::purge_drafts(pool).await
 }
@@ -153,6 +161,7 @@ pub async fn prepare(pool: PgPool, map_seed: i64) -> Result<AppState, sqlx::Erro
         open_signup: None,
         public_url: DEFAULT_PUBLIC_URL.to_owned(),
         self_url: None,
+        wonders_open: false,
     })
 }
 
@@ -261,6 +270,19 @@ mod tests {
     }
 
     #[test]
+    fn wonders_switch_reads_exactly_1() {
+        let open = |v: Option<&str>| {
+            wonders_open_from(|n| (n == "TOWN_WONDERS").then(|| v.map(str::to_owned))?)
+        };
+        for v in ["1", " 1 "] {
+            assert!(open(Some(v)), "{v:?}");
+        }
+        for v in [Some("true"), Some("0"), Some("11"), Some(""), None] {
+            assert!(!open(v), "{v:?}");
+        }
+    }
+
+    #[test]
     fn open_signup_from_env() {
         assert_eq!(signup(&[]), None);
         assert_eq!(signup(&[("TOWN_OPEN_SIGNUP", "0")]), None);
@@ -309,6 +331,7 @@ mod tests {
             open_signup: None,
             public_url: DEFAULT_PUBLIC_URL.to_owned(),
             self_url: None,
+            wonders_open: false,
         };
         let response = app(state, None)
             .oneshot(Request::get("/api/v1/health").body(Body::empty()).unwrap())
@@ -350,6 +373,7 @@ mod tests {
             open_signup: None,
             public_url: DEFAULT_PUBLIC_URL.to_owned(),
             self_url: None,
+            wonders_open: false,
         }
     }
 

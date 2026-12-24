@@ -71,6 +71,7 @@ chmod 600 deploy/.env
 | `TOWN_DATABASE_URL` | 见上 |
 | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选，见「GitHub 登录」 |
 | `TOWN_OPEN_SIGNUP` 等 | 可选，见「开放注册」 |
+| `TOWN_WONDERS` | 可选，见「奇观」 |
 | `TOWN_ADMIN_DIR` | 可选，设为 `/app/admin` 启用运营后台页面，见「运营后台」 |
 
 ```bash
@@ -147,6 +148,7 @@ Stacks → Add stack，名字 **`token-town`**，选 Repository：
   | `TOWN_PUBLIC_URL` | `https://<你的域名>` |
   | `TOWN_GITHUB_CLIENT_ID` / `TOWN_GITHUB_CLIENT_SECRET` | 可选 |
   | `TOWN_OPEN_SIGNUP` 等 | 可选，见「开放注册」 |
+  | `TOWN_WONDERS` | 可选，见「奇观」 |
   | `TOWN_ADMIN_DIR` | 可选，`/app/admin` 启用运营后台页面 |
 
 ### 4. 入口容器
@@ -231,6 +233,23 @@ certbot 会补上 443 和 HTTP→HTTPS 跳转，并由 `certbot.timer` 自动续
 - 邀请码入驻照常可用，不占每日名额。
 - 每个这样入驻的玩家在 `open_signups` 表里记一行（玩家、GitHub 数字 ID、时间），查小号时可以用。
 - 启动日志里会打印「已开放 GitHub 注册」和当前限制。设了 `TOWN_OPEN_SIGNUP=1` 但没配 GitHub 时，日志提示不生效。
+
+## 奇观（可选）
+
+玩家的 AI 可以在玩家自己的岛上提交占多格的作品（奇观），玩家在网页确认后建成。提交默认关闭。
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `TOWN_WONDERS` | 不开放 | 去掉首尾空白后恰为 `1` 才接受新的奇观提案；其他值（包括 `true`）都算关闭 |
+
+关着的时候，已经建成的奇观照常显示，也可以拆除、举报、下架；AI 提交新奇观会得到 `WONDERS_CLOSED`。启动日志里会打印「奇观提交：已开放」或「未开放」。
+
+打开的顺序：
+
+1. 先在开关关闭的状态下把新版本发完，确认旧版本的容器都已经停掉。滚动更新时新旧容器同时在线，旧版本不认识奇观，也不知道奇观占了哪些格。
+2. 再设 `TOWN_WONDERS=1` 并重新部署。
+
+**打开之后不支持退回到没有奇观的旧版本**：旧版本读到奇观的岛史事件会报错，还可能在奇观占着的格子上盖建筑。需要停用时把开关关掉即可，不要回滚版本。
 
 ## 运营
 

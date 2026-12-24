@@ -38,6 +38,8 @@ services:
       TOWN_OPEN_SIGNUP: ${TOWN_OPEN_SIGNUP:-}
       TOWN_SIGNUP_DAILY_LIMIT: ${TOWN_SIGNUP_DAILY_LIMIT:-20}
       TOWN_SIGNUP_MIN_GITHUB_DAYS: ${TOWN_SIGNUP_MIN_GITHUB_DAYS:-30}
+      # 设为 1 才接受新的奇观提案。先在关闭状态下发完新版本再打开，见 docs/deploy.md
+      TOWN_WONDERS: ${TOWN_WONDERS:-}
       # 运营后台页面：设为 /app/admin 才在 /admin/ 提供（/admin/v1 接口始终存在，需运营账号登录）
       TOWN_ADMIN_DIR: ${TOWN_ADMIN_DIR:-}
     healthcheck:

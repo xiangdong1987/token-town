@@ -19,6 +19,8 @@
 //! 回调地址为 `<TOWN_PUBLIC_URL>/auth/github/callback`。
 //! 设置 TOWN_OPEN_SIGNUP=1 后可以不要邀请码、直接用 GitHub 入驻（TOWN_SIGNUP_DAILY_LIMIT 默认 20、
 //! TOWN_SIGNUP_MIN_GITHUB_DAYS 默认 30）。
+//!
+//! 岛上奇观：设置 TOWN_WONDERS=1 后才接受新的奇观提案（默认关闭，见 docs/deploy.md）。
 
 use std::path::PathBuf;
 
@@ -43,6 +45,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     state.public_url = base.to_owned();
     state.github = town_server::GithubConfig::from_env(base);
     state.open_signup = town_server::OpenSignup::from_env();
+    state.wonders_open = town_server::wonders_open_from(|name| std::env::var(name).ok());
     if let Some(o) = state.open_signup {
         if state.github.is_some() {
             eprintln!(
@@ -120,20 +123,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if admin_dir.is_some() {
         eprintln!("运营后台前端挂在 /admin/");
     }
+    eprintln!(
+        "奇观提交：{}",
+        if state.wonders_open {
+            "已开放"
+        } else {
+            "未开放（TOWN_WONDERS=1 打开）"
+        }
+    );
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     // 远程 MCP 的工具带着玩家的 Bearer 回调本机 /api/v1：走回环地址与实际监听端口，不出本机。
     state.self_url = Some(format!(
         "http://127.0.0.1:{}",
         listener.local_addr()?.port()
     ));
-    // 定期清掉已处理 / 已过期作品提案里的正文（提交新作品提案时也会顺带清理）。
+    // 定期清掉已处理 / 已过期作品、奇观提案里的正文（提交新的这两种提案时也会顺带清理）。
     let purge_pool = state.pool.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             tick.tick().await;
             if let Err(e) = town_server::purge_artifact_drafts(&purge_pool).await {
-                eprintln!("清理作品草稿失败：{e}");
+                eprintln!("清理提案草稿失败：{e}");
             }
         }
     });

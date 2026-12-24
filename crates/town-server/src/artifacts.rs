@@ -562,7 +562,7 @@ pub async fn purge_drafts(pool: &PgPool) -> sqlx::Result<u64> {
     Ok(sqlx::query(
         "UPDATE proposals SET payload = payload - 'content'
          WHERE id IN (SELECT id FROM proposals
-                      WHERE kind = 'artifact' AND payload ? 'content'
+                      WHERE (kind = 'artifact' OR kind = 'wonder') AND payload ? 'content'
                         AND (status <> 'pending' OR expires_at <= now())
                       FOR UPDATE SKIP LOCKED)",
     )

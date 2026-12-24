@@ -1,16 +1,18 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde_json::json;
+use serde_json::{Value, json};
 use town_core::island::ActionError;
 
-/// 接口错误：{ code, message, index }。code 稳定，message 给人看。
+/// 接口错误：{ code, message, index }，个别错误另带附加字段。code 稳定，message 给人看。
 #[derive(Debug)]
 pub struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: String,
     pub index: Option<usize>,
+    /// 并入响应体的附加字段（JSON 对象）。
+    pub extra: Option<Value>,
 }
 
 impl ApiError {
@@ -20,6 +22,7 @@ impl ApiError {
             code,
             message: message.into(),
             index: None,
+            extra: None,
         }
     }
 
@@ -55,6 +58,7 @@ impl From<ActionError> for ApiError {
             code: e.error.code(),
             message: e.error.to_string(),
             index: e.index,
+            extra: None,
         }
     }
 }
@@ -72,7 +76,10 @@ impl From<sqlx::Error> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = json!({ "code": self.code, "message": self.message, "index": self.index });
+        let mut body = json!({ "code": self.code, "message": self.message, "index": self.index });
+        if let (Some(body), Some(Value::Object(extra))) = (body.as_object_mut(), self.extra) {
+            body.extend(extra);
+        }
         (self.status, Json(body)).into_response()
     }
 }
