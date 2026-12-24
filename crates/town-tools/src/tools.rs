@@ -1792,6 +1792,35 @@ mod tests {
         assert!(text.contains("INVALID_WONDER"));
     }
 
+    /// GNU `base64` 默认每 76 列换行，服务器也接受；本地自查不能因此拒绝。
+    #[test]
+    fn wonder_tools_accept_line_wrapped_base64() {
+        let content = b64(&wonder_png(2));
+        let wrapped: String = content
+            .as_bytes()
+            .chunks(76)
+            .map(|line| format!("{}\r\n", std::str::from_utf8(line).unwrap()))
+            .collect();
+        assert!(wrapped.lines().count() > 1, "样例要长到能换行");
+        let args = wonder_args(wrapped.clone(), vec![(3, 10, 0), (4, 10, 1)]);
+        let r = block_on(offline_tools().validate_wonder(Parameters(args)));
+        assert_ne!(r.is_error, Some(true), "{:?}", r.content);
+        assert_eq!(report_of(&r)["passed"], true);
+
+        let sent = std::cell::RefCell::new(Value::Null);
+        let r = block_on(propose_wonder_result(&propose_args(wrapped), |body| {
+            sent.replace(body);
+            async { Ok(json!({})) }
+        }));
+        assert_ne!(r.is_error, Some(true), "{:?}", r.content);
+        assert_eq!(sent.borrow()["content"], content);
+
+        // 换行不能让超限的输入绕过长度检查，data: 前缀照旧拒绝。
+        let args = wonder_args(format!("data:image/png;base64,{content}"), vec![(3, 10, 0)]);
+        let r = block_on(offline_tools().validate_wonder(Parameters(args)));
+        assert_eq!(r.is_error, Some(true));
+    }
+
     #[test]
     fn wonder_free_text_is_wrapped() {
         let out = mark_external(json!({

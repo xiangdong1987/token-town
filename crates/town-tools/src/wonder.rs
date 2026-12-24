@@ -40,11 +40,13 @@ pub fn check(
         code: "ASSET_TOO_LARGE",
         message: "图集超过 64 KiB（解码后）；请减少块数或让大面积用同一种颜色后重新导出",
     };
-    let encoded = png_base64.trim();
+    // 去掉所有空白：GNU `base64` 默认每 76 列换行，服务器也接受换行。
+    let mut encoded = png_base64.to_owned();
+    encoded.retain(|c| !c.is_ascii_whitespace());
     if encoded.len() > MAX_BASE64_LEN {
         return Err(TOO_LARGE);
     }
-    let png = LENIENT_BASE64.decode(encoded).map_err(|_| InputError {
+    let png = LENIENT_BASE64.decode(&encoded).map_err(|_| InputError {
         code: "INVALID_ASSET_INPUT",
         message: "pngBase64 不是合法的 base64 编码（用标准字母表，不要带 data: 前缀）",
     })?;
