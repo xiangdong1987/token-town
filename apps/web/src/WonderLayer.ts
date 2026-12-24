@@ -22,6 +22,8 @@ const sourceOf = (w: SceneWonder) => `${w.pieceHeight} ${w.atlas}`
 
 export class WonderLayer {
   private images: Phaser.GameObjects.Image[] = []
+  /** 已建成的奇观的每一块贴图和它所在的格子；预览不在里面，点不中。 */
+  private built = new Map<Phaser.GameObjects.Image, { x: number; y: number }>()
   private wonders: SceneWonder[] = []
   /** 下面三个都以贴图键为键：已建好的贴图来源、还在路上的图片、加载失败的来源。 */
   private loaded = new Map<string, string>()
@@ -40,9 +42,20 @@ export class WonderLayer {
     this.rebuild()
   }
 
+  /** 已建成的奇观贴图，供点击判断。 */
+  pickable(): Phaser.GameObjects.Image[] {
+    return [...this.built.keys()]
+  }
+
+  /** 这张贴图是哪一格的奇观；不是奇观返回 undefined。 */
+  tileOf(image: Phaser.GameObjects.Image): { x: number; y: number } | undefined {
+    return this.built.get(image)
+  }
+
   private rebuild() {
     for (const image of this.images) image.destroy()
     this.images = []
+    this.built.clear()
     // 被下架、已拆除的不留图
     const wanted = new Map(this.wonders.filter((w) => w.state === 'live' && w.atlas).map((w) => [w.key, w]))
     const stale = (key: string, source: string) => {
@@ -102,6 +115,7 @@ export class WonderLayer {
           .setDepth(piece.depth)
           .setAlpha(w.ghost ? 0.5 : 1)
         this.images.push(image)
+        if (!w.ghost) this.built.set(image, { x: piece.x, y: piece.y })
       }
     }
   }

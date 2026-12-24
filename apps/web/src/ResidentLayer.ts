@@ -62,9 +62,10 @@ export class ResidentLayer {
     this.update(0)
   }
 
-  click(x: number, y: number) {
+  /** above：只算画在这个深度之上的居民，被挡住的点不到。 */
+  click(x: number, y: number, above = -Infinity) {
     if (this.paused) return false
-    const hits = this.actors.filter(a => a.image.alpha > 0.5 && a.image.getBounds().contains(x, y))
+    const hits = this.actors.filter(a => a.image.alpha > 0.5 && a.image.depth > above && a.image.getBounds().contains(x, y))
     const hit = hits.sort((a, b) => b.image.depth - a.image.depth)[0]
     if (!hit) return false
     greet(hit.w)

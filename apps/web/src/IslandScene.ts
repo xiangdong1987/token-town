@@ -10,6 +10,7 @@ import { HARBOR_ART, moorings } from './harbor'
 import { ResidentLayer } from './ResidentLayer'
 import { RESIDENTS } from './residents'
 import { shortLabel } from './labels'
+import { topmostAt } from './pick'
 import { rocketOffset, rocketPose } from './rocket'
 import { SceneryLayer } from './SceneryLayer'
 import { WonderLayer } from './WonderLayer'
@@ -74,6 +75,8 @@ export class IslandScene extends Phaser.Scene {
   private boats: { image: Phaser.GameObjects.Image; y: number }[] = []
   private accents: { kind: Kind; g: Phaser.GameObjects.Graphics }[] = []
   private sprites: Phaser.GameObjects.Image[] = []
+  /** 建筑贴图所在的格子；船这类不在格子上的没有。 */
+  private spriteTiles = new Map<Phaser.GameObjects.Image, { x: number; y: number }>()
   /** 发射台上的火箭：image 是箭体，g 画尾焰与烟；(x, y) 是箭体立在台上时的位置 */
   private rockets: { image: Phaser.GameObjects.Image; g: Phaser.GameObjects.Graphics; x: number; y: number; depth: number; offset: number }[] = []
   /** 成功加载的建筑贴图键；加载失败的种类回退到代码绘制 */
@@ -109,6 +112,17 @@ export class IslandScene extends Phaser.Scene {
       if (wx >= h.x0 && wx <= h.x1 && wy >= h.y0 && wy <= h.y1) return h
     }
     return null
+  }
+
+  /** 这一点上看得见的奇观或建筑，以及它所在的格子。建造、改造时地图要按地块用，不判断。 */
+  private seenAt(wx: number, wy: number): { x: number; y: number; depth: number; wonder: boolean } | null {
+    if (this.view.tool || this.view.designing) return null
+    const hit = topmostAt([...this.sprites, ...this.wonderLayer.pickable()], wx, wy, (image, px, py) =>
+      (this.textures.getPixelAlpha(px, py, image.texture.key, image.frame.name) ?? 0) > 0)
+    if (!hit) return null
+    const piece = this.wonderLayer.tileOf(hit)
+    const tile = piece ?? this.spriteTiles.get(hit)
+    return tile ? { ...tile, depth: hit.depth, wonder: !!piece } : null
   }
 
   preload() {
@@ -148,7 +162,7 @@ export class IslandScene extends Phaser.Scene {
       }
       this.hover = this.dragging ? null : viewToTile(p.x, p.y, cam)
       const w = cam.getWorldPoint(p.x, p.y)
-      this.input.setDefaultCursor(!this.dragging && this.signAt(w.x, w.y) ? 'pointer' : '')
+      this.input.setDefaultCursor(!this.dragging && (this.signAt(w.x, w.y) || this.seenAt(w.x, w.y)?.wonder) ? 'pointer' : '')
       this.drawHover()
     })
     this.input.on('pointerout', () => {
@@ -172,8 +186,10 @@ export class IslandScene extends Phaser.Scene {
         this.onArtifact(sign.draft)
         return
       }
-      if (!this.view.tool && !this.view.designing && this.residents.click(point.x, point.y)) return
-      const t = viewToTile(p.x, p.y, cam)
+      // 贴图比格子高得多：点到看得见的哪件就算哪件，不看它背后的地块
+      const seen = this.seenAt(point.x, point.y)
+      if (!this.view.tool && !this.view.designing && this.residents.click(point.x, point.y, seen?.wonder ? seen.depth : undefined)) return
+      const t = seen ?? viewToTile(p.x, p.y, cam)
       if (t) this.onTile(t.x, t.y)
     }
     this.input.on('pointerup', release)
@@ -315,6 +331,7 @@ export class IslandScene extends Phaser.Scene {
     this.labels = []
     this.sprites.forEach((i) => i.destroy())
     this.sprites = []
+    this.spriteTiles.clear()
     this.boats = []
     moorings(this.view.terrain, this.view.buildings).forEach(({ sx, sy }, i) => {
       const key = i ? 'rowboat' : 'sailboat'
@@ -353,6 +370,7 @@ export class IslandScene extends Phaser.Scene {
         if (tone) img.setTint(tint[tone])
         img.setDepth(10 + b.x + b.y)
         this.sprites.push(img)
+        this.spriteTiles.set(img, { x: b.x, y: b.y })
         if (b.kind === 'launchpad' && this.textures.exists('rocket')) {
           // 箭体是单独一张图，立在发射台中心；回放或草稿时静止不动
           const rocket = this.add.image(px + 1, py + 1, 'rocket').setOrigin(0.5, 1).setAlpha(alpha).setDepth(img.depth + 0.05)
